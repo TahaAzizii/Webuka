@@ -14,7 +14,10 @@ import time
 from typing import Any, Iterable
 
 from ._native import NativeClient, NativePollScheduler, NativePollingOffset, NativeRetryPolicy, NativeUpdateQueue, match_handler_indices, parse_poll_response, version
-from .models import InlineMessage, JoinResult, Message
+from .models import (
+    InlineMessage, JoinResult, Message,
+    _is_active_member, _member_payload, _member_status,
+)
 from .keyboards import ChatKeypadBuilder, InlineBuilder
 from .router import Router
 from .middleware import MiddlewareExecutionError, MiddlewareManager, MiddlewarePriority
@@ -295,12 +298,12 @@ class Webot:
         return await self.api.get_chat_member(**params)
 
     async def is_joined(self, chat_id: str, user_id: str) -> bool:
-        if not chat_id or not user_id:
-            raise ValueError("chat_id and user_id must be non-empty strings")
+        if not isinstance(chat_id, str) or not chat_id.strip():
+            raise ValueError("chat_id must be a non-empty string")
+        if not isinstance(user_id, str) or not user_id.strip():
+            raise ValueError("user_id must be a non-empty string")
         response = await self.get_chat_member(chat_id=chat_id, user_id=user_id)
-        data = response.get("data", response) if isinstance(response, dict) else {}
-        member = data.get("chat_member") or data.get("member") if isinstance(data, dict) else None
-        return isinstance(member, dict) and bool(member)
+        return _is_active_member(_member_payload(response))
 
     async def check_join(self, chat_id: str, user_id: str) -> bool:
         return await self.is_joined(chat_id, user_id)
@@ -309,18 +312,22 @@ class Webot:
         return await self.is_joined(chat_id, user_id)
 
     async def member_is_admin(self, chat_id: str, user_id: str) -> bool:
-        member = await self.get_chat_member(chat_id=chat_id, user_id=user_id)
-        data = member.get("data", member) if isinstance(member, dict) else {}
-        payload = (data.get("chat_member") or data.get("member")) if isinstance(data, dict) else None
-        status = str(payload.get("status", "")).casefold() if isinstance(payload, dict) else ""
-        return status in {"admin", "administrator", "creator", "owner"}
+        if not isinstance(chat_id, str) or not chat_id.strip():
+            raise ValueError("chat_id must be a non-empty string")
+        if not isinstance(user_id, str) or not user_id.strip():
+            raise ValueError("user_id must be a non-empty string")
+        response = await self.get_chat_member(chat_id=chat_id, user_id=user_id)
+        member = _member_payload(response)
+        return _member_status(member) in {"admin", "administrator", "creator", "owner"}
 
     async def member_is_owner(self, chat_id: str, user_id: str) -> bool:
-        member = await self.get_chat_member(chat_id=chat_id, user_id=user_id)
-        data = member.get("data", member) if isinstance(member, dict) else {}
-        payload = (data.get("chat_member") or data.get("member")) if isinstance(data, dict) else None
-        status = str(payload.get("status", "")).casefold() if isinstance(payload, dict) else ""
-        return status in {"creator", "owner"}
+        if not isinstance(chat_id, str) or not chat_id.strip():
+            raise ValueError("chat_id must be a non-empty string")
+        if not isinstance(user_id, str) or not user_id.strip():
+            raise ValueError("user_id must be a non-empty string")
+        response = await self.get_chat_member(chat_id=chat_id, user_id=user_id)
+        member = _member_payload(response)
+        return _member_status(member) in {"creator", "owner"}
 
     async def get_admin_permissions(self, **params: Any) -> dict[str, Any]:
         return await self.api.get_admin_permissions(**params)
