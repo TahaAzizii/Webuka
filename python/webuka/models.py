@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -103,13 +104,135 @@ class Message:
         return self.file is not None
 
     @property
+    def _media_kind(self) -> str:
+        file_data = self.file if isinstance(self.file, dict) else {}
+        value = (
+            file_data.get("type")
+            or file_data.get("file_type")
+            or self.raw_data.get("media_type")
+            or ""
+        )
+        return "".join(character for character in str(value).casefold() if character.isalnum())
+
+    @property
+    def is_photo(self) -> bool:
+        return self.raw_data.get("image") is not None or self.raw_data.get("photo") is not None or self._media_kind in {"image", "photo"}
+
+    @property
+    def is_video(self) -> bool:
+        return self.raw_data.get("video") is not None or self._media_kind == "video"
+
+    @property
+    def is_audio(self) -> bool:
+        return (
+            self.raw_data.get("audio") is not None
+            or self.is_music
+            or self.is_voice
+            or self._media_kind in {"audio", "sound"}
+        )
+
+    @property
+    def is_music(self) -> bool:
+        return self.raw_data.get("music") is not None or self._media_kind == "music"
+
+    @property
+    def is_voice(self) -> bool:
+        return self.raw_data.get("voice") is not None or self._media_kind in {"voice", "voicemessage"}
+
+    @property
+    def is_document(self) -> bool:
+        return (
+            self.raw_data.get("document") is not None
+            or self.raw_data.get("file") is not None and self._media_kind in {"file", "document"}
+        )
+
+    @property
+    def is_gif(self) -> bool:
+        return self.raw_data.get("gif") is not None or self.raw_data.get("mini_gif") is not None or self._media_kind in {"gif", "minigif"}
+
+    @property
     def is_media(self) -> bool:
-        return any(self.raw_data.get(key) for key in ("file", "sticker", "music", "video", "voice", "image"))
+        return any((
+            self.has_file, self.is_photo, self.is_video, self.is_audio,
+            self.is_gif, self.is_sticker,
+        ))
+
+    @property
+    def has_media(self) -> bool:
+        return self.is_media
+
+    @property
+    def has_any_media(self) -> bool:
+        return self.is_media
+
+    @property
+    def is_live_location(self) -> bool:
+        return self.raw_data.get("live_location") is not None
+
+    @property
+    def is_edited(self) -> bool:
+        update_type = self.type.casefold().replace("_", "")
+        return bool(self.raw_data.get("is_edited")) or update_type in {
+            "updatedmessage", "editedmessage", "messageedited",
+        }
+
+    @property
+    def has_buttons(self) -> bool:
+        if self.raw_data.get("inline_keypad") or self.raw_data.get("chat_keypad"):
+            return True
+        if isinstance(self.aux_data, dict):
+            return bool(self.aux_data.get("button_id"))
+        return bool(getattr(self.aux_data, "button_id", None))
+
+    @property
+    def has_link(self) -> bool:
+        return bool(re.search(r"(?:https?://|www\.)\S+", self.text, flags=re.IGNORECASE))
+
+    @property
+    def is_formatted(self) -> bool:
+        metadata = self.raw_data.get("metadata") or self.raw_data.get("meta_data")
+        return isinstance(metadata, (dict, list)) and bool(metadata)
+
+    @property
+    def forwarded_from(self) -> Any:
+        return self.raw_data.get("forwarded_from")
+
+    @property
+    def reply_to_message_id(self) -> str | None:
+        value = self.raw_data.get("reply_to_message_id")
+        return str(value) if value is not None else None
+
+    @property
+    def sender_type(self) -> Any:
+        return self.raw_data.get("sender_type")
+
+    @property
+    def metadata(self) -> Any:
+        return self.raw_data.get("metadata", self.raw_data.get("meta_data"))
+
+    @property
+    def poll(self) -> Any:
+        return self.raw_data.get("poll")
+
+    @property
+    def location(self) -> Any:
+        return self.raw_data.get("location")
+
+    @property
+    def live_location(self) -> Any:
+        return self.raw_data.get("live_location")
+
+    @property
+    def contact_message(self) -> Any:
+        return self.raw_data.get("contact_message", self.raw_data.get("contact"))
+
+    @property
+    def sticker(self) -> Any:
+        return self.raw_data.get("sticker")
 
     @property
     def is_sticker(self) -> bool:
-        file_data = self.file if isinstance(self.file, dict) else {}
-        return bool(self.raw_data.get("sticker") or file_data.get("type") == "Sticker")
+        return self.raw_data.get("sticker") is not None or self._media_kind == "sticker"
 
     @property
     def is_poll(self) -> bool:
