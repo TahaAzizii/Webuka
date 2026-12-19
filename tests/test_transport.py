@@ -6,7 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from webuka import Robot
+from webuka import Webot
 
 
 class MockRubikaHandler(BaseHTTPRequestHandler):
@@ -48,7 +48,7 @@ def mock_api():
 
 def test_native_transport_posts_to_rubika_method_path(mock_api):
     base_url, server = mock_api
-    bot = Robot("local-token", base_url=base_url)
+    bot = Webot("local-token", base_url=base_url)
 
     result = asyncio.run(bot.api_call("echo", text="hello"))
 
@@ -62,7 +62,7 @@ def test_native_transport_posts_to_rubika_method_path(mock_api):
 def test_api_level_error_becomes_runtime_error(mock_api):
     base_url, server = mock_api
     server.response_body = b'{"status":"ERROR","status_det":"invalid request"}'
-    bot = Robot("local-token", base_url=base_url)
+    bot = Webot("local-token", base_url=base_url)
 
     with pytest.raises(RuntimeError, match="invalid request"):
         asyncio.run(bot.api_call("echo"))
@@ -71,7 +71,7 @@ def test_api_level_error_becomes_runtime_error(mock_api):
 def test_response_body_limit_is_enforced(mock_api):
     base_url, server = mock_api
     server.response_body = b'{"status":"OK","data":"' + (b"x" * 2048) + b'"}'
-    bot = Robot("local-token", base_url=base_url, max_response_bytes=512)
+    bot = Webot("local-token", base_url=base_url, max_response_bytes=512)
 
     with pytest.raises(RuntimeError, match="exceeded configured limit"):
         asyncio.run(bot.api_call("echo"))
@@ -79,7 +79,7 @@ def test_response_body_limit_is_enforced(mock_api):
 
 def test_request_capacity_rejects_overload_without_queueing(mock_api):
     base_url, server = mock_api
-    bot = Robot("local-token", base_url=base_url, max_concurrent_requests=1)
+    bot = Webot("local-token", base_url=base_url, max_concurrent_requests=1)
 
     async def run():
         first = asyncio.create_task(bot.api_call("slow"))
@@ -109,7 +109,7 @@ def test_non_json_http_error_preserves_status_for_retry_classification(mock_api)
     base_url, server = mock_api
     server.status_code = 429
     server.response_body = b"<html>rate limited</html>"
-    bot = Robot("local-token", base_url=base_url)
+    bot = Webot("local-token", base_url=base_url)
 
     with pytest.raises(RuntimeError, match=r"HTTP error: 429") as caught:
         asyncio.run(bot.api_call("echo"))
@@ -121,7 +121,7 @@ def test_non_json_http_error_preserves_status_for_retry_classification(mock_api)
 
 def test_fractional_timeout_is_not_rounded_up(mock_api):
     base_url, server = mock_api
-    bot = Robot("local-token", base_url=base_url, timeout=0.05)
+    bot = Webot("local-token", base_url=base_url, timeout=0.05)
     started = time.monotonic()
     with pytest.raises(RuntimeError, match="transport error"):
         asyncio.run(bot.api_call("slow"))
@@ -134,7 +134,7 @@ def test_http_error_status_wins_over_response_body_size_limit(mock_api):
     base_url, server = mock_api
     server.status_code = 429
     server.response_body = b"x" * 2048
-    bot = Robot("local-token", base_url=base_url, max_response_bytes=32)
+    bot = Webot("local-token", base_url=base_url, max_response_bytes=32)
 
     with pytest.raises(RuntimeError, match=r"HTTP error: 429") as caught:
         asyncio.run(bot.api_call("echo"))
