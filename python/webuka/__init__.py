@@ -10,7 +10,16 @@ import math
 from typing import Any
 
 from ._native import NativeClient, version
-from .errors import (\n    APIError,\n    CapacityError,\n    HTTPError,\n    ProtocolError,\n    ResponseLimitError,\n    TransportError,\n    WebukaError,\n    translate_native_error,\n)
+from .errors import (
+    APIError,
+    CapacityError,
+    HTTPError,
+    ProtocolError,
+    ResponseLimitError,
+    TransportError,
+    WebukaError,
+    translate_native_error,
+)
 
 __version__ = version()
 
@@ -55,7 +64,10 @@ class Webot:
 
     async def api_call(self, method: str, **params: Any) -> dict[str, Any]:
         """Call any Rubika Bot API method, including methods added in the future."""
-        return await self._client.call(method, params)
+        try:
+            return await self._client.call(method, params)
+        except RuntimeError as exc:
+            raise translate_native_error(exc) from exc
 
     async def call(self, method: str, **params: Any) -> dict[str, Any]:
         """Backward-compatible alias for api_call."""
@@ -176,6 +188,12 @@ class Webot:
         return self._client.available_request_slots()
 
 
-Bot = Robot
+# Robot remains as a compatibility alias; Webot is the canonical public name.
+Robot = Webot
+Bot = Webot
 
-__all__ = ["Bot", "NativeClient", "Robot", "__version__"]
+__all__ = [
+    "APIError", "Bot", "CapacityError", "HTTPError", "NativeClient",
+    "ProtocolError", "ResponseLimitError", "Robot", "TransportError",
+    "Webot", "WebukaError", "__version__", "version",
+]
