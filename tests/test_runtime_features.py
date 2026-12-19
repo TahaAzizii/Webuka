@@ -122,3 +122,26 @@ def test_background_tasks_are_bounded_and_reject_without_leaking():
         assert not bot._background_tasks
 
     asyncio.run(run())
+
+
+
+def test_bulk_message_delay_between_spaces_global_send_starts():
+    bot = Webot("test-token")
+    starts = []
+
+    async def fake_send(chat_id, text, **options):
+        starts.append(asyncio.get_running_loop().time())
+        return {"chat_id": chat_id}
+
+    bot.send_message = fake_send
+
+    async def run():
+        result = await bot.send_bulk_message(
+            ["a", "b", "c"], "hello", concurrency=3, delay_between=0.02
+        )
+        assert result == [{"chat_id": "a"}, {"chat_id": "b"}, {"chat_id": "c"}]
+
+    asyncio.run(run())
+    assert len(starts) == 3
+    assert starts[1] - starts[0] >= 0.015
+    assert starts[2] - starts[1] >= 0.015
