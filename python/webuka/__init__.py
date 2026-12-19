@@ -1096,7 +1096,21 @@ class Webot:
                         else:
                             key = ("update", str(index))
                         groups.setdefault(key, []).append(update)
-                    await asyncio.gather(*(dispatch_group(group) for group in groups.values()))
+                    dispatch_tasks = [
+                        asyncio.create_task(dispatch_group(group))
+                        for group in groups.values()
+                    ]
+                    try:
+                        await asyncio.gather(*dispatch_tasks)
+                    except BaseException:
+                        # gather() propagates the first exception but does not
+                        # cancel its siblings. Explicitly drain every group so
+                        # no handler survives a failed update batch.
+                        for task in dispatch_tasks:
+                            if not task.done():
+                                task.cancel()
+                        await asyncio.gather(*dispatch_tasks, return_exceptions=True)
+                        raise
                     next_offset = data.get("next_offset_id")
                     if next_offset is not None:
                         self._offset_id = str(next_offset)
