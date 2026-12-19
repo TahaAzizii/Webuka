@@ -926,6 +926,56 @@ fn match_handler_indices(
     }
     Ok(matched)
 }
+/// Native bounded exponential-backoff policy for safe polling retries.
+#[pyclass]
+struct NativeRetryPolicy {
+    initial_delay: f64,
+    max_delay: f64,
+    current_delay: f64,
+}
+
+#[pymethods]
+impl NativeRetryPolicy {
+    #[new]
+    fn new(initial_delay: f64, max_delay: f64) -> PyResult<Self> {
+        if !initial_delay.is_finite() || initial_delay <= 0.0 {
+            return Err(PyValueError::new_err("initial_delay must be finite and greater than zero"));
+        }
+        if !max_delay.is_finite() || max_delay < initial_delay {
+            return Err(PyValueError::new_err("max_delay must be finite and at least initial_delay"));
+        }
+        Ok(Self {
+            initial_delay,
+            max_delay,
+            current_delay: initial_delay,
+        })
+    }
+
+    /// Return the current delay, then advance the exponential backoff state.
+    fn next_delay(&mut self) -> f64 {
+        let delay = self.current_delay;
+        self.current_delay = (self.current_delay * 2.0).min(self.max_delay);
+        delay
+    }
+
+    /// Reset backoff after a successful poll response.
+    fn reset(&mut self) {
+        self.current_delay = self.initial_delay;
+    }
+
+    /// Decide whether a failed read-only polling request is safe to retry.
+    fn should_retry(&self, transport_error: bool, status_code: Option<u16>) -> bool {
+        transport_error || status_code.is_some_and(|status| {
+            status == 408 || status == 425 || status == 429 || status >= 500
+        })
+    }
+
+    #[getter]
+    fn current_delay(&self) -> f64 {
+        self.current_delay
+    }
+}
+
 #[pyfunction]
 fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")
@@ -936,6 +986,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<NativeClient>()?;
     module.add_class::<NativeUpdateQueue>()?;
     module.add_class::<NativeRegexFilter>()?;
+    module.add_class::<NativeRetryPolicy>()?;
     module.add_function(wrap_pyfunction!(match_handler_indices, module)?)?;
     module.add_function(wrap_pyfunction!(evaluate_message_filter, module)?)?;
     module.add_function(wrap_pyfunction!(version, module)?)?;
