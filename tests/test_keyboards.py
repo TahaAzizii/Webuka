@@ -81,3 +81,15 @@ def test_inline_builder_aliases_and_custom_fields_are_preserved():
     assert link["url"] == "https://example.com"
     assert selection["type"] == "Selection"
     assert selection["min_select"] == 1
+
+
+def test_share_and_request_user_data_buttons_have_distinct_types():
+    share_phone = InlineBuilder.button_my_phone_number("phone", "Share phone")
+    request_phone = InlineBuilder.button_ask_my_phone_number("ask-phone", "Request phone")
+    share_location = InlineBuilder.button_my_location("location", "Share location")
+    request_location = InlineBuilder.button_ask_location("ask-location", "Request location")
+
+    assert share_phone["type"] == "MyPhoneNumber"
+    assert request_phone["type"] == "AskMyPhoneNumber"
+    assert share_location["type"] == "MyLocation"
+    assert request_location["type"] == "AskLocation"
