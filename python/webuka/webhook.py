@@ -23,12 +23,12 @@ class WebhookApp:
     ) -> None:
         if not path.startswith("/") or "?" in path or "#" in path:
             raise ValueError("webhook path must be an absolute URL path without query or fragment")
-        if max_body_bytes < 1:
-            raise ValueError("max_body_bytes must be at least one")
-        if max_concurrent_updates < 1:
-            raise ValueError("max_concurrent_updates must be at least one")
-        if deduplicate_updates < 0:
-            raise ValueError("deduplicate_updates must be zero or greater")
+        if isinstance(max_body_bytes, bool) or not isinstance(max_body_bytes, int) or max_body_bytes < 1:
+            raise ValueError("max_body_bytes must be a positive integer")
+        if isinstance(max_concurrent_updates, bool) or not isinstance(max_concurrent_updates, int) or max_concurrent_updates < 1:
+            raise ValueError("max_concurrent_updates must be a positive integer")
+        if isinstance(deduplicate_updates, bool) or not isinstance(deduplicate_updates, int) or deduplicate_updates < 0:
+            raise ValueError("deduplicate_updates must be a non-negative integer")
         if secret_token is not None and (not isinstance(secret_token, str) or not secret_token):
             raise ValueError("secret_token must be a non-empty string when provided")
         self.bot = bot
