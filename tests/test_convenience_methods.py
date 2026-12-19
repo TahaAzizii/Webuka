@@ -108,3 +108,32 @@ def test_chat_management_methods_delegate_to_dynamic_api_proxy():
         ("createGroup", {"title": "Group"}),
         ("leaveChat", {"chat_id": "c"}),
     ]
+
+
+def test_bot_identity_and_webhook_helpers_use_api_proxy():
+    bot = Webot("test-token")
+    calls = []
+
+    async def api_call(method, **params):
+        calls.append((method, params))
+        return {"method": method}
+
+    bot.api_call = api_call
+
+    async def run():
+        await bot.get_bot_username()
+        await bot.get_bot_description()
+        await bot.get_avatar_me(size="small")
+        await bot.update_webhook(url="https://example.test/hook")
+        await bot.set_webhook(url="https://example.test/hook")
+        await bot.update_bot_endpoint(url="https://example.test/hook", type="Webhook")
+
+    asyncio.run(run())
+    assert calls == [
+        ("getBotUsername", {}),
+        ("getBotDescription", {}),
+        ("getAvatarMe", {"size": "small"}),
+        ("updateWebhook", {"url": "https://example.test/hook"}),
+        ("setWebhook", {"url": "https://example.test/hook"}),
+        ("updateBotEndpoint", {"url": "https://example.test/hook", "type": "Webhook"}),
+    ]
