@@ -16,6 +16,22 @@ use tokio_util::io::ReaderStream;
 
 static TEMP_FILE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
+async fn wait_for_rate_slot(
+    rate_gate: &Arc<Mutex<Instant>>,
+    interval: Option<Duration>,
+) {
+    if let Some(interval) = interval {
+        let scheduled_at = {
+            let mut next_allowed = rate_gate.lock().await;
+            let now = Instant::now();
+            let scheduled = if *next_allowed > now { *next_allowed } else { now };
+            *next_allowed = scheduled + interval;
+            scheduled
+        };
+        tokio::time::sleep_until(scheduled_at).await;
+    }
+}
+
 #[pyclass]
 struct NativeClient {
     base_url: Url,
@@ -173,20 +189,7 @@ impl NativeClient {
         pyo3_async_runtimes::tokio::future_into_py(py, async move {
             let _permit = permit;
 
-            if let Some(interval) = rate_limit_interval {
-                let scheduled_at = {
-                    let mut next_allowed = rate_gate.lock().await;
-                    let now = Instant::now();
-                    let scheduled = if *next_allowed > now {
-                        *next_allowed
-                    } else {
-                        now
-                    };
-                    *next_allowed = scheduled + interval;
-                    scheduled
-                };
-                tokio::time::sleep_until(scheduled_at).await;
-            }
+            wait_for_rate_slot(&rate_gate, rate_limit_interval).await;
 
             let response = client.post(url).json(&body).send().await.map_err(|err| {
                 PyRuntimeError::new_err(format!(
@@ -304,11 +307,14 @@ impl NativeClient {
                 )
             })?;
         let client = self.client.clone();
+        let rate_gate = Arc::clone(&self.rate_gate);
+        let rate_limit_interval = self.rate_limit_interval;
         let limit = self.max_upload_bytes;
         let content_type = content_type.to_owned();
 
         pyo3_async_runtimes::tokio::future_into_py(py, async move {
             let _permit = permit;
+            wait_for_rate_slot(&rate_gate, rate_limit_interval).await;
             let file = tokio::fs::File::open(&path).await.map_err(|err| {
                 PyRuntimeError::new_err(format!("Could not open upload file: {err}"))
             })?;
@@ -413,9 +419,12 @@ impl NativeClient {
                 )
             })?;
         let client = self.client.clone();
+        let rate_gate = Arc::clone(&self.rate_gate);
+        let rate_limit_interval = self.rate_limit_interval;
 
         pyo3_async_runtimes::tokio::future_into_py(py, async move {
             let _permit = permit;
+            wait_for_rate_slot(&rate_gate, rate_limit_interval).await;
             let parent = destination
                 .parent()
                 .filter(|p| !p.as_os_str().is_empty())
