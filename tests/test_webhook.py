@@ -249,3 +249,69 @@ def test_webhook_rejects_malformed_official_envelopes():
     first, second = asyncio.run(run())
     assert first[0] == 400
     assert second[0] == 400
+
+
+
+def test_webhook_deduplicates_official_updates_without_update_id():
+    bot = Webot("test-token")
+    seen = []
+
+    async def dispatch(update):
+        seen.append(update)
+
+    bot._dispatch_update = dispatch
+    app = bot.webhook_app()
+    payload = {
+        "update": {
+            "type": "NewMessage",
+            "chat_id": "chat-1",
+            "new_message": {"message_id": "m-1", "sender_id": "u-1", "text": "hello"},
+        }
+    }
+
+    async def run():
+        first = await call_asgi(app, body=json.dumps(payload).encode())
+        duplicate = await call_asgi(app, body=json.dumps(payload).encode())
+        edited_payload = {
+            "update": {
+                "type": "UpdatedMessage",
+                "chat_id": "chat-1",
+                "updated_message": {
+                    "message_id": "m-1", "sender_id": "u-1", "text": "edited",
+                },
+            }
+        }
+        edited = await call_asgi(app, body=json.dumps(edited_payload).encode())
+        return first, duplicate, edited
+
+    first, duplicate, edited = asyncio.run(run())
+    assert first[0] == 200 and duplicate[0] == 200 and edited[0] == 200
+    assert b'"duplicate":true' in duplicate[1]
+    assert len(seen) == 2
+
+
+def test_webhook_deduplicates_official_inline_messages():
+    bot = Webot("test-token")
+    seen = []
+
+    async def dispatch(update):
+        seen.append(update)
+
+    bot._dispatch_update = dispatch
+    app = bot.webhook_app()
+    payload = {
+        "inline_message": {
+            "sender_id": "u-1", "chat_id": "chat-1", "message_id": "m-1",
+            "text": "clicked", "aux_data": {"button_id": "ok"},
+        }
+    }
+
+    async def run():
+        first = await call_asgi(app, body=json.dumps(payload).encode())
+        second = await call_asgi(app, body=json.dumps(payload).encode())
+        return first, second
+
+    first, second = asyncio.run(run())
+    assert first[0] == 200 and second[0] == 200
+    assert b'"duplicate":true' in second[1]
+    assert len(seen) == 1
