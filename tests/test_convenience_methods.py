@@ -135,7 +135,7 @@ def test_bot_identity_and_webhook_helpers_use_api_proxy():
         ("getAvatarMe", {"size": "small"}),
         ("updateBotEndpoints", {"url": "https://example.test/hook", "type": "ReceiveUpdate"}),
         ("updateBotEndpoints", {"url": "https://example.test/hook", "type": "ReceiveInlineMessage"}),
-        ("updateBotEndpoints", {"url": "https://example.test/hook", "type": "ReceiveQuery"}),
+        ("updateBotEndpoints", {"url": "https://example.test/hook", "type": "GetSelectionItem"}),
     ]
 
 
