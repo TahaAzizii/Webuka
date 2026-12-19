@@ -1,3 +1,5 @@
+from webuka import Webot
+
 import asyncio
 
 import pytest
