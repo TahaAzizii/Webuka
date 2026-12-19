@@ -252,6 +252,16 @@ class Webot:
             "editChatKeypad", chat_id=chat_id, chat_keypad=chat_keypad
         )
 
+    async def edit_inline_keypad(
+        self, chat_id: str, message_id: str, inline_keypad: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Rubka-compatible alias for editing a message's inline keypad."""
+        return await self.edit_message_keypad(chat_id, message_id, inline_keypad)
+
+    async def remove_keypad(self, chat_id: str) -> dict[str, Any]:
+        """Remove the persistent chat keypad."""
+        return await self.edit_chat_keypad(chat_id, None)
+
     async def request_send_file(self, media_type: str = "File") -> dict[str, Any]:
         allowed = {"File", "Image", "Voice", "Music", "Gif", "Video"}
         if media_type not in allowed:
