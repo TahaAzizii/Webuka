@@ -846,10 +846,10 @@ class Webot:
 
 # Robot remains as a compatibility alias; Webot is the canonical public name.
 Robot = Webot
-from .sync import Bot
+from .sync import Bot, SyncScheduledTask
 
 __all__ = [
-    "APIError", "Bot", "ChatKeypadBuilder", "CapacityError", "HTTPError", "NativeClient",
+    "APIError", "Bot", "SyncScheduledTask", "ChatKeypadBuilder", "CapacityError", "HTTPError", "NativeClient",
     "ProtocolError", "ResponseLimitError", "Robot", "TransportError", "TransferError", "TransferLimitError",
     "InlineBuilder", "InlineMessage", "Message", "Webot", "WebukaError", "Router", "MiddlewareManager", "MiddlewarePriority", "Conversation", "ConversationManager", "WebhookApp", "PluginManager", "MemoryStateStore", "SQLiteStateStore", "StateCapacityError", "__version__", "filters", "version",
 ]
