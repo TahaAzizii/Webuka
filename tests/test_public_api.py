@@ -116,6 +116,8 @@ def test_rubka_callback_decorator_aliases_are_available_on_both_clients():
     from webuka import Bot, Robot
 
     assert Robot.on_callback_query is Robot.on_callback
+    assert Robot.callback_query_handler is Robot.on_callback
+    assert Robot.callback_query is Robot.on_callback
     assert Bot.on_callback_query is Bot.on_callback
     assert Bot.callback_query_handler is Bot.on_callback
     assert Bot.callback_query is Bot.on_callback
