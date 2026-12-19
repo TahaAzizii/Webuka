@@ -1,0 +1,30 @@
+name: One-time Rust formatting
+
+on:
+  push:
+    branches: ["feat/rust-core-foundation"]
+
+permissions:
+  contents: write
+
+jobs:
+  format:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feat/rust-core-foundation
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: Apply rustfmt and commit only formatting changes
+        run: |
+          cargo fmt --all
+          if ! git diff --quiet; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add crates/webuka-core/src/lib.rs
+            git commit -m "Apply rustfmt to native transfer code"
+            git push origin HEAD:feat/rust-core-foundation
+          fi
