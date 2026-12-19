@@ -12,43 +12,54 @@ def test_package_exports_native_version():
 
 def test_robot_rejects_empty_token():
     with pytest.raises(ValueError):
-        webuka.Robot("")
+        webuka.Webot("")
 
 
 def test_robot_rejects_invalid_concurrency():
     with pytest.raises(ValueError):
-        webuka.Robot("test-token", max_concurrent_requests=0)
+        webuka.Webot("test-token", max_concurrent_requests=0)
 
 
 def test_robot_rejects_invalid_timeout():
     with pytest.raises(ValueError):
-        webuka.Robot("test-token", timeout=float("inf"))
+        webuka.Webot("test-token", timeout=float("inf"))
 
 
 def test_robot_rejects_invalid_rate_limit():
     with pytest.raises(ValueError):
-        webuka.Robot("test-token", max_requests_per_second=-1)
+        webuka.Webot("test-token", max_requests_per_second=-1)
 
 
 def test_robot_rejects_zero_response_limit():
     with pytest.raises(ValueError):
-        webuka.Robot("test-token", max_response_bytes=0)
+        webuka.Webot("test-token", max_response_bytes=0)
 
 
 def test_bot_alias_points_to_robot():
-    assert webuka.Bot is webuka.Robot
+    assert webuka.Bot is webuka.Webot
 
 
 def test_native_request_capacity_is_configured():
-    bot = webuka.Robot("test-token", max_concurrent_requests=3)
+    bot = webuka.Webot("test-token", max_concurrent_requests=3)
     assert bot.available_request_slots == 3
 
 
 def test_invalid_api_method_is_rejected_before_network_io():
-    bot = webuka.Robot("test-token")
+    bot = webuka.Webot("test-token")
 
     async def run():
         with pytest.raises(ValueError):
             await bot.api_call("invalid-method!")
 
     asyncio.run(run())
+
+def test_webot_is_canonical_and_legacy_names_are_aliases():
+    assert webuka.Robot is webuka.Webot
+    assert webuka.Bot is webuka.Webot
+
+
+def test_native_errors_are_exposed_as_clear_categories(mock_api=None):
+    from webuka.errors import APIError, translate_native_error
+    error = translate_native_error(RuntimeError("Rubika API error (INVALID): bad request"))
+    assert isinstance(error, APIError)
+    assert "[RUBIKA_API_ERROR]" in str(error)
