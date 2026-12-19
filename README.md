@@ -149,6 +149,18 @@ async def filtered(bot, message):
 
 Filter composition supports both regular and async predicates.
 
+## State storage
+
+The default state store is bounded in-memory storage. Use SQLite when state must survive process restarts:
+
+```python
+bot = Webot("TOKEN", state_db="webuka-state.sqlite3")
+await bot.set_state("user:123", {"step": "waiting"}, namespace="registration", ttl=900)
+state = await bot.get_state("user:123", namespace="registration")
+```
+
+Both stores support namespaces, TTL, deletion and clearing. State values must be JSON-serializable.
+
 ## Plugins
 
 ```python

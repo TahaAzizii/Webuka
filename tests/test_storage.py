@@ -1,0 +1,36 @@
+import asyncio
+
+from webuka import MemoryStateStore, SQLiteStateStore, Webot
+
+
+def test_memory_state_store_namespace_ttl_and_capacity():
+    store = MemoryStateStore(max_entries=2)
+    async def run():
+        await store.set("key", {"step": 1}, namespace="flow")
+        await store.set("temp", "value", ttl=0.01)
+        assert await store.get("key", namespace="flow") == {"step": 1}
+        assert await store.get("key") is None
+        await asyncio.sleep(0.02)
+        assert await store.get("temp") is None
+        await store.set("other", 2)
+        await store.set("third", 3)
+        assert await store.delete("other")
+        assert await store.clear(namespace="flow") == 1
+    asyncio.run(run())
+
+
+def test_sqlite_state_persists_between_instances(tmp_path):
+    path = str(tmp_path / "state.sqlite3")
+    first = SQLiteStateStore(path)
+    second = SQLiteStateStore(path)
+    async def run():
+        await first.set("user:1", {"step": "confirm"}, namespace="signup")
+        assert await second.get("user:1", namespace="signup") == {"step": "confirm"}
+        assert await second.delete("user:1", namespace="signup")
+        assert await first.get("user:1", namespace="signup") is None
+    asyncio.run(run())
+
+
+def test_webot_defaults_to_memory_state_store():
+    bot = Webot("test-token")
+    assert isinstance(bot.state, MemoryStateStore)

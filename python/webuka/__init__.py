@@ -21,6 +21,7 @@ from .middleware import MiddlewareManager, MiddlewarePriority
 from .conversations import Conversation, ConversationManager
 from .webhook import WebhookApp
 from .plugins import PluginManager
+from .storage import MemoryStateStore, SQLiteStateStore, StateCapacityError
 from . import filters
 from .errors import (
     APIError,
@@ -78,6 +79,8 @@ class Webot:
         max_response_bytes: int = 4 * 1024 * 1024,
         max_upload_bytes: int = 50 * 1024 * 1024,
         max_concurrent_handlers: int = 32,
+        state_store: Any = None,
+        state_db: str | None = None,
     ) -> None:
         if not math.isfinite(timeout) or timeout <= 0:
             raise ValueError("timeout must be a finite number greater than zero")
@@ -113,6 +116,9 @@ class Webot:
         self._routers: list[Router] = []
         self.conversations = ConversationManager(self)
         self.plugins = PluginManager(self)
+        if state_store is not None and state_db is not None:
+            raise ValueError('pass either state_store or state_db, not both')
+        self.state = state_store or (SQLiteStateStore(state_db) if state_db else MemoryStateStore())
         self._running = False
         self._created_at = time.monotonic()
         self._started_at: float | None = None
@@ -638,6 +644,18 @@ class Webot:
         for router in tuple(self._routers):
             await router.dispatch(self, update)
 
+    async def get_state(self, key: str, *, namespace: str = "default", default: Any = None):
+        return await self.state.get(key, namespace=namespace, default=default)
+
+    async def set_state(self, key: str, value: Any, *, namespace: str = "default", ttl: float | None = None):
+        await self.state.set(key, value, namespace=namespace, ttl=ttl)
+
+    async def delete_state(self, key: str, *, namespace: str = "default") -> bool:
+        return await self.state.delete(key, namespace=namespace)
+
+    async def clear_state(self, *, namespace: str | None = None) -> int:
+        return await self.state.clear(namespace=namespace)
+
     async def wait_for_message(self, chat_id: str, **options: Any):
         return await self.conversations.wait_for_message(chat_id, **options)
 
@@ -817,5 +835,5 @@ from .sync import Bot
 __all__ = [
     "APIError", "Bot", "ChatKeypadBuilder", "CapacityError", "HTTPError", "NativeClient",
     "ProtocolError", "ResponseLimitError", "Robot", "TransportError", "TransferError", "TransferLimitError",
-    "InlineBuilder", "InlineMessage", "Message", "Webot", "WebukaError", "Router", "MiddlewareManager", "MiddlewarePriority", "Conversation", "ConversationManager", "WebhookApp", "PluginManager", "__version__", "filters", "version",
+    "InlineBuilder", "InlineMessage", "Message", "Webot", "WebukaError", "Router", "MiddlewareManager", "MiddlewarePriority", "Conversation", "ConversationManager", "WebhookApp", "PluginManager", "MemoryStateStore", "SQLiteStateStore", "StateCapacityError", "__version__", "filters", "version",
 ]
