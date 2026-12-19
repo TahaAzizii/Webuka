@@ -156,7 +156,12 @@ class Bot:
     def _loop_worker(self, ready: threading.Event) -> None:
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
-        self._loop = loop
+        with self._loop_lock:
+            if self._closed:
+                loop.close()
+                ready.set()
+                return
+            self._loop = loop
         ready.set()
         try:
             loop.run_forever()
@@ -168,7 +173,9 @@ class Bot:
                 loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
             loop.run_until_complete(loop.shutdown_asyncgens())
             loop.close()
-            self._loop = None
+            with self._loop_lock:
+                if self._loop is loop:
+                    self._loop = None
 
     def _ensure_loop(self) -> asyncio.AbstractEventLoop:
         with self._loop_lock:
@@ -193,6 +200,21 @@ class Bot:
             raise RuntimeError("Webuka Sync event loop failed to initialize")
         return loop
 
+    def _submit_coroutine(
+        self, coroutine: Any, loop: asyncio.AbstractEventLoop
+    ) -> Future[Any]:
+        try:
+            with self._loop_lock:
+                if self._closed:
+                    raise RuntimeError("Webuka Bot has been closed")
+                if loop.is_closed() or not loop.is_running():
+                    raise RuntimeError("Webuka Sync event loop is not accepting work")
+                return asyncio.run_coroutine_threadsafe(coroutine, loop)
+        except BaseException:
+            if inspect.iscoroutine(coroutine):
+                coroutine.close()
+            raise
+
     def _run(self, awaitable: Any) -> Any:
         try:
             asyncio.get_running_loop()
@@ -216,9 +238,18 @@ class Bot:
             if inspect.iscoroutine(awaitable):
                 awaitable.close()
             raise
+
         async def wait_for_result():
             return await awaitable
-        return asyncio.run_coroutine_threadsafe(wait_for_result(), loop).result()
+
+        runner = wait_for_result()
+        try:
+            future = self._submit_coroutine(runner, loop)
+        except BaseException:
+            if inspect.iscoroutine(awaitable):
+                awaitable.close()
+            raise
+        return future.result()
 
     def __getattr__(self, name: str) -> Any:
         target = getattr(self._webot, name)
@@ -403,7 +434,13 @@ class Bot:
             if inspect.iscoroutine(awaitable):
                 awaitable.close()
             raise
-        return asyncio.run_coroutine_threadsafe(register_and_wait(), loop)
+        runner = register_and_wait()
+        try:
+            return self._submit_coroutine(runner, loop)
+        except BaseException:
+            if inspect.iscoroutine(awaitable):
+                awaitable.close()
+            raise
 
     def send_scheduled_message(
         self, chat_id: str, text: str, *, delay: float, **options: Any
