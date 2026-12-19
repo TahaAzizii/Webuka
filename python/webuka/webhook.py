@@ -1,6 +1,7 @@
 """Framework-independent ASGI webhook receiver with bounded request handling."""
 from __future__ import annotations
 
+import asyncio
 import hmac
 import json
 from collections import OrderedDict
@@ -29,7 +30,7 @@ class WebhookApp:
         self.path = path
         self.secret_token = secret_token
         self.max_body_bytes = max_body_bytes
-        self._semaphore = __import__("asyncio").Semaphore(max_concurrent_updates)
+        self._semaphore = asyncio.Semaphore(max_concurrent_updates)
         self._seen: OrderedDict[str, None] = OrderedDict()
         self._seen_limit = deduplicate_updates
 
@@ -67,12 +68,20 @@ class WebhookApp:
         length = headers.get("content-length")
         if length is not None:
             try:
-                if int(length) > self.max_body_bytes:
+                parsed_length = int(length)
+                if parsed_length < 0:
+                    raise ValueError
+                if parsed_length > self.max_body_bytes:
                     await self._respond(send, 413, b'{"error":"payload_too_large"}')
                     return
             except ValueError:
                 await self._respond(send, 400, b'{"error":"invalid_content_length"}')
                 return
+
+        content_type = headers.get("content-type", "")
+        if content_type and not content_type.lower().startswith("application/json"):
+            await self._respond(send, 415, b'{"error":"unsupported_media_type"}')
+            return
 
         body = bytearray()
         while True:
