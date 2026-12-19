@@ -25,6 +25,7 @@ A method name alone is not proof of compatibility. Before marking a feature comp
 ## Updates, polling and webhook
 
 - [x] `getMe`, `getUpdates` and bounded polling
+- [x] Stop interrupts idle and in-flight polling; cancellation cleans up child tasks
 - [x] Per-chat FIFO dispatch with parallelism across unrelated chats
 - [x] Optional offset persistence through the configured state backend
 - [~] Offset persistence is durable only when the supplied backend is durable (for example SQLite)
