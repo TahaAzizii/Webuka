@@ -100,6 +100,16 @@ Implemented convenience methods are an initial subset and are being expanded aga
 - `docs/rubka-feature-map.md` — Rubka feature-family migration map.
 - `docs/adding-api-method.md` — how to add a convenience method without touching Rust.
 
+## Installation
+
+After a compatible release is published to PyPI, install Webuka with:
+
+```bash
+python -m pip install webuka
+```
+
+The release pipeline builds native wheels for supported 64-bit Linux, Windows, and macOS targets and CPython 3.10–3.13. A matching wheel installs without requiring users to install Rust.
+
 ## Development build
 
 Requirements: Python 3.10+, Rust stable toolchain and Maturin.
