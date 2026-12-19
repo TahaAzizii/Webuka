@@ -241,6 +241,34 @@ class Webot:
     async def get_chat_member(self, **params: Any) -> dict[str, Any]:
         return await self.api.get_chat_member(**params)
 
+    async def is_joined(self, chat_id: str, user_id: str) -> bool:
+        if not chat_id or not user_id:
+            raise ValueError("chat_id and user_id must be non-empty strings")
+        response = await self.get_chat_member(chat_id=chat_id, user_id=user_id)
+        data = response.get("data", response) if isinstance(response, dict) else {}
+        member = data.get("chat_member") or data.get("member") if isinstance(data, dict) else None
+        return isinstance(member, dict) and bool(member)
+
+    async def check_join(self, chat_id: str, user_id: str) -> bool:
+        return await self.is_joined(chat_id, user_id)
+
+    async def member_is_joined(self, chat_id: str, user_id: str) -> bool:
+        return await self.is_joined(chat_id, user_id)
+
+    async def member_is_admin(self, chat_id: str, user_id: str) -> bool:
+        member = await self.get_chat_member(chat_id=chat_id, user_id=user_id)
+        data = member.get("data", member) if isinstance(member, dict) else {}
+        payload = (data.get("chat_member") or data.get("member")) if isinstance(data, dict) else None
+        status = str(payload.get("status", "")).casefold() if isinstance(payload, dict) else ""
+        return status in {"admin", "administrator", "creator", "owner"}
+
+    async def member_is_owner(self, chat_id: str, user_id: str) -> bool:
+        member = await self.get_chat_member(chat_id=chat_id, user_id=user_id)
+        data = member.get("data", member) if isinstance(member, dict) else {}
+        payload = (data.get("chat_member") or data.get("member")) if isinstance(data, dict) else None
+        status = str(payload.get("status", "")).casefold() if isinstance(payload, dict) else ""
+        return status in {"creator", "owner"}
+
     async def get_admin_permissions(self, **params: Any) -> dict[str, Any]:
         return await self.api.get_admin_permissions(**params)
 
