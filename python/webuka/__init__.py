@@ -15,7 +15,8 @@ from typing import Any, Iterable
 
 try:
     from ._native import NativeClient, version
-except (ImportError, OSError) as _native_import_error:
+except (ImportError, OSError) as exc:
+    _NATIVE_IMPORT_ERROR = exc
     class NativeClient:
         """Fail clearly when the optional compiled extension cannot be loaded."""
 
@@ -23,7 +24,7 @@ except (ImportError, OSError) as _native_import_error:
             raise RuntimeError(
                 "Webuka's Rust extension is unavailable. Install a compatible "
                 "wheel or build the extension with 'maturin develop'."
-            ) from _native_import_error
+            ) from _NATIVE_IMPORT_ERROR
 
     def version() -> str:
         """Return package metadata version when the native module is unavailable."""
