@@ -49,6 +49,5 @@ class Webot:
     def available_request_slots(self) -> int: ...
 
 Robot = Webot
-Bot = Webot
 def version() -> str: ...
 __version__: str
