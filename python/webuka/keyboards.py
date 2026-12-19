@@ -39,8 +39,8 @@ class InlineBuilder:
         return _simple_button(id, text)
 
     @staticmethod
-    def button_custom(button_type: str, id: str, text: str, **fields: Any) -> dict[str, Any]:
-        return _custom_button(button_type, id, text, **fields)
+    def button_custom(button_type: str, button_id: str, text: str, **fields: Any) -> dict[str, Any]:
+        return _custom_button(button_type, button_id, text, **fields)
 
     def row(self, *buttons: dict[str, Any]) -> "InlineBuilder":
         if not buttons:
@@ -70,8 +70,8 @@ class ChatKeypadBuilder:
         return _simple_button(id, text)
 
     @staticmethod
-    def button_custom(button_type: str, id: str, text: str, **fields: Any) -> dict[str, Any]:
-        return _custom_button(button_type, id, text, **fields)
+    def button_custom(button_type: str, button_id: str, text: str, **fields: Any) -> dict[str, Any]:
+        return _custom_button(button_type, button_id, text, **fields)
 
     def row(self, *buttons: dict[str, Any]) -> "ChatKeypadBuilder":
         if not buttons:
