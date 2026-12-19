@@ -13,7 +13,7 @@ import mimetypes
 import time
 from typing import Any, Iterable
 
-from ._native import NativeClient, NativeUpdateQueue, version
+from ._native import NativeClient, NativeUpdateQueue, match_handler_indices, version
 from .models import InlineMessage, JoinResult, Message
 from .keyboards import ChatKeypadBuilder, InlineBuilder
 from .router import Router
@@ -977,22 +977,40 @@ class Webot:
         if update_type == "ReceiveQuery":
             inline_message = InlineMessage(self, update.get("inline_message") or {})
             self.conversations.resolve_callback(inline_message)
-            for registry in (self._callback_handlers, self._inline_query_handlers):
-                for entry in tuple(registry):
-                    button_id = entry["button_id"]
-                    if button_id is not None and button_id != inline_message.button_id:
-                        continue
-                    try:
-                        await self._run_registered_handler(entry["function"], inline_message, self, inline_message)
-                    except Exception as exc:
-                        await self._report_handler_error(exc)
+            registrations = [
+                {"kind": "callback", "button_id": entry["button_id"]}
+                for entry in self._callback_handlers
+            ] + [
+                {"kind": "inline_query", "button_id": entry["button_id"]}
+                for entry in self._inline_query_handlers
+            ]
+            selected = match_handler_indices(update, registrations)
+            combined = [
+                ("callback", entry) for entry in tuple(self._callback_handlers)
+            ] + [
+                ("inline_query", entry) for entry in tuple(self._inline_query_handlers)
+            ]
+            for index in selected:
+                _, entry = combined[index]
+                try:
+                    await self._run_registered_handler(
+                        entry["function"], inline_message, self, inline_message
+                    )
+                except Exception as exc:
+                    await self._report_handler_error(exc)
             await self._dispatch_routers(update)
             return
         if update_type not in {"NewMessage", "UpdatedMessage"}:
-            for entry in tuple(self._event_handlers):
-                event_types = entry["event_types"]
-                if event_types is not None and update_type not in event_types:
-                    continue
+            handlers = tuple(self._event_handlers)
+            registrations = [
+                {
+                    "kind": "event",
+                    "event_types": sorted(entry["event_types"]) if entry["event_types"] is not None else None,
+                }
+                for entry in handlers
+            ]
+            for index in match_handler_indices(update, registrations):
+                entry = handlers[index]
                 try:
                     await self._run_registered_handler(entry["function"], update, self, update)
                 except Exception as exc:
@@ -1001,26 +1019,28 @@ class Webot:
             return
         if update_type == "NewMessage":
             message = Message(self, update)
-            handlers = self._message_handlers
-        elif update_type == "UpdatedMessage":
-            message = Message(self, update)
-            handlers = self._edited_message_handlers
+            handlers = tuple(self._message_handlers)
+            kind = "message"
         else:
-            return
+            message = Message(self, update)
+            handlers = tuple(self._edited_message_handlers)
+            kind = "edited_message"
 
         if update_type == "NewMessage":
             self.conversations.resolve_message(message)
 
-        for entry in tuple(handlers):
+        registrations = [
+            {
+                "kind": kind,
+                "commands": sorted(entry["commands"]) if entry["commands"] is not None else None,
+            }
+            for entry in handlers
+        ]
+        for index in match_handler_indices(update, registrations):
+            entry = handlers[index]
             try:
                 if entry["commands"] is not None:
                     command_text = message.text.lstrip()
-                    if not command_text.startswith("/"):
-                        continue
-                    parts = command_text[1:].split(maxsplit=1)
-                    command = parts[0].split("@", 1)[0] if parts else ""
-                    if command not in entry["commands"]:
-                        continue
                     message.args = command_text.split()[1:]
                 predicate = entry["filters"]
                 if predicate is not None:
