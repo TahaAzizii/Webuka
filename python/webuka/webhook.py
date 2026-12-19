@@ -127,10 +127,11 @@ class WebhookApp:
                     return
                 if event["type"] != "http.request":
                     continue
-                body.extend(event.get("body", b""))
-                if len(body) > self.max_body_bytes:
+                chunk = event.get("body", b"")
+                if len(body) + len(chunk) > self.max_body_bytes:
                     await self._respond(send, 413, b'{"error":"payload_too_large"}')
                     return
+                body.extend(chunk)
                 if not event.get("more_body", False):
                     break
 
