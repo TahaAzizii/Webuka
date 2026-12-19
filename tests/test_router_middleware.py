@@ -93,3 +93,33 @@ def test_middleware_error_handler_can_consume_exception():
         raise ValueError("expected")
     asyncio.run(bot._run_registered_handler(handler, object(), bot, object()))
     assert seen == ["expected"]
+
+
+def test_error_middleware_handles_before_and_after_failures():
+    from webuka.middleware import MiddlewareManager
+
+    async def run():
+        manager = MiddlewareManager()
+        seen = []
+
+        async def broken_before(bot, message, context):
+            raise RuntimeError("before failed")
+
+        async def broken_after(bot, message, context, result):
+            raise RuntimeError("after failed")
+
+        async def recover(bot, message, context, error):
+            seen.append(str(error))
+            return True
+
+        manager.add_error_middleware(recover)
+        manager.add_before_middleware(broken_before)
+        assert await manager.run(None, None, lambda: "unused") is None
+
+        manager = MiddlewareManager()
+        manager.add_error_middleware(recover)
+        manager.add_after_middleware(broken_after)
+        assert await manager.run(None, None, lambda: "result") is None
+        assert seen == ["before failed", "after failed"]
+
+    asyncio.run(run())
