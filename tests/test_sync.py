@@ -154,3 +154,112 @@ def test_sync_add_task_uses_persistent_loop_and_returns_thread_safe_future():
     future = bot.add_task(asyncio.sleep(0.01, result="finished"))
     assert future.result(timeout=2) == "finished"
     bot.close()
+
+
+def test_sync_submission_rejects_stopped_loop_and_closes_coroutine():
+    bot = Bot("test-token")
+    loop = asyncio.new_event_loop()
+    coroutine = asyncio.sleep(0)
+
+    try:
+        with pytest.raises(RuntimeError, match="not accepting work"):
+            bot._submit_coroutine(coroutine, loop)
+        assert coroutine.cr_frame is None
+    finally:
+        loop.close()
+        bot.close()
+
+
+def test_sync_close_is_safe_when_loop_start_races_with_shutdown(monkeypatch):
+    bot = Bot("test-token")
+    worker_entered = threading.Event()
+    release_worker = threading.Event()
+    outcomes = []
+
+    original_worker = Bot._loop_worker
+
+    def delayed_worker(self, ready):
+        worker_entered.set()
+        assert release_worker.wait(timeout=2)
+        original_worker(self, ready)
+
+    monkeypatch.setattr(Bot, "_loop_worker", delayed_worker)
+
+    async def get_me(self):
+        return "unexpected"
+
+    monkeypatch.setattr(type(bot._webot), "get_me", get_me)
+
+    def invoke():
+        try:
+            outcomes.append(bot.get_me())
+        except RuntimeError as exc:
+            outcomes.append(str(exc))
+
+    caller = threading.Thread(target=invoke)
+    caller.start()
+    assert worker_entered.wait(timeout=2)
+
+    closer = threading.Thread(target=bot.close, kwargs={"timeout": 2})
+    closer.start()
+    release_worker.set()
+
+    caller.join(timeout=3)
+    closer.join(timeout=3)
+
+    assert not caller.is_alive()
+    assert not closer.is_alive()
+    assert outcomes and "closed" in outcomes[0].lower()
+    assert bot._loop is None
+    assert bot._loop_thread is None
+
+
+def test_sync_close_rejects_boolean_timeout():
+    bot = Bot("test-token")
+    with pytest.raises(ValueError, match="finite number"):
+        bot.close(timeout=True)
+    bot.close()
+
+
+def test_sync_close_is_safe_when_called_concurrently(monkeypatch):
+    bot = Bot("test-token")
+
+    async def get_me(self):
+        return "ready"
+
+    monkeypatch.setattr(type(bot._webot), "get_me", get_me)
+    assert bot.get_me() == "ready"
+
+    errors = []
+
+    def close_bot():
+        try:
+            bot.close(timeout=2)
+        except BaseException as exc:
+            errors.append(exc)
+
+    closers = [threading.Thread(target=close_bot) for _ in range(2)]
+    for closer in closers:
+        closer.start()
+    for closer in closers:
+        closer.join(timeout=3)
+
+    assert all(not closer.is_alive() for closer in closers)
+    assert errors == []
+    assert bot._loop is None
+    assert bot._loop_thread is None
+
+
+def test_sync_run_closes_awaitable_when_submission_is_rejected(monkeypatch):
+    bot = Bot("test-token")
+    loop = asyncio.new_event_loop()
+    coroutine = asyncio.sleep(0)
+    monkeypatch.setattr(Bot, "_ensure_loop", lambda self: loop)
+
+    try:
+        with pytest.raises(RuntimeError, match="not accepting work"):
+            bot._run(coroutine)
+        assert coroutine.cr_frame is None
+    finally:
+        loop.close()
+        bot.close()
