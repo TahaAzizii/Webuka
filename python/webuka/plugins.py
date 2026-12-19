@@ -20,6 +20,15 @@ class PluginManager:
             raise ValueError("plugin must expose a non-empty name or module __name__")
         return name
 
+    async def _cleanup_failed_setup(self, plugin: Any) -> None:
+        shutdown = getattr(plugin, "shutdown", None)
+        if callable(shutdown):
+            try:
+                await self.bot._invoke(shutdown, self.bot)
+            except BaseException:
+                # Preserve the setup/cancellation exception that triggered cleanup.
+                pass
+
     async def load(self, plugin: Any, *, name: str | None = None) -> str:
         if isinstance(plugin, str):
             # Importing a plugin executes its module code; only load trusted modules.
@@ -36,8 +45,9 @@ class PluginManager:
                 if setup is not None:
                     await self.bot._invoke(setup, self.bot)
                 self._active.add(plugin_name)
-            except Exception:
+            except BaseException:
                 self._plugins.pop(plugin_name, None)
+                await self._cleanup_failed_setup(plugin)
                 raise
         return plugin_name
 
@@ -63,7 +73,11 @@ class PluginManager:
             if setup is not None:
                 if not callable(setup):
                     raise TypeError(f"plugin '{name}' setup attribute must be callable")
-                await self.bot._invoke(setup, self.bot)
+                try:
+                    await self.bot._invoke(setup, self.bot)
+                except BaseException:
+                    await self._cleanup_failed_setup(plugin)
+                    raise
             self._active.add(name)
 
     async def shutdown_all(self) -> None:
