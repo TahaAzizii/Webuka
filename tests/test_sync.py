@@ -147,3 +147,10 @@ def test_sync_message_resolves_async_author_properties(monkeypatch):
 
     assert message.author_name == "Taha Azizi"
     bot.close()
+
+
+def test_sync_add_task_uses_persistent_loop_and_returns_thread_safe_future():
+    bot = Bot("test-token")
+    future = bot.add_task(asyncio.sleep(0.01, result="finished"))
+    assert future.result(timeout=2) == "finished"
+    bot.close()
