@@ -126,3 +126,24 @@ def test_sync_facade_reuses_one_event_loop_and_closes_it(monkeypatch):
     assert bot._loop is None
     with pytest.raises(RuntimeError, match="has been closed"):
         bot.get_me()
+
+
+def test_sync_message_resolves_async_author_properties(monkeypatch):
+    from webuka import Message
+    from webuka.sync import SyncMessage
+
+    bot = Bot("test-token")
+
+    async def get_name(self, *, chat_id):
+        return {"data": {"first_name": "Taha", "last_name": "Azizi"}}
+
+    monkeypatch.setattr(type(bot._webot), "get_name", get_name)
+    async_message = Message(bot._webot, {
+        "type": "NewMessage",
+        "chat_id": "chat-1",
+        "new_message": {"message_id": "m1", "sender_id": "u1", "text": "hi"},
+    })
+    message = SyncMessage(bot, async_message)
+
+    assert message.author_name == "Taha Azizi"
+    bot.close()
