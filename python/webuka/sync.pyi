@@ -1,5 +1,7 @@
 from typing import Any, Iterable
 
+from .models import JoinResult
+
 class SyncMessage:
     chat_id: str
     chat_type: str
