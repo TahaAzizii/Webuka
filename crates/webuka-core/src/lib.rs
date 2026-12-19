@@ -19,19 +19,16 @@ use tokio_util::io::ReaderStream;
 static TEMP_FILE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 fn is_loopback_host(url: &Url) -> bool {
-    matches!(
-        url.host_str(),
-        Some("localhost" | "127.0.0.1" | "[::1]")
-    )
+    matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
 }
 
 fn redirect_is_allowed(previous: &[Url], next: &Url) -> bool {
     if next.scheme() == "https" {
         return true;
     }
-    let initial_local_http = previous.first().is_some_and(|initial| {
-        initial.scheme() == "http" && is_loopback_host(initial)
-    });
+    let initial_local_http = previous
+        .first()
+        .is_some_and(|initial| initial.scheme() == "http" && is_loopback_host(initial));
     next.scheme() == "http" && initial_local_http && is_loopback_host(next)
 }
 
