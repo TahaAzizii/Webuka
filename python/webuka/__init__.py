@@ -873,12 +873,13 @@ class Webot:
         async def send(chat_id):
             nonlocal next_start
             if delay_between:
+                # Serialize reservation and waiting so timer coalescing on
+                # Windows cannot make multiple sends start in the same tick.
                 async with schedule_lock:
-                    scheduled_start = max(loop.time(), next_start)
-                    next_start = scheduled_start + delay_between
-                wait = scheduled_start - loop.time()
-                if wait > 0:
-                    await asyncio.sleep(wait)
+                    wait = next_start - loop.time()
+                    if wait > 0:
+                        await asyncio.sleep(wait)
+                    next_start = loop.time() + delay_between
             return await self.send_message(chat_id, text, **options)
 
         return await self._bounded_map(recipients, send, concurrency)
