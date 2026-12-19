@@ -6,28 +6,29 @@ Webuka is an independent implementation. Do not copy Rubka source files, impleme
 
 ## 1. Developer experience and runtime
 
-- [ ] Robot construction and configuration
-- [ ] Familiar `@bot.on_message(...)` decorator
-- [ ] Sync and Async user-facing modes
-- [ ] Start, stop, startup and shutdown lifecycle
+- [x] Robot construction and configuration
+- [x] Familiar `@bot.on_message(...)` decorator
+- [x] Sync and Async user-facing modes
+- [x] Start, stop, startup and shutdown lifecycle
 - [ ] Graceful cancellation and cleanup
 - [ ] Multiple bots in one process with isolation
 - [ ] Environment-based configuration and safe token handling
 
 ## 2. Updates and handlers
 
-- [ ] Polling and Webhook delivery
-- [ ] Message handlers and command matching
+- [x] Polling
+- [ ] Webhook delivery
+- [x] Message handlers and command matching
 - [ ] Callback handlers
 - [ ] Inline-query handlers and InlineMessage response API
 - [ ] Event handler registration, removal and dispatch
 - [ ] Update normalization and typed update models
 - [ ] Handler groups, ordering and propagation/stop rules
-- [ ] Error handlers and structured error context
+- [x] Error handlers and structured error context
 
 ## 3. Filters and routing
 
-- [ ] Text, command, regex and message-type filters
+- [x] Text, command, regex and message-type filters
 - [ ] Sender/chat filters
 - [ ] Callback data filters
 - [ ] Filter composition (AND, OR, NOT)
@@ -37,10 +38,11 @@ Webuka is an independent implementation. Do not copy Rubka source files, impleme
 
 ## 4. Message model and responses
 
-- [ ] Message, InlineMessage and Update types
-- [ ] Reply and reply-to support
+- [x] Basic Message model
+- [ ] InlineMessage and complete Update models
+- [x] Reply and reply-to support
 - [ ] Text, metadata, Markdown and HTML helpers
-- [ ] Edit and delete operations
+- [x] Edit and delete operations
 - [ ] Forward operations
 - [ ] Poll, location and contact helpers
 - [ ] Raw payload access for forward compatibility
