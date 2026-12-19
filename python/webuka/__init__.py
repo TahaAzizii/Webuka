@@ -893,8 +893,9 @@ class Webot:
         self, prefix: str, button_id: str | None = None
     ):
         """Register an inline-query handler only when its text starts with prefix."""
-        if not isinstance(prefix, str) or not prefix:
+        if not isinstance(prefix, str) or not prefix.strip():
             raise ValueError("prefix must be a non-empty string")
+        prefix = prefix.strip()
         normalized_prefix = prefix if prefix.startswith("/") else f"/{prefix}"
 
         def decorator(function):
