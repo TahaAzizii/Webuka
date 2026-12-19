@@ -24,7 +24,11 @@ async fn wait_for_rate_slot(
         let scheduled_at = {
             let mut next_allowed = rate_gate.lock().await;
             let now = Instant::now();
-            let scheduled = if *next_allowed > now { *next_allowed } else { now };
+            let scheduled = if *next_allowed > now {
+                *next_allowed
+            } else {
+                now
+            };
             *next_allowed = scheduled + interval;
             scheduled
         };
