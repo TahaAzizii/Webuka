@@ -1115,12 +1115,22 @@ class Webot:
                 task.cancel()
             if pending_tasks:
                 await asyncio.gather(*pending_tasks, return_exceptions=True)
+            shutdown_error: BaseException | None = None
             for handler in tuple(self._shutdown_handlers):
-                await self._invoke(handler)
+                try:
+                    await self._invoke(handler)
+                except BaseException as exc:
+                    if shutdown_error is None:
+                        shutdown_error = exc
             try:
                 await self.plugins.shutdown_all()
+            except BaseException as exc:
+                if shutdown_error is None:
+                    shutdown_error = exc
             finally:
                 self._stop_event = None
+            if shutdown_error is not None:
+                raise shutdown_error
 
     def _request_stop(self) -> None:
         self._running = False
