@@ -29,10 +29,14 @@ impl NativeClient {
             return Err(PyValueError::new_err("token must not be empty"));
         }
         if token.contains('/') || token.contains('?') || token.contains('#') {
-            return Err(PyValueError::new_err("token contains invalid URL characters"));
+            return Err(PyValueError::new_err(
+                "token contains invalid URL characters",
+            ));
         }
         if timeout_seconds == 0 {
-            return Err(PyValueError::new_err("timeout_seconds must be greater than zero"));
+            return Err(PyValueError::new_err(
+                "timeout_seconds must be greater than zero",
+            ));
         }
         if max_concurrent_requests == 0 {
             return Err(PyValueError::new_err(
