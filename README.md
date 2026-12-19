@@ -32,6 +32,8 @@ The native transport rejects new calls immediately when all request slots are oc
 
 ## Current Python API
 
+`Webot` is the canonical async client. `Robot` is retained as an async compatibility alias. `Bot` is a separate synchronous facade.
+
 Async-first syntax:
 
 ```python
@@ -68,7 +70,7 @@ bot.run()
 The blocking `Bot` facade runs synchronous handlers in a bounded worker pool. Use `Webot` in applications that already use asyncio.
 
 
-`Webot` is the canonical client name. `Robot` and `Bot` remain compatibility aliases.
+`Webot` is the canonical client name. `Robot` remains an alias for `Webot`; `Bot` is the separate blocking interface.
 
 ```python
 import asyncio
