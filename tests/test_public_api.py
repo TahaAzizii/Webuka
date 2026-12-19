@@ -35,8 +35,9 @@ def test_robot_rejects_zero_response_limit():
         webuka.Webot("test-token", max_response_bytes=0)
 
 
-def test_bot_alias_points_to_robot():
-    assert webuka.Bot is webuka.Webot
+def test_bot_is_sync_and_robot_aliases_webot():
+    assert webuka.Bot is not webuka.Webot
+    assert webuka.Robot is webuka.Webot
 
 
 def test_native_request_capacity_is_configured():
@@ -55,10 +56,10 @@ def test_invalid_api_method_is_rejected_before_network_io():
 
 def test_webot_is_canonical_and_legacy_names_are_aliases():
     assert webuka.Robot is webuka.Webot
-    assert webuka.Bot is webuka.Webot
+    assert webuka.Bot is not webuka.Webot
 
 
-def test_native_errors_are_exposed_as_clear_categories(mock_api=None):
+def test_native_errors_are_exposed_as_clear_categories():
     from webuka.errors import APIError, translate_native_error
     error = translate_native_error(RuntimeError("Rubika API error (INVALID): bad request"))
     assert isinstance(error, APIError)
