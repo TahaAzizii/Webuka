@@ -10,9 +10,9 @@ This is the migration checklist. Status: [x] implemented with focused tests; [~]
 - [~] `run()`, graceful shutdown and cancellation (polling stop tested; reconnect/cancellation edge cases remain)
 - [~] `on_message` and command handlers; callback handlers are not implemented
 - [~] `on_inline_query` registration for `ReceiveQuery`; full inline query contract remains
-- [ ] Dispatcher, Router and composable handler groups
+- [~] Nested Router and handler groups; stop/propagation controls remain
 - [x] Filters and filter composition
-- [ ] Middleware lifecycle and error propagation
+- [~] Ordered before/after/error middleware with short-circuit and error consumption
 - [ ] Context and dependency injection
 - [~] Global bounded handler concurrency and backpressure
 

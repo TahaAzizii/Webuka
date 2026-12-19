@@ -14,6 +14,8 @@ from typing import Any
 from ._native import NativeClient, version
 from .models import InlineMessage, Message
 from .keyboards import ChatKeypadBuilder, InlineBuilder
+from .router import Router
+from .middleware import MiddlewareManager, MiddlewarePriority
 from . import filters
 from .errors import (
     APIError,
@@ -70,6 +72,8 @@ class Webot:
         self._callback_handlers: list[dict[str, Any]] = []
         self._inline_query_handlers: list[dict[str, Any]] = []
         self._event_handlers: list[dict[str, Any]] = []
+        self.middleware = MiddlewareManager()
+        self._routers: list[Router] = []
         self._running = False
         self._offset_id: str | None = None
 
@@ -277,6 +281,20 @@ class Webot:
     def on_update(self, event_type: Any = None):
         return self.on_event(event_type)
 
+    def include_router(self, router: Router) -> Router:
+        if not isinstance(router, Router):
+            raise TypeError("include_router expects a Router instance")
+        if router not in self._routers:
+            self._routers.append(router)
+        return router
+
+    async def _run_registered_handler(self, function, message, *args):
+        return await self.middleware.run(self, message, function, *args)
+
+    async def _dispatch_routers(self, update: dict[str, Any]) -> None:
+        for router in tuple(self._routers):
+            await router.dispatch(self, update)
+
     async def _report_handler_error(self, error: BaseException) -> None:
         if not self._error_handlers:
             raise error
@@ -301,9 +319,10 @@ class Webot:
                     if button_id is not None and button_id != inline_message.button_id:
                         continue
                     try:
-                        await self._invoke(entry["function"], self, inline_message)
+                        await self._run_registered_handler(entry["function"], inline_message, self, inline_message)
                     except Exception as exc:
                         await self._report_handler_error(exc)
+            await self._dispatch_routers(update)
             return
         if update_type not in {"NewMessage", "UpdatedMessage"}:
             for entry in tuple(self._event_handlers):
@@ -311,9 +330,10 @@ class Webot:
                 if event_types is not None and update_type not in event_types:
                     continue
                 try:
-                    await self._invoke(entry["function"], self, update)
+                    await self._run_registered_handler(entry["function"], update, self, update)
                 except Exception as exc:
                     await self._report_handler_error(exc)
+            await self._dispatch_routers(update)
             return
         if update_type == "NewMessage":
             message = Message(self, update)
@@ -341,9 +361,10 @@ class Webot:
                 if not passed:
                     continue
             try:
-                await self._invoke(entry["function"], self, message)
+                await self._run_registered_handler(entry["function"], message, self, message)
             except Exception as exc:
                 await self._report_handler_error(exc)
+        await self._dispatch_routers(update)
 
     async def start(self, *, poll_interval: float = 1.0, update_limit: int = 100) -> None:
         """Run bounded polling until stop() is called."""

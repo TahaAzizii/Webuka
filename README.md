@@ -129,6 +129,29 @@ async def help_callback(bot, message):
     await message.reply("This is the help section.")
 ```
 
+## Routers and middleware
+
+```python
+from webuka import Webot, Router, filters, MiddlewarePriority
+
+bot = Webot("YOUR_TOKEN")
+router = Router(name="account")
+
+@router.message(filters.command("start"))
+async def start(bot, message):
+    await message.reply("Welcome!")
+
+bot.include_router(router)
+
+@bot.middleware.before_middleware(MiddlewarePriority.HIGH)
+async def log_request(bot, message, context):
+    context["checked"] = True
+
+bot.run()
+```
+
+Routers can include child routers. Middleware supports ordered before/after/error stages, context shared across a handler pipeline, short-circuiting, and explicit error consumption.
+
 ## Architecture
 
 - `crates/webuka-core` — Rust/PyO3 extension and native HTTP transport.
