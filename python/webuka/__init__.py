@@ -27,7 +27,12 @@ from .webhook import WebhookApp
 from .plugins import PluginManager
 from .storage import MemoryStateStore, SQLiteStateStore, StateCapacityError
 from . import filters
-from .validation import finite_number as _finite_number
+from .validation import (
+    finite_number as _finite_number,
+    normalize_commands as _normalize_commands,
+    normalize_event_types as _normalize_event_types,
+    optional_nonempty_string as _optional_nonempty_string,
+)
 from .errors import (
     APIError,
     CapacityError,
@@ -640,9 +645,7 @@ class Webot:
 
     def on_message(self, filters: Any = None, commands: Any = None):
         """Register a NewMessage handler. Supports commands and composable callables."""
-        normalized = None if not commands else (
-            {commands.lstrip('/')} if isinstance(commands, str) else {str(item).lstrip('/') for item in commands}
-        )
+        normalized = _normalize_commands(commands)
         if filters is not None and not callable(filters):
             raise TypeError("filters must be a callable predicate")
         def decorator(function):
@@ -719,9 +722,7 @@ class Webot:
         return removed
 
     def add_event_handler(self, function, event_type=None):
-        allowed = None if event_type is None else (
-            {event_type} if isinstance(event_type, str) else set(event_type)
-        )
+        allowed = _normalize_event_types(event_type)
         self._event_handlers.append({"function": function, "event_types": allowed})
         return function
 
@@ -912,9 +913,7 @@ class Webot:
 
     def on_edited_message(self, filters: Any = None, commands: Any = None):
         """Register an UpdatedMessage handler."""
-        normalized = None if not commands else (
-            {commands.lstrip('/')} if isinstance(commands, str) else {str(item).lstrip('/') for item in commands}
-        )
+        normalized = _normalize_commands(commands)
         if filters is not None and not callable(filters):
             raise TypeError("filters must be a callable predicate")
         def decorator(function):
@@ -944,6 +943,7 @@ class Webot:
 
     def on_callback(self, button_id: str | None = None):
         """Register a callback handler, optionally for one inline button ID."""
+        button_id = _optional_nonempty_string(button_id, "button_id")
         def decorator(function):
             self._callback_handlers.append({"function": function, "button_id": button_id})
             return function
@@ -953,6 +953,7 @@ class Webot:
 
     def on_inline_query(self, button_id: str | None = None):
         """Register a handler for Rubika inline interaction updates."""
+        button_id = _optional_nonempty_string(button_id, "button_id")
         def decorator(function):
             self._inline_query_handlers.append({"function": function, "button_id": button_id})
             return function
