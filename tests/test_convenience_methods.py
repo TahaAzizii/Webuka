@@ -218,3 +218,49 @@ def test_send_button_helpers_build_inline_keypads():
     assert calls[1][2]["inline_keypad"]["rows"][0]["buttons"][0]["button_link"] == {
         "type": "url", "link_url": "https://example.com"
     }
+
+
+def test_set_commands_uses_official_bot_commands_parameter():
+    bot = Webot("test-token")
+    calls = []
+
+    async def api_call(method, **params):
+        calls.append((method, params))
+        return {"status": "OK"}
+
+    bot.api_call = api_call
+    commands = [{"command": "start", "description": "Start"}]
+    assert asyncio.run(bot.set_commands(commands)) == {"status": "OK"}
+    assert calls == [("setCommands", {"bot_commands": commands})]
+
+
+def test_chat_keypad_edit_and_remove_use_documented_payloads():
+    bot = Webot("test-token")
+    calls = []
+
+    async def api_call(method, **params):
+        calls.append((method, params))
+        return {"status": "OK"}
+
+    bot.api_call = api_call
+    keypad = {"rows": [{"buttons": [{"id": "a", "type": "Simple", "button_text": "A"}]}]}
+
+    async def run():
+        await bot.edit_chat_keypad("chat-1", keypad)
+        await bot.remove_keypad("chat-1")
+
+    asyncio.run(run())
+    assert calls == [
+        ("editChatKeypad", {"chat_id": "chat-1", "chat_keypad_type": "New", "chat_keypad": keypad}),
+        ("editChatKeypad", {"chat_id": "chat-1", "chat_keypad_type": "Remove"}),
+    ]
+
+
+def test_singular_webhook_alias_rejects_missing_endpoint_type():
+    bot = Webot("test-token")
+    try:
+        asyncio.run(bot.update_bot_endpoint(url="https://example.test/hook"))
+    except TypeError as exc:
+        assert "endpoint_type" in str(exc)
+    else:
+        raise AssertionError("endpoint type must be explicit for update_bot_endpoint")
