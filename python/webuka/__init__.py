@@ -17,7 +17,7 @@ from ._native import NativeClient, NativePollScheduler, NativePollingOffset, Nat
 from .models import InlineMessage, JoinResult, Message
 from .keyboards import ChatKeypadBuilder, InlineBuilder
 from .router import Router
-from .middleware import MiddlewareManager, MiddlewarePriority
+from .middleware import MiddlewareExecutionError, MiddlewareManager, MiddlewarePriority
 from .conversations import Conversation, ConversationManager
 from .webhook import WebhookApp
 from .plugins import PluginManager
@@ -1249,5 +1249,5 @@ from .sync import Bot, SyncScheduledTask
 __all__ = [
     "APIError", "Bot", "SyncScheduledTask", "ChatKeypadBuilder", "CapacityError", "HTTPError", "NativeClient",
     "ProtocolError", "ResponseLimitError", "TransportError", "TransferError", "TransferLimitError",
-    "InlineBuilder", "InlineMessage", "JoinResult", "Message", "Webot", "WebukaError", "Router", "MiddlewareManager", "MiddlewarePriority", "Conversation", "ConversationManager", "WebhookApp", "PluginManager", "MemoryStateStore", "SQLiteStateStore", "StateCapacityError", "__version__", "filters", "version",
+    "InlineBuilder", "InlineMessage", "JoinResult", "Message", "Webot", "WebukaError", "Router", "MiddlewareManager", "MiddlewarePriority", "MiddlewareExecutionError", "Conversation", "ConversationManager", "WebhookApp", "PluginManager", "MemoryStateStore", "SQLiteStateStore", "StateCapacityError", "__version__", "filters", "version",
 ]

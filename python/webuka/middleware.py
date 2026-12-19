@@ -23,6 +23,21 @@ async def _call(function: Callable[..., Any], *args: Any) -> Any:
     return result
 
 
+class MiddlewareExecutionError(RuntimeError):
+    """Raised when error middleware itself fails while handling a handler error."""
+
+    def __init__(self, original_error: Exception, middleware_errors: list[Exception]) -> None:
+        self.original_error = original_error
+        self.middleware_errors = tuple(middleware_errors)
+        details = "; ".join(
+            f"{type(error).__name__}: {error}" for error in middleware_errors
+        )
+        super().__init__(
+            f"{len(middleware_errors)} error middleware callback(s) failed "
+            f"while handling {type(original_error).__name__}: {details}"
+        )
+
+
 class MiddlewareManager:
     """Ordered before/after/error middleware with shared per-handler context."""
 
@@ -102,9 +117,20 @@ class MiddlewareManager:
                 await _call(middleware, bot, message, context, result)
             return result
         except Exception as error:
+            context["error"] = error
             handled = False
+            middleware_errors: list[Exception] = []
+            # Continue through the error chain if an observer/recovery callback fails.
             for middleware in self._ordered("error", self._error):
-                handled = bool(await _call(middleware, bot, message, context, error)) or handled
+                try:
+                    result = await _call(middleware, bot, message, context, error)
+                except Exception as middleware_error:
+                    middleware_errors.append(middleware_error)
+                    continue
+                handled = bool(result) or handled
+
+            if middleware_errors:
+                raise MiddlewareExecutionError(error, middleware_errors) from error
             if not handled:
                 raise
             return None
