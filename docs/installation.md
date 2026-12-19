@@ -18,13 +18,6 @@ A compatible prebuilt wheel includes the native Rust extension. Installing that 
 python -c "import webuka; print(webuka.__version__)"
 ```
 
-To inspect the package and native extension diagnostics, use the CLI when installed:
-
-```bash
-webuka --version
-webuka doctor
-```
-
 ## Build from source
 
 If no compatible wheel exists for the current Python/platform combination, pip may need to build the extension from source. Source builds require a supported Rust stable toolchain and the platform's native build prerequisites.
