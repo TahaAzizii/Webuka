@@ -146,7 +146,7 @@ class WebhookApp:
             # receiveInlineMessage as {"inline_message": {...}}.
             if "update" in update:
                 update = update["update"]
-                if not isinstance(update, dict) or not isinstance(update.get("type"), str):
+                if not isinstance(update, dict) or not isinstance(update.get("type"), str) or not update.get("type").strip():
                     await self._respond(send, 400, b'{"error":"invalid_update"}')
                     return
             elif "inline_message" in update:
@@ -158,7 +158,7 @@ class WebhookApp:
                     "type": "ReceiveQuery",
                     "inline_message": inline_message,
                 }
-            elif not isinstance(update.get("type"), str):
+            elif not isinstance(update.get("type"), str) or not update.get("type").strip():
                 await self._respond(send, 400, b'{"error":"invalid_update"}')
                 return
 
