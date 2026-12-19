@@ -201,3 +201,35 @@ def test_stop_interrupts_idle_poll_interval():
         await asyncio.wait_for(task, timeout=0.2)
 
     asyncio.run(run())
+
+
+def test_cancelling_start_cleans_up_polling_child_tasks():
+    bot = Webot("test-token")
+    entered = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    async def blocked_get_updates(**kwargs):
+        entered.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    bot.get_updates = blocked_get_updates
+
+    async def run():
+        task = asyncio.create_task(bot.start())
+        await entered.wait()
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        else:
+            raise AssertionError("start cancellation must propagate")
+        assert cancelled.is_set()
+        assert not bot.is_running
+        assert bot._stop_event is None
+
+    asyncio.run(run())
