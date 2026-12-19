@@ -27,6 +27,7 @@ class SyncMessage:
 
 class Bot:
     state: Any
+    state: Any
     api: Any
     plugins: Any
     def webhook_app(self, **options: Any) -> Any: ...
