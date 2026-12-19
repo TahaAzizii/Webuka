@@ -97,3 +97,79 @@ def test_shutdown_all_attempts_every_plugin_when_one_fails():
         assert not bot.plugins.is_active("second")
 
     asyncio.run(run())
+
+
+
+def test_cancelled_plugin_setup_runs_cleanup_and_removes_live_plugin():
+    bot = Webot("test-token")
+    calls = []
+
+    class Plugin:
+        name = "cancelled-load"
+
+        def __init__(self):
+            self.started = asyncio.Event()
+            self.never = asyncio.Event()
+
+        async def setup(self, instance):
+            calls.append("setup")
+            self.started.set()
+            await self.never.wait()
+
+        async def shutdown(self, instance):
+            calls.append("shutdown")
+
+    async def run():
+        plugin = Plugin()
+        bot._running = True
+        task = asyncio.create_task(bot.load_plugin(plugin))
+        await plugin.started.wait()
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        else:
+            raise AssertionError("cancelled setup must propagate cancellation")
+        assert bot.get_plugins() == []
+        assert calls == ["setup", "shutdown"]
+        bot._running = False
+
+    asyncio.run(run())
+
+
+def test_cancelled_setup_all_cleans_partially_started_plugin():
+    bot = Webot("test-token")
+    calls = []
+
+    class Plugin:
+        name = "cancelled-setup-all"
+
+        def __init__(self):
+            self.started = asyncio.Event()
+            self.never = asyncio.Event()
+
+        async def setup(self, instance):
+            calls.append("setup")
+            self.started.set()
+            await self.never.wait()
+
+        async def shutdown(self, instance):
+            calls.append("shutdown")
+
+    async def run():
+        plugin = Plugin()
+        await bot.load_plugin(plugin)
+        task = asyncio.create_task(bot.plugins.setup_all())
+        await plugin.started.wait()
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        else:
+            raise AssertionError("cancelled setup_all must propagate cancellation")
+        assert calls == ["setup", "shutdown"]
+        assert not bot.plugins.is_active(plugin.name)
+
+    asyncio.run(run())
