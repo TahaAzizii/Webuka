@@ -72,11 +72,11 @@ This file is a roadmap; the detailed branch status is maintained in [compatibili
 
 - [~] Generic API proxy for methods not yet wrapped
 - [x] Ban/unban member convenience methods
-- [ ] Typed chat/member/admin information helpers
+- [~] Typed chat/member/admin information wrappers; API response schemas need integration tests
 - [ ] Membership, admin and creator checks
-- [ ] Supported member moderation and permission operations
-- [ ] Chat metadata, pinning and invite-link helpers
-- [ ] Group/channel creation and leave-chat helpers
+- [~] Member moderation and permission operation wrappers; server permission behavior remains to verify
+- [~] Chat metadata, pinning and invite-link wrappers; API contract tests remain
+- [~] Group/channel creation and leave-chat wrappers; permission tests remain
 
 ## 8. Operations and performance
 
