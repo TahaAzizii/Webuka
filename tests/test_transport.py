@@ -89,3 +89,15 @@ def test_request_capacity_rejects_overload_without_queueing(mock_api):
         await first
 
     asyncio.run(run())
+
+
+def test_native_http_errors_preserve_status_code_for_retry_policy():
+    from webuka.errors import HTTPError, translate_native_error
+
+    error = translate_native_error(RuntimeError("Rubika API HTTP error: 429"))
+    assert isinstance(error, HTTPError)
+    assert error.status_code == 429
+
+    permanent = translate_native_error(RuntimeError("Rubika API HTTP error: 400"))
+    assert isinstance(permanent, HTTPError)
+    assert permanent.status_code == 400
