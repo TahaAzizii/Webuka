@@ -124,3 +124,35 @@ def test_message_type_properties_are_normalized():
     assert message.is_forwarded
     assert message.has_file
     assert message.is_media
+
+
+def test_polling_preserves_fifo_for_updates_in_same_chat():
+    bot = Webot("test-token")
+    seen = []
+
+    async def get_updates(**kwargs):
+        return {
+            "data": {
+                "updates": [
+                    {"type": "NewMessage", "chat_id": "chat-a",
+                     "new_message": {"message_id": "1", "sender_id": "u", "text": "first"}},
+                    {"type": "NewMessage", "chat_id": "chat-a",
+                     "new_message": {"message_id": "2", "sender_id": "u", "text": "second"}},
+                ],
+                "next_offset_id": "next",
+            }
+        }
+
+    bot.get_updates = get_updates
+
+    @bot.on_message()
+    async def handler(instance, message):
+        if message.text == "first":
+            await asyncio.sleep(0.03)
+        seen.append(message.text)
+        if message.text == "second":
+            instance._running = False
+
+    asyncio.run(bot.start(poll_interval=0.001))
+    assert seen == ["first", "second"]
+    assert bot._offset_id == "next"
