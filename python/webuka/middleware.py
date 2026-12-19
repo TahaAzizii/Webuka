@@ -72,12 +72,15 @@ class MiddlewareManager:
 
     async def run(self, bot, message, handler, *handler_args):
         context: dict[str, Any] = {}
-        for _, _, middleware in tuple(self._before):
-            allowed = await _call(middleware, bot, message, context)
-            if allowed is False:
-                return None
         try:
+            for _, _, middleware in tuple(self._before):
+                allowed = await _call(middleware, bot, message, context)
+                if allowed is False:
+                    return None
             result = await _call(handler, *handler_args)
+            for _, _, middleware in tuple(self._after):
+                await _call(middleware, bot, message, context, result)
+            return result
         except Exception as error:
             handled = False
             for _, _, middleware in tuple(self._error):
@@ -85,6 +88,3 @@ class MiddlewareManager:
             if not handled:
                 raise
             return None
-        for _, _, middleware in tuple(self._after):
-            await _call(middleware, bot, message, context, result)
-        return result
