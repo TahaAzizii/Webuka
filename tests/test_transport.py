@@ -17,6 +17,12 @@ class MockRubikaHandler(BaseHTTPRequestHandler):
 
         if self.path.endswith("/slow"):
             time.sleep(0.25)
+        if self.path.endswith("/redirect"):
+            self.send_response(307)
+            self.send_header("Location", self.path.rsplit("/", 1)[0] + "/echo")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
 
         body = self.server.response_body
         self.send_response(self.server.status_code)
@@ -142,3 +148,68 @@ def test_http_error_status_wins_over_response_body_size_limit(mock_api):
     translated = translate_native_error(caught.value)
     assert isinstance(translated, HTTPError)
     assert translated.status_code == 429
+
+
+
+def test_api_client_follows_same_origin_redirects(mock_api):
+    base_url, server = mock_api
+    bot = Webot("local-token", base_url=base_url)
+
+    result = asyncio.run(bot.api_call("redirect", value="safe"))
+
+    assert result == {"status": "OK", "data": {"accepted": True}}
+    assert server.last_request == (
+        "/v3/local-token/echo",
+        {"value": "safe"},
+    )
+
+
+def test_api_client_does_not_forward_payload_to_cross_origin_redirect():
+    captured = []
+
+    class CaptureHandler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            captured.append((self.path, self.rfile.read(length)))
+            self.send_response(200)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, format, *args):
+            pass
+
+    capture_server = ThreadingHTTPServer(("127.0.0.1", 0), CaptureHandler)
+    capture_thread = threading.Thread(target=capture_server.serve_forever, daemon=True)
+    capture_thread.start()
+    capture_port = capture_server.server_address[1]
+
+    class RedirectHandler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            self.rfile.read(length)
+            self.send_response(307)
+            self.send_header(
+                "Location", f"http://127.0.0.1:{capture_port}/capture"
+            )
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, format, *args):
+            pass
+
+    redirect_server = ThreadingHTTPServer(("127.0.0.1", 0), RedirectHandler)
+    redirect_thread = threading.Thread(target=redirect_server.serve_forever, daemon=True)
+    redirect_thread.start()
+    try:
+        host, port = redirect_server.server_address
+        bot = Webot("local-token", base_url=f"http://{host}:{port}/v3")
+        with pytest.raises(RuntimeError, match=r"HTTP error: 307"):
+            asyncio.run(bot.api_call("sendMessage", text="private payload"))
+        assert captured == []
+    finally:
+        redirect_server.shutdown()
+        redirect_thread.join(timeout=2)
+        redirect_server.server_close()
+        capture_server.shutdown()
+        capture_thread.join(timeout=2)
+        capture_server.server_close()
