@@ -21,7 +21,7 @@ class _Waiter:
 
 
 class ConversationManager:
-    __slots__ = ("bot", "_waiters", "_max_pending")
+    __slots__ = ("bot", "_waiters", "_max_pending", "_pending_count")
 
     def __init__(self, bot: Any, *, max_pending: int = 1024) -> None:
         if max_pending < 1:
@@ -29,12 +29,13 @@ class ConversationManager:
         self.bot = bot
         self._waiters: dict[tuple[str, str | None], list[_Waiter]] = {}
         self._max_pending = max_pending
+        self._pending_count = 0
 
     def _add(self, chat_id, user_id, kind, predicate=None):
         if not chat_id:
             raise ValueError("chat_id must not be empty")
         loop = asyncio.get_running_loop()
-        if sum(map(len, self._waiters.values())) >= self._max_pending:
+        if self._pending_count >= self._max_pending:
             raise RuntimeError(
                 f"Conversation capacity reached ({self._max_pending} pending); "
                 "complete existing conversations or increase max_pending"
@@ -45,6 +46,7 @@ class ConversationManager:
             kind, predicate, time.monotonic(),
         )
         self._waiters.setdefault((waiter.chat_id, waiter.user_id), []).append(waiter)
+        self._pending_count += 1
         return waiter
 
     def _remove(self, waiter):
@@ -55,6 +57,8 @@ class ConversationManager:
                 items.remove(waiter)
             except ValueError:
                 pass
+            else:
+                self._pending_count -= 1
             if not items:
                 self._waiters.pop(key, None)
 
