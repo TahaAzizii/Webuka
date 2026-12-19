@@ -40,3 +40,23 @@ def test_duplicate_plugin_names_are_rejected():
         else:
             raise AssertionError("duplicate plugin should be rejected")
     asyncio.run(run())
+
+
+
+def test_plugin_loaded_while_running_is_activated_immediately():
+    bot = Webot("test-token")
+    calls = []
+    class Plugin:
+        name = "live"
+        def setup(self, instance):
+            calls.append("setup")
+        def shutdown(self, instance):
+            calls.append("shutdown")
+    async def run():
+        bot._running = True
+        await bot.load_plugin(Plugin())
+        assert bot.plugins.is_active("live")
+        bot._running = False
+        await bot.unload_plugin("live")
+    asyncio.run(run())
+    assert calls == ["setup", "shutdown"]

@@ -29,6 +29,10 @@ class _APIProxy:
 
 class Webot:
     def __init__(self, token: str, *, base_url: str = ..., timeout: float = ..., max_concurrent_requests: int = ..., max_requests_per_second: float = ..., max_response_bytes: int = ..., max_upload_bytes: int = ..., max_concurrent_handlers: int = ..., state_store: Any = ..., state_db: str | None = ...) -> None: ...
+    @property
+    def is_running(self) -> bool: ...
+    @property
+    def is_ready(self) -> bool: ...
     api: _APIProxy
     plugins: PluginManager
     state: MemoryStateStore | SQLiteStateStore

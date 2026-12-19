@@ -637,6 +637,14 @@ class Webot:
             deduplicate_updates=deduplicate_updates,
         )
 
+    @property
+    def is_running(self) -> bool:
+        return self._running
+
+    @property
+    def is_ready(self) -> bool:
+        return self._ready_event.is_set()
+
     def include_router(self, router: Router) -> Router:
         if not isinstance(router, Router):
             raise TypeError("include_router expects a Router instance")
