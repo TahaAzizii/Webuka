@@ -705,7 +705,7 @@ fn message_bool_field(message: &Bound<'_, PyAny>, name: &str) -> bool {
 
 /// Evaluate one built-in message predicate without crossing back into Python logic.
 #[pyfunction]
-#[pyo3(signature = (message, kind, values = Vec::new(), case_sensitive = false))]
+#[pyo3(signature = (message, kind, values, case_sensitive = false))]
 fn evaluate_message_filter(
     message: &Bound<'_, PyAny>,
     kind: &str,
