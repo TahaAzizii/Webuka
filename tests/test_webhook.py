@@ -154,3 +154,36 @@ def test_webhook_capacity_check_does_not_queue_waiting_requests():
         await first
         return statuses
     assert asyncio.run(run()) == [503] * 10
+
+
+def test_webhook_rejects_jsonp_and_accepts_json_parameters():
+    bot = Webot("test-token")
+    seen = []
+    async def dispatch(update):
+        seen.append(update)
+    bot._dispatch_update = dispatch
+    app = bot.webhook_app()
+    async def run():
+        rejected = await call_asgi(
+            app, headers=[(b"content-type", b"application/jsonp")],
+            body=b'{"type":"StartedBot"}',
+        )
+        accepted = await call_asgi(
+            app, headers=[(b"content-type", b"application/json; charset=utf-8")],
+            body=b'{"type":"StartedBot"}',
+        )
+        return rejected, accepted
+    rejected, accepted = asyncio.run(run())
+    assert rejected[0] == 415
+    assert accepted[0] == 200
+    assert len(seen) == 1
+
+
+def test_webhook_secret_accepts_non_ascii_configured_value():
+    bot = Webot("test-token")
+    app = bot.webhook_app(secret_token="sëcret")
+    status, _ = asyncio.run(call_asgi(
+        app, headers=[(b"x-webhook-secret", "sëcret".encode("latin-1"))],
+        body=b'{"type":"StartedBot"}',
+    ))
+    assert status == 200
