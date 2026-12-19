@@ -30,7 +30,8 @@ A method name alone is not proof of compatibility. Before marking a feature comp
 - [~] Offset persistence is durable only when the supplied backend is durable (for example SQLite)
 - [~] Framework-independent ASGI webhook receiver with secret header, body cap, bounded concurrency and duplicate suppression
 - [~] `updateBotEndpoints` wrapper; full webhook lifecycle and server-side verification remain
-- [ ] Automatic retry/backoff and reconnect policy
+- [x] Polling retry for transport failures and transient HTTP statuses (408, 425, 429, 5xx), with capped exponential backoff
+- [~] Reconnect policy is polling-only; webhook delivery retry remains the ASGI server/platform responsibility
 - [ ] Persistent delivery checkpoints with crash/replay guarantees
 - [ ] Complete typed models for every documented Update type
 
@@ -46,7 +47,7 @@ A method name alone is not proof of compatibility. Before marking a feature comp
 - [x] Handler removal, event registration/removal and event dispatch
 - [~] `setCommands` wrapper; server-side behavior needs integration tests
 - [ ] Dedicated Markdown/HTML/metadata formatting helpers and safe escaping
-- [ ] Copy-message and complete InlineMessage response methods
+- [~] Copy-message helper; complete InlineMessage response methods remain
 
 ## Keyboards
 
@@ -74,7 +75,7 @@ A method name alone is not proof of compatibility. Before marking a feature comp
 - [x] Ban/unban member convenience methods
 - [~] Typed convenience wrappers for chat info/type, names/usernames, member/admin lists and counts; API schema integration tests remain
 - [~] Membership, admin and owner checks at bot and message-context level; permission response variations remain
-- [ ] Membership/admin/creator checks and multi-chat JoinResult
+- [x] Membership/admin/creator checks and multi-chat JoinResult
 - [~] Add/restrict/promote/demote and bulk ban/unban wrappers; permissions and response schemas need integration tests
 - [~] Chat title/description/photo management wrappers; photo upload contract remains
 - [~] Pin/unpin messages and invite-link export/revoke wrappers; server API behavior remains to verify
@@ -87,7 +88,8 @@ A method name alone is not proof of compatibility. Before marking a feature comp
 - [x] Async scheduled send, delayed edit/delete and Sync scheduled task handle
 - [x] Typed API/HTTP/transport/capacity/protocol/transfer errors
 - [~] Error strings and secret redaction; structured logging/trace context remain
-- [ ] Retry classification and idempotency policy
+- [x] Retry classification for idempotent `getUpdates` polling only
+- [ ] Idempotency keys and safe retries for side-effecting API calls
 - [ ] Metrics/tracing hooks and performance benchmark suite
 - [ ] Rust-native update dispatcher and bounded queue
 - [ ] Redis adapter and multi-process shared state
