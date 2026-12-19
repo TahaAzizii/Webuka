@@ -102,7 +102,7 @@ impl Client {
         })
     }
 
-    fn max_concurrency(&self) -> usize {
+    fn available_request_slots(&self) -> usize {
         self.inner.permits.available_permits()
     }
 
