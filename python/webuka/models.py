@@ -28,6 +28,28 @@ def _member_payload(response: Any) -> dict[str, Any] | None:
     return member if isinstance(member, dict) and member else None
 
 
+def _member_status(member: dict[str, Any] | None) -> str:
+    if not member:
+        return ""
+    status = member.get("status") or member.get("member_status")
+    if not isinstance(status, str):
+        return ""
+    return "".join(character for character in status.casefold() if character.isalnum())
+
+
+def _is_active_member(member: dict[str, Any] | None) -> bool:
+    if not member:
+        return False
+    explicit = member.get("is_member")
+    if isinstance(explicit, bool):
+        return explicit
+    # Unknown or absent status is not proof of membership: fail closed.
+    return _member_status(member) in {
+        "member", "admin", "administrator", "creator", "owner",
+        "joined", "active", "restricted",
+    }
+
+
 class Message:
     """A normalized view of a Rubika message update."""
 
@@ -196,7 +218,7 @@ class Message:
                 for target_chat in batch
             ))
             for target_chat, response in zip(batch, responses):
-                (joined if _member_payload(response) else not_joined).append(target_chat)
+                (joined if _is_active_member(_member_payload(response)) else not_joined).append(target_chat)
 
         if not not_joined:
             return True
@@ -216,7 +238,7 @@ class Message:
             user_id=target_user,
         )
         payload = _member_payload(member)
-        status = str(payload.get("status", "")).casefold() if payload else ""
+        status = _member_status(payload)
         return status in {"admin", "administrator", "creator", "owner"}
 
     async def is_creator(
@@ -231,7 +253,7 @@ class Message:
             user_id=target_user,
         )
         payload = _member_payload(member)
-        status = str(payload.get("status", "")).casefold() if payload else ""
+        status = _member_status(payload)
         return status in {"creator", "owner"}
 
     async def is_join(
