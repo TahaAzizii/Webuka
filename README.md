@@ -30,6 +30,18 @@ bot = Webot(
 
 The native transport rejects new calls immediately when all request slots are occupied. This avoids silently accumulating an unbounded queue of pending request futures.
 
+Polling automatically retries only safe, read-only `getUpdates` requests after transient transport failures and HTTP 408, 425, 429 or 5xx responses. Retry delay starts at 0.5 seconds and doubles up to 30 seconds by default. You can tune it:
+
+```python
+await bot.start(
+    poll_interval=1.0,
+    retry_initial_delay=0.25,
+    retry_max_delay=20.0,
+)
+```
+
+Permanent HTTP errors and Rubika API rejections are surfaced immediately. Webuka does not blindly retry message sends or other side-effecting operations.
+
 ## Current Python API
 
 `Webot` is the canonical async client. `Robot` is retained as an async compatibility alias. `Bot` is a separate synchronous facade.
