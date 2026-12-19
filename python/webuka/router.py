@@ -5,6 +5,7 @@ import inspect
 from typing import Any, Callable
 
 from .models import InlineMessage, Message
+from ._native import match_handler_indices
 
 
 class Router:
@@ -100,26 +101,21 @@ class Router:
 
         invoked = 0
         for router in self._walk():
-            for entry in tuple(router._handlers):
-                if entry["kind"] != kind:
-                    continue
+            entries = tuple(router._handlers)
+            registrations = [
+                {
+                    "kind": entry["kind"],
+                    "commands": sorted(entry["commands"]) if entry["commands"] is not None else None,
+                    "button_id": entry["button_id"],
+                    "event_types": sorted(entry["event_types"], key=str) if entry["event_types"] is not None else None,
+                }
+                for entry in entries
+            ]
+            for index in match_handler_indices(update, registrations):
+                entry = entries[index]
                 try:
-                    if kind == "callback" and entry["button_id"] is not None:
-                        if entry["button_id"] != context.button_id:
-                            continue
-                    if kind == "event" and entry["event_types"] is not None:
-                        if update_type not in entry["event_types"]:
-                            continue
-                    commands = entry["commands"]
-                    if commands is not None:
-                        text = context.text
-                        normalized = text.lstrip()
-                        if not normalized.startswith("/"):
-                            continue
-                        parts = normalized[1:].split(maxsplit=1)
-                        first = parts[0].split("@", 1)[0] if parts else ""
-                        if first not in commands:
-                            continue
+                    if entry["commands"] is not None:
+                        normalized = context.text.lstrip()
                         context.args = normalized.split()[1:]
                     matched = True
                     for predicate in entry["predicates"]:
