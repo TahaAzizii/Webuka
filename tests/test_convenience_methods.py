@@ -126,7 +126,7 @@ def test_bot_identity_and_webhook_helpers_use_api_proxy():
         await bot.get_avatar_me(size="small")
         await bot.update_webhook(url="https://example.test/hook")
         await bot.set_webhook(url="https://example.test/hook", endpoint_type="ReceiveInlineMessage")
-        await bot.update_bot_endpoint(url="https://example.test/hook", type="ReceiveQuery")
+        await bot.update_bot_endpoint(url="https://example.test/hook", type="GetSelectionItem")
 
     asyncio.run(run())
     assert calls == [
