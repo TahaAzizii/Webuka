@@ -403,3 +403,22 @@ def test_update_bot_endpoints_validates_official_endpoint_types():
                 raise AssertionError("invalid endpoint contract must be rejected")
 
     asyncio.run(run())
+
+
+
+def test_handler_registration_rejects_invalid_command_event_and_button_metadata():
+    bot = Webot("test-token")
+    for register in (
+        lambda: bot.on_message(commands=[1]),
+        lambda: bot.on_edited_message(commands=123),
+        lambda: bot.on_callback(button_id=123),
+        lambda: bot.on_inline_query(button_id=" "),
+        lambda: bot.on_event(123),
+        lambda: bot.on_event(["NewMessage", ""]),
+    ):
+        try:
+            register()
+        except (TypeError, ValueError):
+            pass
+        else:
+            raise AssertionError("invalid handler metadata must be rejected")
