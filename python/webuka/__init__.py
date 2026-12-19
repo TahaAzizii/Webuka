@@ -199,8 +199,8 @@ class Webot:
 
     def on_message(self, filters: Any = None, commands: Any = None):
         """Register a NewMessage handler. Supports commands and composable callables."""
-        normalized = None if commands is None else (
-            {commands} if isinstance(commands, str) else set(commands)
+        normalized = None if not commands else (
+            {commands.lstrip('/')} if isinstance(commands, str) else {str(item).lstrip('/') for item in commands}
         )
         if filters is not None and not callable(filters):
             raise TypeError("filters must be a callable predicate")
@@ -213,8 +213,8 @@ class Webot:
 
     def on_edited_message(self, filters: Any = None, commands: Any = None):
         """Register an UpdatedMessage handler."""
-        normalized = None if commands is None else (
-            {commands} if isinstance(commands, str) else set(commands)
+        normalized = None if not commands else (
+            {commands.lstrip('/')} if isinstance(commands, str) else {str(item).lstrip('/') for item in commands}
         )
         if filters is not None and not callable(filters):
             raise TypeError("filters must be a callable predicate")
@@ -269,8 +269,12 @@ class Webot:
                     continue
                 message.args = message.text.split()[1:]
             predicate = entry["filters"]
-            if predicate is not None and not predicate(message):
-                continue
+            if predicate is not None:
+                passed = predicate(message)
+                if inspect.isawaitable(passed):
+                    passed = await passed
+                if not passed:
+                    continue
             try:
                 await self._invoke(entry["function"], self, message)
             except Exception as exc:
@@ -290,10 +294,10 @@ class Webot:
         self._running = True
         try:
             for handler in tuple(self._startup_handlers):
-                await self._invoke(handler, self)
+                await self._invoke(handler)
             semaphore = asyncio.Semaphore(self.max_concurrent_handlers)
             while self._running:
-                response = await self.get_updates(limit=update_limit)
+                response = await self.get_updates(offset_id=self._offset_id, limit=update_limit)
                 data = response.get("data", response)
                 updates = data.get("updates", []) if isinstance(data, dict) else []
                 if not isinstance(updates, list):
@@ -311,7 +315,7 @@ class Webot:
         finally:
             self._running = False
             for handler in tuple(self._shutdown_handlers):
-                await self._invoke(handler, self)
+                await self._invoke(handler)
 
     async def stop(self) -> None:
         """Request a graceful stop after the current update batch finishes."""
