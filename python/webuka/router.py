@@ -24,9 +24,7 @@ class Router:
         for predicate in predicates:
             if not callable(predicate):
                 raise TypeError("router filters must be callable")
-        normalized_commands = (
-            None if commands is None else frozenset(normalize_commands(commands) or ())
-        )
+        normalized_commands = normalize_commands(commands)
         normalized_events = normalize_event_types(event_types)
         button_id = optional_nonempty_string(button_id, "button_id")
         def decorator(function):
