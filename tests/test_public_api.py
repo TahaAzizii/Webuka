@@ -151,6 +151,21 @@ def test_inline_query_prefix_rejects_empty_prefix():
         bot.on_inline_query_prefix("")
 
 
+def test_sync_inline_query_prefix_uses_regular_handler():
+    bot = webuka.Bot("test-token")
+    seen = []
+
+    @bot.on_inline_query_prefix("search")
+    def search_handler(instance, message):
+        seen.append((instance, message.text))
+
+    asyncio.run(bot._webot._dispatch_update({
+        "type": "ReceiveQuery",
+        "inline_message": {"text": "/search cats", "chat_id": "chat-1"},
+    }))
+    assert seen == [(bot, "/search cats")]
+
+
 def test_robot_run_is_awaitable_inside_async_application():
     bot = webuka.Robot("test-token")
     calls = []
