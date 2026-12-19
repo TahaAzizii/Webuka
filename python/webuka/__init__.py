@@ -803,7 +803,7 @@ class Webot:
                             await self._dispatch_update(update)
 
                 if updates:
-                    groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
+                    groups: dict[tuple[str, str], list[Any]] = {}
                     for index, update in enumerate(updates):
                         if isinstance(update, dict):
                             nested = update.get("inline_message") or update.get("new_message") or {}
