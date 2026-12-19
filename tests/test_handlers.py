@@ -156,3 +156,27 @@ def test_polling_preserves_fifo_for_updates_in_same_chat():
     asyncio.run(bot.start(poll_interval=0.001))
     assert seen == ["first", "second"]
     assert bot._offset_id == "next"
+
+
+def test_message_reply_sticker_uses_current_message_as_reply_target():
+    bot = Webot("test-token")
+    calls = []
+
+    async def send_sticker(chat_id, sticker_id, **params):
+        calls.append((chat_id, sticker_id, params))
+        return {"ok": True}
+
+    bot.send_sticker = send_sticker
+    message = __import__("webuka").Message(bot, {
+        "type": "NewMessage",
+        "chat_id": "chat-1",
+        "new_message": {"message_id": "message-7", "sender_id": "user-1", "text": "hi"},
+    })
+
+    result = asyncio.run(message.reply_sticker("sticker-42", disable_notification=True))
+
+    assert result == {"ok": True}
+    assert calls == [("chat-1", "sticker-42", {
+        "reply_to_message_id": "message-7",
+        "disable_notification": True,
+    })]
