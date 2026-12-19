@@ -796,11 +796,25 @@ class Webot:
                 updates = data.get("updates", []) if isinstance(data, dict) else []
                 if not isinstance(updates, list):
                     raise ProtocolError("getUpdates returned a non-list 'updates' field")
-                async def dispatch_bounded(update):
-                    async with semaphore:
-                        await self._dispatch_update(update)
+                async def dispatch_group(group):
+                    # Preserve FIFO for one chat while keeping unrelated chats concurrent.
+                    for update in group:
+                        async with semaphore:
+                            await self._dispatch_update(update)
+
                 if updates:
-                    await asyncio.gather(*(dispatch_bounded(item) for item in updates))
+                    groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
+                    for index, update in enumerate(updates):
+                        if isinstance(update, dict):
+                            nested = update.get("inline_message") or update.get("new_message") or {}
+                            chat_id = update.get("chat_id") or (
+                                nested.get("chat_id") if isinstance(nested, dict) else None
+                            )
+                            key = ("chat", str(chat_id)) if chat_id is not None else ("update", str(index))
+                        else:
+                            key = ("update", str(index))
+                        groups.setdefault(key, []).append(update)
+                    await asyncio.gather(*(dispatch_group(group) for group in groups.values()))
                     next_offset = data.get("next_offset_id")
                     if next_offset is not None:
                         self._offset_id = str(next_offset)
