@@ -531,12 +531,13 @@ struct NativeUpdateQueue {
 impl NativeUpdateQueue {
     #[new]
     #[pyo3(signature = (capacity = 1024))]
-    fn new(capacity: usize) -> PyResult<Self> {
-        if capacity == 0 || capacity > 1_000_000 {
+    fn new(capacity: isize) -> PyResult<Self> {
+        if capacity <= 0 || capacity > 1_000_000 {
             return Err(PyValueError::new_err(
                 "capacity must be between 1 and 1,000,000",
             ));
         }
+        let capacity = capacity as usize;
         Ok(Self {
             capacity,
             items: std::sync::Mutex::new(std::collections::VecDeque::with_capacity(
@@ -973,9 +974,22 @@ impl NativeHandlerTable {
         // Validate metadata once at registration-table construction time.
         let probe = PyDict::new(py);
         probe.set_item("type", "NewMessage")?;
+        let snapshot: Vec<Value> = pythonize::depythonize(handlers).map_err(|err| {
+            PyValueError::new_err(format!(
+                "handler metadata must be JSON-compatible: {err}"
+            ))
+        })?;
         match_handler_indices(&probe, handlers)?;
+        let copied = PyList::empty(py);
+        for registration in &snapshot {
+            copied.append(pythonize::pythonize(py, registration).map_err(|err| {
+                PyRuntimeError::new_err(format!(
+                    "Could not snapshot native handler metadata: {err}"
+                ))
+            })?)?;
+        }
         Ok(Self {
-            registrations: handlers.clone().unbind(),
+            registrations: copied.unbind(),
         })
     }
 
