@@ -115,7 +115,7 @@ def test_configuration_rejects_booleans_and_non_integer_limits():
 def test_rubka_callback_decorator_aliases_are_available_on_both_clients():
     from webuka import Bot, Webot
 
-    assert Webot.on_callback_query is Robot.on_callback
+    assert Webot.on_callback_query is Webot.on_callback
     assert Webot.callback_query_handler is Robot.on_callback
     assert Webot.callback_query is Robot.on_callback
     assert Bot.on_callback_query is Bot.on_callback
@@ -146,7 +146,7 @@ def test_inline_query_prefix_handler_filters_and_normalizes_prefix():
 
 
 def test_inline_query_prefix_rejects_empty_prefix():
-    bot = webuka.Robot("test-token")
+    bot = webuka.Webot("test-token")
     with pytest.raises(ValueError, match="non-empty"):
         bot.on_inline_query_prefix("")
 
