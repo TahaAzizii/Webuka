@@ -47,3 +47,33 @@ def test_queue_batch_drain_is_fifo_and_respects_limit():
     assert len(queue) == 2
     assert queue.drain() == [{"update_id": 2}, {"update_id": 3}]
     assert queue.drain() == []
+
+
+def test_queue_batch_enqueue_is_atomic_when_capacity_is_insufficient():
+    queue = NativeUpdateQueue(2)
+    assert queue.try_push({"update_id": "existing"})
+    assert not queue.try_push_many([
+        {"update_id": "batch-1"},
+        {"update_id": "batch-2"},
+    ])
+    assert queue.drain() == [{"update_id": "existing"}]
+
+
+def test_queue_batch_enqueue_preserves_order_and_validates_all_items():
+    queue = NativeUpdateQueue(3)
+    assert queue.try_push_many([
+        {"update_id": 1},
+        {"update_id": 2},
+    ])
+    assert queue.drain() == [{"update_id": 1}, {"update_id": 2}]
+
+    with pytest.raises(ValueError, match="JSON-compatible"):
+        queue.try_push_many([{"update_id": 3}, {"bad": object()}])
+    assert len(queue) == 0
+
+
+def test_queue_batch_enqueue_rejects_non_object_updates():
+    queue = NativeUpdateQueue(2)
+    with pytest.raises(ValueError, match="JSON object"):
+        queue.try_push_many([{"update_id": 1}, ["not", "an", "object"]])
+    assert len(queue) == 0
