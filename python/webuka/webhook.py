@@ -1,0 +1,122 @@
+"""Framework-independent ASGI webhook receiver with bounded request handling."""
+from __future__ import annotations
+
+import hmac
+import json
+from collections import OrderedDict
+from typing import Any
+
+
+class WebhookApp:
+    """A small ASGI HTTP app; run it with any ASGI server."""
+
+    __slots__ = ("bot", "path", "secret_token", "max_body_bytes", "_semaphore", "_seen", "_seen_limit")
+
+    def __init__(
+        self, bot: Any, *, path: str = "/webhook", secret_token: str | None = None,
+        max_body_bytes: int = 1024 * 1024, max_concurrent_updates: int = 32,
+        deduplicate_updates: int = 4096,
+    ) -> None:
+        if not path.startswith("/") or "?" in path or "#" in path:
+            raise ValueError("webhook path must be an absolute URL path without query or fragment")
+        if max_body_bytes < 1:
+            raise ValueError("max_body_bytes must be at least one")
+        if max_concurrent_updates < 1:
+            raise ValueError("max_concurrent_updates must be at least one")
+        if deduplicate_updates < 0:
+            raise ValueError("deduplicate_updates must be zero or greater")
+        self.bot = bot
+        self.path = path
+        self.secret_token = secret_token
+        self.max_body_bytes = max_body_bytes
+        self._semaphore = __import__("asyncio").Semaphore(max_concurrent_updates)
+        self._seen: OrderedDict[str, None] = OrderedDict()
+        self._seen_limit = deduplicate_updates
+
+    async def _respond(self, send, status: int, body: bytes) -> None:
+        await send({
+            "type": "http.response.start",
+            "status": status,
+            "headers": [
+                (b"content-type", b"application/json; charset=utf-8"),
+                (b"content-length", str(len(body)).encode("ascii")),
+            ],
+        })
+        await send({"type": "http.response.body", "body": body})
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope.get("type") != "http":
+            return
+        if scope.get("path") != self.path:
+            await self._respond(send, 404, b'{"error":"not_found"}')
+            return
+        if scope.get("method") != "POST":
+            await self._respond(send, 405, b'{"error":"method_not_allowed"}')
+            return
+
+        headers = {
+            key.lower(): value.decode("latin-1")
+            for key, value in scope.get("headers", ())
+        }
+        if self.secret_token is not None:
+            supplied = headers.get("x-webhook-secret", "")
+            if not hmac.compare_digest(supplied, self.secret_token):
+                await self._respond(send, 401, b'{"error":"unauthorized"}')
+                return
+
+        length = headers.get("content-length")
+        if length is not None:
+            try:
+                if int(length) > self.max_body_bytes:
+                    await self._respond(send, 413, b'{"error":"payload_too_large"}')
+                    return
+            except ValueError:
+                await self._respond(send, 400, b'{"error":"invalid_content_length"}')
+                return
+
+        body = bytearray()
+        while True:
+            event = await receive()
+            if event["type"] == "http.disconnect":
+                return
+            if event["type"] != "http.request":
+                continue
+            body.extend(event.get("body", b""))
+            if len(body) > self.max_body_bytes:
+                await self._respond(send, 413, b'{"error":"payload_too_large"}')
+                return
+            if not event.get("more_body", False):
+                break
+
+        try:
+            update = json.loads(body)
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            await self._respond(send, 400, b'{"error":"invalid_json"}')
+            return
+        if not isinstance(update, dict) or not isinstance(update.get("type"), str):
+            await self._respond(send, 400, b'{"error":"invalid_update"}')
+            return
+
+        update_id = update.get("update_id")
+        if update_id is not None and self._seen_limit:
+            key = str(update_id)
+            if key in self._seen:
+                self._seen.move_to_end(key)
+                await self._respond(send, 200, b'{"ok":true,"duplicate":true}')
+                return
+
+        try:
+            async with self._semaphore:
+                await self.bot._dispatch_update(update)
+        except Exception:
+            await self._respond(send, 500, b'{"error":"update_processing_failed"}')
+            return
+
+        if update_id is not None and self._seen_limit:
+            key = str(update_id)
+            self._seen[key] = None
+            self._seen.move_to_end(key)
+            while len(self._seen) > self._seen_limit:
+                self._seen.popitem(last=False)
+
+        await self._respond(send, 200, b'{"ok":true}')

@@ -149,6 +149,17 @@ async def filtered(bot, message):
 
 Filter composition supports both regular and async predicates.
 
+## Webhooks (ASGI)
+
+```python
+app = bot.webhook_app(
+    path="/rubika/webhook",
+    secret_token="YOUR_PRIVATE_WEBHOOK_SECRET",
+)
+```
+
+Mount the returned ASGI application in an ASGI server. It validates the HTTP method and path, caps request size, optionally checks a secret header, bounds concurrent updates, and deduplicates recent update IDs when supplied by the platform.
+
 ## Routers and middleware
 
 ```python

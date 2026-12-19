@@ -19,6 +19,7 @@ from .keyboards import ChatKeypadBuilder, InlineBuilder
 from .router import Router
 from .middleware import MiddlewareManager, MiddlewarePriority
 from .conversations import Conversation, ConversationManager
+from .webhook import WebhookApp
 from . import filters
 from .errors import (
     APIError,
@@ -597,6 +598,19 @@ class Webot:
     def on_update(self, event_type: Any = None):
         return self.on_event(event_type)
 
+    def webhook_app(
+        self, *, path: str = "/webhook", secret_token: str | None = None,
+        max_body_bytes: int = 1024 * 1024, max_concurrent_updates: int = 32,
+        deduplicate_updates: int = 4096,
+    ) -> WebhookApp:
+        """Create an ASGI webhook app; mount it in your ASGI server."""
+        return WebhookApp(
+            self, path=path, secret_token=secret_token,
+            max_body_bytes=max_body_bytes,
+            max_concurrent_updates=max_concurrent_updates,
+            deduplicate_updates=deduplicate_updates,
+        )
+
     def include_router(self, router: Router) -> Router:
         if not isinstance(router, Router):
             raise TypeError("include_router expects a Router instance")
@@ -788,5 +802,5 @@ from .sync import Bot
 __all__ = [
     "APIError", "Bot", "ChatKeypadBuilder", "CapacityError", "HTTPError", "NativeClient",
     "ProtocolError", "ResponseLimitError", "Robot", "TransportError",
-    "InlineBuilder", "InlineMessage", "Message", "Webot", "WebukaError", "Router", "MiddlewareManager", "MiddlewarePriority", "Conversation", "ConversationManager", "__version__", "filters", "version",
+    "InlineBuilder", "InlineMessage", "Message", "Webot", "WebukaError", "Router", "MiddlewareManager", "MiddlewarePriority", "Conversation", "ConversationManager", "WebhookApp", "__version__", "filters", "version",
 ]

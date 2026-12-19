@@ -22,7 +22,7 @@ This is the migration checklist. Status: [x] implemented with focused tests; [~]
 - [~] `getUpdates` and offset handling (ordering/persistence need more work)
 - [~] Polling lifecycle; retry policy and reconnect behavior remain
 - [~] `updateBotEndpoints` API wrapper; receiver and verification remain
-- [ ] Webhook receiver, validation, acknowledgement and duplicate handling
+- [~] Framework-independent ASGI webhook receiver with body cap, secret header, bounded concurrency and bounded duplicate cache
 - [~] `NewMessage` and `UpdatedMessage`; other documented update types remain
 - [ ] Edited/deleted message and callback update coverage where exposed by API
 

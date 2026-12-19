@@ -6,6 +6,7 @@ from .keyboards import ChatKeypadBuilder, InlineBuilder
 from .router import Router
 from .middleware import MiddlewareManager, MiddlewarePriority
 from .conversations import Conversation, ConversationManager
+from .webhook import WebhookApp
 from .sync import Bot as Bot
 from . import filters
 
@@ -24,6 +25,7 @@ class _APIProxy:
 class Webot:
     def __init__(self, token: str, *, base_url: str = ..., timeout: float = ..., max_concurrent_requests: int = ..., max_requests_per_second: float = ..., max_response_bytes: int = ..., max_upload_bytes: int = ..., max_concurrent_handlers: int = ...) -> None: ...
     api: _APIProxy
+    def webhook_app(self, *, path: str = ..., secret_token: str | None = ..., max_body_bytes: int = ..., max_concurrent_updates: int = ..., deduplicate_updates: int = ...) -> WebhookApp: ...
     middleware: MiddlewareManager
     conversations: ConversationManager
     async def wait_for_message(self, chat_id: str, **options: Any) -> Message: ...
