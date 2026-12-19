@@ -457,7 +457,7 @@ class Webot:
 
     async def update_bot_endpoints(self, url: str, endpoint_type: str) -> dict[str, Any]:
         allowed_types = {
-            "ReceiveUpdate", "ReceiveInlineMessage", "ReceiveQuery",
+            "ReceiveUpdate", "ReceiveInlineMessage",
             "GetSelectionItem", "SearchSelectionItems",
         }
         if not isinstance(url, str) or not url.startswith("https://"):
