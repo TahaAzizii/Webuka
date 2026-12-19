@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import math
 import time
 import uuid
@@ -55,6 +56,8 @@ class ConversationManager:
             raise ValueError("chat_id must not be empty")
         if predicate is not None and not callable(predicate):
             raise TypeError("predicate must be callable or None")
+        if predicate is not None and inspect.iscoroutinefunction(predicate):
+            raise TypeError("conversation predicates must be synchronous")
         loop = asyncio.get_running_loop()
         normalized_user = None if user_id is None else str(user_id)
         native_id = self._native.register(str(chat_id), normalized_user, kind)
@@ -116,6 +119,10 @@ class ConversationManager:
                 continue
             try:
                 matched = waiter.predicate is None or waiter.predicate(value)
+                if inspect.isawaitable(matched):
+                    if inspect.iscoroutine(matched):
+                        matched.close()
+                    raise TypeError("conversation predicates must return a boolean synchronously")
             except Exception as exc:
                 if not waiter.future.done():
                     waiter.future.set_exception(exc)
