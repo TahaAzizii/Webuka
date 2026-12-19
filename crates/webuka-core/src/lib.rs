@@ -23,6 +23,9 @@ fn is_loopback_host(url: &Url) -> bool {
 }
 
 fn redirect_is_allowed(previous: &[Url], next: &Url) -> bool {
+    if !next.username().is_empty() || next.password().is_some() {
+        return false;
+    }
     if next.scheme() == "https" {
         return true;
     }
@@ -1736,11 +1739,15 @@ mod redirect_policy_tests {
     }
 
     #[test]
-    fn download_client_allows_cross_origin_https_redirects() {
+    fn download_client_allows_cross_origin_https_redirects_without_credentials() {
         let previous = [parse("https://rubika.ir/start")];
         assert!(redirect_is_allowed(
             &previous,
             &parse("https://cdn.rubika.ir/file")
+        ));
+        assert!(!redirect_is_allowed(
+            &previous,
+            &parse("https://user:pass@cdn.rubika.ir/file")
         ));
     }
 
