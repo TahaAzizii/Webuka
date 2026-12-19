@@ -95,3 +95,18 @@ def test_router_registration_rejects_invalid_metadata():
             pass
         else:
             raise AssertionError("invalid router metadata must be rejected")
+
+
+
+def test_router_rejects_updates_without_type():
+    router = Router()
+
+    async def run():
+        try:
+            await router.dispatch(None, {})
+        except ValueError as error:
+            assert "type" in str(error)
+        else:
+            raise AssertionError("router must reject an update without type")
+
+    asyncio.run(run())
