@@ -42,3 +42,12 @@ The bot token is embedded in the request path. Therefore:
 ## Source of truth
 
 The official Rubika Bot API reference is the authority for endpoint methods and schemas. The Rubka library documentation and implementation are compatibility references, not authority to assume that every convenience method maps to a supported API method.
+
+## Verified payload details
+
+- `setCommands` receives its command list in `bot_commands`.
+- `updateBotEndpoints` receives `url` and `type`; documented endpoint types include `ReceiveUpdate`, `ReceiveInlineMessage`, `ReceiveQuery`, `GetSelectionItem` and `SearchSelectionItems`.
+- `editChatKeypad` requires `chat_keypad_type="New"` together with `chat_keypad`, or `chat_keypad_type="Remove"` to remove the persistent chat keypad.
+- `editMessageKeypad` is a separate operation for an inline keypad attached to a specific message.
+
+These details are covered by local request-payload regression tests. Local payload tests do not prove that the live service accepts a request for a particular bot, chat or permission state.
