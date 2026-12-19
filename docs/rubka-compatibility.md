@@ -8,7 +8,7 @@ This is a compatibility contract, not a claim that every Rubka 8.1.14 method has
 
 | Rubka-style name | Webuka name | Contract |
 |---|---|---|
-| `Robot` | `Robot` / `Webot` | Async client. `Robot is Webot` today. |
+| `Webot` | `Webot` | The sole public async client class. |
 | `Bot` | `Bot` | Separate synchronous facade. |
 | `Message` | `Message` | Message context model. |
 | `InlineMessage` | `InlineMessage` | Inline/callback context model. |
@@ -22,12 +22,12 @@ The expected user-facing shape is:
 
 ```python
 import asyncio
-from webuka import Robot, Message, filters
+from webuka import Webot, Message, filters
 
-bot = Robot(token="YOUR_TOKEN")
+bot = Webot(token="YOUR_TOKEN")
 
 @bot.on_message(commands=["start"])
-async def start(bot: Robot, message: Message):
+async def start(bot: Webot, message: Message):
     await message.reply("Welcome!")
 
 @bot.on_message(filters=filters.is_text)
