@@ -193,3 +193,28 @@ def test_send_quiz_rejects_invalid_correct_option_index():
         assert "outside the options list" in str(exc)
     else:
         raise AssertionError("invalid quiz answer index must be rejected")
+
+
+def test_send_button_helpers_build_inline_keypads():
+    bot = Webot("test-token")
+    calls = []
+
+    async def send_message(chat_id, text, **options):
+        calls.append((chat_id, text, options))
+        return {"ok": True}
+
+    bot.send_message = send_message
+
+    async def run():
+        await bot.send_button_join(
+            "chat", "Join our channel", "Join", "@news", ask_join=True
+        )
+        await bot.send_button_link(
+            "chat", "Visit our site", "Open", "https://example.com"
+        )
+
+    asyncio.run(run())
+    assert calls[0][2]["inline_keypad"]["rows"][0]["buttons"][0]["button_link"]["type"] == "joinchannel"
+    assert calls[1][2]["inline_keypad"]["rows"][0]["buttons"][0]["button_link"] == {
+        "type": "url", "link_url": "https://example.com"
+    }
