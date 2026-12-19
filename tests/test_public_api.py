@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 
 import webuka
@@ -13,5 +15,30 @@ def test_robot_rejects_empty_token():
         webuka.Robot("")
 
 
+def test_robot_rejects_invalid_concurrency():
+    with pytest.raises(ValueError):
+        webuka.Robot("test-token", max_concurrent_requests=0)
+
+
+def test_robot_rejects_invalid_timeout():
+    with pytest.raises(ValueError):
+        webuka.Robot("test-token", timeout=float("inf"))
+
+
 def test_bot_alias_points_to_robot():
     assert webuka.Bot is webuka.Robot
+
+
+def test_native_request_capacity_is_configured():
+    bot = webuka.Robot("test-token", max_concurrent_requests=3)
+    assert bot.available_request_slots == 3
+
+
+def test_invalid_api_method_is_rejected_before_network_io():
+    bot = webuka.Robot("test-token")
+
+    async def run():
+        with pytest.raises(ValueError):
+            await bot.api_call("invalid-method!")
+
+    asyncio.run(run())
