@@ -199,3 +199,20 @@ def test_sync_scheduled_task_timeout_uses_builtin_timeout_error():
     with pytest.raises(TimeoutError, match="scheduled task"):
         task.exception(timeout=0.001)
     assert task.cancel()
+
+
+
+def test_sync_run_and_close_are_rejected_inside_handlers_without_deadlock():
+    bot = Bot("test-token")
+
+    async def run():
+        for operation in (bot.run, bot.close):
+            try:
+                await bot._invoke_sync_handler(operation)
+            except RuntimeError as error:
+                assert "inside a synchronous handler" in str(error)
+            else:
+                raise AssertionError("blocking lifecycle operations must be rejected")
+
+    asyncio.run(run())
+    bot.close()
