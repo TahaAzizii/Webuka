@@ -1,3 +1,4 @@
+use futures_util::StreamExt;
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
@@ -5,7 +6,8 @@ use reqwest::{Client, Url};
 use serde_json::Value;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::Semaphore;
+use tokio::sync::{Mutex, Semaphore};
+use tokio::time::Instant;
 
 #[pyclass]
 struct NativeClient {
@@ -13,17 +15,22 @@ struct NativeClient {
     token: String,
     client: Client,
     request_slots: Arc<Semaphore>,
+    rate_limit_interval: Option<Duration>,
+    rate_gate: Arc<Mutex<Instant>>,
+    max_response_bytes: usize,
 }
 
 #[pymethods]
 impl NativeClient {
     #[new]
-    #[pyo3(signature = (token, base_url = "https://botapi.rubika.ir/v3", timeout_seconds = 30, max_concurrent_requests = 16))]
+    #[pyo3(signature = (token, base_url = "https://botapi.rubika.ir/v3", timeout_seconds = 30, max_concurrent_requests = 16, max_requests_per_second = 0.0, max_response_bytes = 4194304))]
     fn new(
         token: String,
         base_url: &str,
         timeout_seconds: u64,
         max_concurrent_requests: usize,
+        max_requests_per_second: f64,
+        max_response_bytes: usize,
     ) -> PyResult<Self> {
         if token.trim().is_empty() {
             return Err(PyValueError::new_err("token must not be empty"));
@@ -41,6 +48,20 @@ impl NativeClient {
         if max_concurrent_requests == 0 {
             return Err(PyValueError::new_err(
                 "max_concurrent_requests must be greater than zero",
+            ));
+        }
+        if !max_requests_per_second.is_finite()
+            || max_requests_per_second < 0.0
+            || max_requests_per_second > 1_000_000.0
+            || (max_requests_per_second > 0.0 && max_requests_per_second < 1.0 / 86_400.0)
+        {
+            return Err(PyValueError::new_err(
+                "max_requests_per_second must be zero or between 1/day and 1,000,000/second",
+            ));
+        }
+        if max_response_bytes == 0 {
+            return Err(PyValueError::new_err(
+                "max_response_bytes must be greater than zero",
             ));
         }
 
@@ -78,15 +99,24 @@ impl NativeClient {
                 ))
             })?;
 
+        let rate_limit_interval = if max_requests_per_second == 0.0 {
+            None
+        } else {
+            Some(Duration::from_secs_f64(1.0 / max_requests_per_second))
+        };
+
         Ok(Self {
             base_url: base,
             token,
             client,
             request_slots: Arc::new(Semaphore::new(max_concurrent_requests)),
+            rate_limit_interval,
+            rate_gate: Arc::new(Mutex::new(Instant::now())),
+            max_response_bytes,
         })
     }
 
-    /// Make one bounded request. Calls above the configured in-flight limit fail fast.
+    /// Make one bounded request. Overload is rejected before an awaitable is allocated.
     fn call<'py>(
         &self,
         py: Python<'py>,
@@ -112,8 +142,6 @@ impl NativeClient {
             segments.push(&method);
         }
 
-        // Acquire before creating the Python awaitable: overload is rejected immediately,
-        // so Webuka never accumulates an unbounded queue of waiting request futures.
         let permit = Arc::clone(&self.request_slots)
             .try_acquire_owned()
             .map_err(|_| {
@@ -122,9 +150,28 @@ impl NativeClient {
                 )
             })?;
         let client = self.client.clone();
+        let rate_gate = Arc::clone(&self.rate_gate);
+        let rate_limit_interval = self.rate_limit_interval;
+        let max_response_bytes = self.max_response_bytes;
 
         pyo3_async_runtimes::tokio::future_into_py(py, async move {
             let _permit = permit;
+
+            if let Some(interval) = rate_limit_interval {
+                let scheduled_at = {
+                    let mut next_allowed = rate_gate.lock().await;
+                    let now = Instant::now();
+                    let scheduled = if *next_allowed > now {
+                        *next_allowed
+                    } else {
+                        now
+                    };
+                    *next_allowed = scheduled + interval;
+                    scheduled
+                };
+                tokio::time::sleep_until(scheduled_at).await;
+            }
+
             let response = client.post(url).json(&body).send().await.map_err(|err| {
                 PyRuntimeError::new_err(format!(
                     "Rubika API transport error: {}",
@@ -133,10 +180,35 @@ impl NativeClient {
             })?;
 
             let status = response.status();
-            let value: Value = response.json().await.map_err(|err| {
+            if response
+                .content_length()
+                .is_some_and(|length| length > max_response_bytes as u64)
+            {
+                return Err(PyRuntimeError::new_err(format!(
+                    "Rubika API response exceeded configured limit of {max_response_bytes} bytes"
+                )));
+            }
+
+            let mut stream = response.bytes_stream();
+            let mut response_body = Vec::with_capacity(16 * 1024);
+            while let Some(chunk) = stream.next().await {
+                let chunk = chunk.map_err(|err| {
+                    PyRuntimeError::new_err(format!(
+                        "Rubika API response stream failed: {}",
+                        err.without_url()
+                    ))
+                })?;
+                if response_body.len().saturating_add(chunk.len()) > max_response_bytes {
+                    return Err(PyRuntimeError::new_err(format!(
+                        "Rubika API response exceeded configured limit of {max_response_bytes} bytes"
+                    )));
+                }
+                response_body.extend_from_slice(&chunk);
+            }
+
+            let value: Value = serde_json::from_slice(&response_body).map_err(|err| {
                 PyRuntimeError::new_err(format!(
-                    "Rubika API returned invalid JSON (HTTP {status}): {}",
-                    err.without_url()
+                    "Rubika API returned invalid JSON (HTTP {status}): {err}"
                 ))
             })?;
 
