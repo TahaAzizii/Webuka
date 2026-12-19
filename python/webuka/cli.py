@@ -122,11 +122,7 @@ async def main() -> None:
     try:
         await bot.start()
     finally:
-        close = getattr(bot, "close", None)
-        if callable(close):
-            result = close()
-            if hasattr(result, "__await__"):
-                await result
+        await bot.stop()
 
 
 if __name__ == "__main__":
