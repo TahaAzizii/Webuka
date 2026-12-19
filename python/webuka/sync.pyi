@@ -2,6 +2,7 @@ from typing import Any, Iterable
 
 class SyncMessage:
     chat_id: str
+    chat_type: str
     message_id: str
     sender_id: str
     text: str
@@ -17,6 +18,7 @@ class SyncMessage:
     is_contact: bool
     is_location: bool
     is_group: bool
+    is_private: bool
     is_channel: bool
     def reply(self, text: str, **options: Any) -> dict[str, Any]: ...
     def answer(self, text: str, **options: Any) -> dict[str, Any]: ...

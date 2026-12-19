@@ -96,6 +96,7 @@ class Webot:
             raise ValueError("max_concurrent_handlers must be between 1 and 4096")
 
         self.max_concurrent_handlers = max_concurrent_handlers
+        self.max_concurrent_requests = max_concurrent_requests
         self._message_handlers: list[dict[str, Any]] = []
         self._edited_message_handlers: list[dict[str, Any]] = []
         self._startup_handlers: list[Any] = []
@@ -461,7 +462,7 @@ class Webot:
             return []
         if concurrency < 1:
             raise ValueError("concurrency must be at least one")
-        concurrency = min(concurrency, self.max_concurrent_handlers, self._client.available_request_slots(), len(values))
+        concurrency = min(concurrency, self.max_concurrent_handlers, self.max_concurrent_requests, len(values))
         results: list[Any] = [None] * len(values)
         iterator = iter(enumerate(values))
 

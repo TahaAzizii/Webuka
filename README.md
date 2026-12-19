@@ -129,6 +129,26 @@ async def help_callback(bot, message):
     await message.reply("This is the help section.")
 ```
 
+## Composable filters
+
+```python
+from webuka import filters
+
+@bot.on_message(
+    filters.all_of(
+        filters.is_text,
+        filters.any_of(
+            filters.sender("USER_ID"),
+            filters.chat("CHAT_ID"),
+        ),
+    )
+)
+async def filtered(bot, message):
+    await message.reply("Matched")
+```
+
+Filter composition supports both regular and async predicates.
+
 ## Routers and middleware
 
 ```python
