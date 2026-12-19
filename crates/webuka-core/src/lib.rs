@@ -1243,6 +1243,16 @@ struct NativeConversationRegistry {
 }
 
 impl NativeConversationRegistry {
+    fn compact_deadlines(state: &mut ConversationState) {
+        let active = state.by_id.values().filter(|entry| entry.deadline.is_some()).count();
+        let threshold = active.saturating_mul(4).saturating_add(64);
+        if state.deadlines.len() > threshold {
+            state.deadlines = state.by_id.iter().filter_map(|(id, entry)| {
+                entry.deadline.map(|deadline| Reverse((deadline, *id)))
+            }).collect();
+        }
+    }
+
     fn deadline_from_seconds(seconds: f64) -> PyResult<Instant> {
         if !seconds.is_finite() || seconds <= 0.0 {
             return Err(PyValueError::new_err("timeout_seconds must be finite and greater than zero"));
@@ -1353,6 +1363,7 @@ impl NativeConversationRegistry {
         if let Some(deadline) = deadline {
             state.deadlines.push(Reverse((deadline, waiter_id)));
         }
+        Self::compact_deadlines(&mut state);
         Ok(true)
     }
 
@@ -1386,6 +1397,7 @@ impl NativeConversationRegistry {
                 expired.push(waiter_id);
             }
         }
+        Self::compact_deadlines(&mut state);
         Ok(expired)
     }
 
@@ -1393,7 +1405,9 @@ impl NativeConversationRegistry {
         let mut state = self.state.lock().map_err(|_| {
             PyRuntimeError::new_err("conversation registry lock is poisoned")
         })?;
-        Ok(Self::remove_locked(&mut state, waiter_id))
+        let removed = Self::remove_locked(&mut state, waiter_id);
+        Self::compact_deadlines(&mut state);
+        Ok(removed)
     }
 
     fn remove_chat(&self, chat_id: &str, user_id: Option<&str>) -> PyResult<Vec<u64>> {
@@ -1409,6 +1423,7 @@ impl NativeConversationRegistry {
         for id in &removed {
             Self::remove_locked(&mut state, *id);
         }
+        Self::compact_deadlines(&mut state);
         Ok(removed)
     }
 
