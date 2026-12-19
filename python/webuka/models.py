@@ -296,6 +296,13 @@ class Message:
 
     copy = copy_message
 
+    async def forward(self, to_chat_id: str, **params: Any) -> dict[str, Any]:
+        if not self.chat_id or not self.message_id or not to_chat_id:
+            raise ValueError("Cannot forward: source chat_id, message_id and target chat_id are required")
+        return await self.bot.forward_message(
+            self.chat_id, self.message_id, to_chat_id, **params
+        )
+
     async def edit(self, text: str, **options: Any) -> dict[str, Any]:
         if not self.chat_id or not self.message_id:
             raise ValueError("Cannot edit: message context is missing chat_id or message_id")
