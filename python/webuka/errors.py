@@ -59,6 +59,18 @@ class ResponseLimitError(WebukaError):
     color = "\033[33m"
 
 
+class TransferError(WebukaError):
+    """A local or remote file transfer failed."""
+    code = "FILE_TRANSFER_ERROR"
+    color = "\033[33m"
+
+
+class TransferLimitError(WebukaError):
+    """A file exceeded the configured transfer-size boundary."""
+    code = "TRANSFER_TOO_LARGE"
+    color = "\033[33m"
+
+
 class ProtocolError(WebukaError):
     """Rubika returned data that Webuka could not decode or normalize."""
     code = "PROTOCOL_ERROR"
@@ -71,8 +83,12 @@ def translate_native_error(exc: RuntimeError) -> WebukaError:
         return CapacityError(message, hint="Increase max_concurrent_requests or wait for an active request to finish.")
     if message.startswith("Rubika API error"):
         return APIError(message, hint="Check the method name, parameters, bot permissions, and Rubika API response.")
-    if message.startswith("Rubika API HTTP error"):
-        return HTTPError(message, hint="Check the endpoint and try again after verifying Rubika service status.")
+    if "HTTP error:" in message:
+        return HTTPError(message, hint="Check the endpoint, request parameters, and the remote service status.")
+    if "configured maximum" in message or "configured limit of" in message:
+        return TransferLimitError(message, hint="Increase max_upload_bytes or pass a smaller file when appropriate.")
+    if "upload" in message.lower() or "download" in message.lower():
+        return TransferError(message, hint="Check the file path, permissions, upload URL, and network connection.")
     if "response exceeded configured limit" in message:
         return ResponseLimitError(message, hint="Raise max_response_bytes only if the larger response is expected.")
     if "invalid JSON" in message or "Could not convert API response" in message:

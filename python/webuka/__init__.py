@@ -29,6 +29,8 @@ from .errors import (
     ProtocolError,
     ResponseLimitError,
     TransportError,
+    TransferError,
+    TransferLimitError,
     WebukaError,
     translate_native_error,
 )
@@ -814,6 +816,6 @@ from .sync import Bot
 
 __all__ = [
     "APIError", "Bot", "ChatKeypadBuilder", "CapacityError", "HTTPError", "NativeClient",
-    "ProtocolError", "ResponseLimitError", "Robot", "TransportError",
+    "ProtocolError", "ResponseLimitError", "Robot", "TransportError", "TransferError", "TransferLimitError",
     "InlineBuilder", "InlineMessage", "Message", "Webot", "WebukaError", "Router", "MiddlewareManager", "MiddlewarePriority", "Conversation", "ConversationManager", "WebhookApp", "PluginManager", "__version__", "filters", "version",
 ]

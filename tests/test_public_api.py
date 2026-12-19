@@ -64,3 +64,16 @@ def test_native_errors_are_exposed_as_clear_categories():
     error = translate_native_error(RuntimeError("Rubika API error (INVALID): bad request"))
     assert isinstance(error, APIError)
     assert "[RUBIKA_API_ERROR]" in str(error)
+
+
+
+def test_transfer_errors_are_categorized():
+    from webuka.errors import TransferError, TransferLimitError, translate_native_error
+    assert isinstance(
+        translate_native_error(RuntimeError("Could not open upload file: missing")),
+        TransferError,
+    )
+    assert isinstance(
+        translate_native_error(RuntimeError("Upload file is 100 bytes; configured maximum is 10 bytes")),
+        TransferLimitError,
+    )
