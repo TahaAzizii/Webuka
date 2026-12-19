@@ -79,6 +79,7 @@ class Webot:
         max_response_bytes: int = 4 * 1024 * 1024,
         max_upload_bytes: int = 50 * 1024 * 1024,
         max_concurrent_handlers: int = 32,
+        max_background_tasks: int = 1000,
         state_store: Any = None,
         state_db: str | None = None,
         persist_offset: bool = False,
@@ -91,6 +92,7 @@ class Webot:
             ("max_response_bytes", max_response_bytes),
             ("max_upload_bytes", max_upload_bytes),
             ("max_concurrent_handlers", max_concurrent_handlers),
+            ("max_background_tasks", max_background_tasks),
         ):
             if isinstance(value, bool) or not isinstance(value, int) or value < 1:
                 raise ValueError(f"{name} must be a positive integer")
@@ -107,8 +109,11 @@ class Webot:
             )
         if max_concurrent_handlers > 4096:
             raise ValueError("max_concurrent_handlers must be between 1 and 4096")
+        if max_background_tasks > 100_000:
+            raise ValueError("max_background_tasks must not exceed 100000")
 
         self.max_concurrent_handlers = max_concurrent_handlers
+        self.max_background_tasks = max_background_tasks
         self.max_concurrent_requests = max_concurrent_requests
         self._message_handlers: list[dict[str, Any]] = []
         self._edited_message_handlers: list[dict[str, Any]] = []
@@ -681,7 +686,19 @@ class Webot:
     def add_task(self, awaitable):
         if not inspect.isawaitable(awaitable):
             raise TypeError("add_task expects an awaitable object")
-        task = asyncio.create_task(awaitable)
+        loop = asyncio.get_running_loop()
+        if len(self._background_tasks) >= self.max_background_tasks:
+            if inspect.iscoroutine(awaitable):
+                awaitable.close()
+            raise CapacityError(
+                f"Background task capacity reached ({self.max_background_tasks} tasks)"
+            )
+        try:
+            task = loop.create_task(awaitable)
+        except BaseException:
+            if inspect.iscoroutine(awaitable):
+                awaitable.close()
+            raise
         self._background_tasks.add(task)
         task.add_done_callback(self._background_tasks.discard)
         return task
@@ -699,6 +716,7 @@ class Webot:
             "max_concurrent_handlers": self.max_concurrent_handlers,
             "pending_conversations": len(self.get_pending_asks()),
             "background_tasks": len(self._background_tasks),
+            "max_background_tasks": self.max_background_tasks,
             "message_handlers": len(self._message_handlers),
             "edited_message_handlers": len(self._edited_message_handlers),
             "callback_handlers": len(self._callback_handlers),
