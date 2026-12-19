@@ -15,7 +15,7 @@ text = "Hello 😀, read the guide"
 metadata = (
     MessageMetadataBuilder(text)
     .bold(0, 5)
-    .link(13, len(text), "https://example.com/guide")
+    .link(9, len(text), "https://example.com/guide")
     .build()
 )
 
