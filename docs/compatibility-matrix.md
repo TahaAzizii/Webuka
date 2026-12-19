@@ -14,8 +14,8 @@ A method name alone is not proof of compatibility. Before marking a feature comp
 - [x] Callback and inline-interaction handler registration
 - [~] Full InlineMessage/ReceiveQuery schema and all callback variants
 - [x] Startup, shutdown, stop, readiness and runtime statistics
-- [~] Sync scheduled-task handle with cancel/result/exception; Sync still creates an event loop per blocking call
-- [ ] Full Sync conversation context manager and persistent background-loop runtime
+- [x] Sync scheduled-task handle with cancel/result/exception and one reusable background event loop
+- [ ] Full Sync conversation context manager
 - [x] Nested Router inclusion, cycle rejection and error isolation
 - [~] Router stop/propagation controls
 - [x] Before/after/error middleware manager
@@ -51,7 +51,7 @@ A method name alone is not proof of compatibility. Before marking a feature comp
 
 - [x] ChatKeypad builder and row serialization
 - [x] InlineBuilder simple buttons and generic custom-button escape hatch
-- [~] Named builders for documented inline button families; optional API-specific fields are passed through, not schema-validated
+- [~] Named builders for documented inline button families with structured payloads; live API integration tests remain
 - [ ] Contract tests for every button payload and interactive response
 - [~] `editChatKeypad` and `editMessageKeypad` API methods
 - [~] `remove_keypad` and `edit_inline_keypad` helpers; API-level removal behavior still needs integration testing
