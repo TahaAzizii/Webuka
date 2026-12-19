@@ -123,3 +123,17 @@ def test_error_middleware_handles_before_and_after_failures():
         assert seen == ["before failed", "after failed"]
 
     asyncio.run(run())
+
+
+def test_middleware_remove_supports_bound_methods():
+    from webuka.middleware import MiddlewareManager
+
+    class Hooks:
+        async def before(self, bot, message, context):
+            return True
+
+    hooks = Hooks()
+    manager = MiddlewareManager()
+    manager.add_before_middleware(hooks.before)
+    assert manager.remove(hooks.before)
+    assert not manager.remove(hooks.before)
