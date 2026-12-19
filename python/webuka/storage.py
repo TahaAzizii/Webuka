@@ -25,9 +25,19 @@ def _validate_key(key: str, namespace: str) -> tuple[str, str]:
     return namespace, key
 
 
+def _validate_ttl(ttl: float | None) -> None:
+    if ttl is not None:
+        if isinstance(ttl, bool) or not isinstance(ttl, (int, float)):
+            raise ValueError("ttl must be a finite number greater than zero")
+        if not math.isfinite(ttl) or ttl <= 0:
+            raise ValueError("ttl must be a finite number greater than zero")
+
+
 def _encode(value: Any) -> str:
     try:
-        return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+        return json.dumps(
+            value, ensure_ascii=False, allow_nan=False, separators=(",", ":")
+        )
     except (TypeError, ValueError) as exc:
         raise ValueError(f"state value must be JSON serializable: {exc}") from exc
 
@@ -67,8 +77,7 @@ class MemoryStateStore:
     async def set(self, key: str, value: Any, *, namespace: str = "default", ttl: float | None = None) -> None:
         identity = _validate_key(key, namespace)
         payload = _encode(value)
-        if ttl is not None and (not math.isfinite(ttl) or ttl <= 0):
-            raise ValueError("ttl must be a finite number greater than zero")
+        _validate_ttl(ttl)
         expires_at = None if ttl is None else time.monotonic() + ttl
         with self._lock:
             self._purge_expired(time.monotonic())
@@ -84,6 +93,8 @@ class MemoryStateStore:
             return self._data.pop(identity, None) is not None
 
     async def clear(self, *, namespace: str | None = None) -> int:
+        if namespace is not None and (not isinstance(namespace, str) or not namespace):
+            raise ValueError("state namespace must be a non-empty string")
         with self._lock:
             if namespace is None:
                 count = len(self._data)
@@ -181,8 +192,7 @@ class SQLiteStateStore:
     async def set(self, key: str, value: Any, *, namespace: str = "default", ttl: float | None = None) -> None:
         namespace, key = _validate_key(key, namespace)
         payload = _encode(value)
-        if ttl is not None and (not math.isfinite(ttl) or ttl <= 0):
-            raise ValueError("ttl must be a finite number greater than zero")
+        _validate_ttl(ttl)
         expires_at = None if ttl is None else time.time() + ttl
         def operation():
             with self._connection() as connection:
@@ -206,6 +216,8 @@ class SQLiteStateStore:
         return await asyncio.to_thread(operation)
 
     async def clear(self, *, namespace: str | None = None) -> int:
+        if namespace is not None and (not isinstance(namespace, str) or not namespace):
+            raise ValueError("state namespace must be a non-empty string")
         def operation():
             with self._connection() as connection:
                 if namespace is None:
