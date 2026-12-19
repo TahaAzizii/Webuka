@@ -314,6 +314,8 @@ class Bot:
         return decorator
 
     on_callback_query = on_callback
+    callback_query_handler = on_callback
+    callback_query = on_callback
 
     def on_inline_query(self, button_id: str | None = None):
         def decorator(function: Callable[..., Any]):
@@ -324,6 +326,27 @@ class Bot:
                 await asyncio.to_thread(function, self, SyncMessage(self, message))
 
             self._webot.on_inline_query(button_id)(dispatch)
+            return function
+        return decorator
+
+    def on_inline_query_prefix(
+        self, prefix: str, button_id: str | None = None
+    ):
+        """Register a blocking inline-query handler filtered by a text prefix."""
+        if not isinstance(prefix, str) or not prefix:
+            raise ValueError("prefix must be a non-empty string")
+        normalized_prefix = prefix if prefix.startswith("/") else f"/{prefix}"
+
+        def decorator(function: Callable[..., Any]):
+            if inspect.iscoroutinefunction(function):
+                raise TypeError("Bot handlers must be regular def functions; use Webot for async handlers")
+
+            def guarded(bot: Any, message: SyncMessage) -> Any:
+                if message.text.startswith(normalized_prefix):
+                    return function(bot, message)
+                return None
+
+            self.on_inline_query(button_id)(guarded)
             return function
         return decorator
 
