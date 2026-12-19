@@ -1,0 +1,125 @@
+"""Synchronous facade for developers who prefer ordinary blocking code."""
+from __future__ import annotations
+
+import asyncio
+import inspect
+from typing import Any, Callable
+
+from .models import Message as AsyncMessage
+
+
+class SyncMessage:
+    """Blocking message context passed to handlers registered on Bot."""
+
+    __slots__ = ("_bot", "_message")
+
+    def __init__(self, bot: "Bot", message: AsyncMessage) -> None:
+        self._bot = bot
+        self._message = message
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._message, name)
+
+    def reply(self, text: str, **options: Any) -> dict[str, Any]:
+        if not self.chat_id:
+            raise ValueError("Cannot reply: this update has no chat_id")
+        return self._bot.send_message(
+            self.chat_id, text, reply_to_message_id=self.message_id, **options
+        )
+
+    def edit(self, text: str, **options: Any) -> dict[str, Any]:
+        if not self.chat_id or not self.message_id:
+            raise ValueError("Cannot edit: message context is missing chat_id or message_id")
+        return self._bot.edit_message_text(
+            self.chat_id, self.message_id, text, **options
+        )
+
+    def delete(self) -> dict[str, Any]:
+        if not self.chat_id or not self.message_id:
+            raise ValueError("Cannot delete: message context is missing chat_id or message_id")
+        return self._bot.delete_message(self.chat_id, self.message_id)
+
+
+class Bot:
+    """Synchronous counterpart to Webot; use Webot inside asyncio applications."""
+
+    __slots__ = ("_webot",)
+
+    def __init__(self, token: str, **options: Any) -> None:
+        from . import Webot
+        self._webot = Webot(token, **options)
+
+    @staticmethod
+    def _run(awaitable: Any) -> Any:
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return asyncio.run(awaitable)
+        if inspect.iscoroutine(awaitable):
+            awaitable.close()
+        raise RuntimeError(
+            "Synchronous Bot methods cannot run inside an active asyncio event loop; use Webot instead"
+        )
+
+    def __getattr__(self, name: str) -> Any:
+        target = getattr(self._webot, name)
+        if inspect.iscoroutinefunction(target):
+            def blocking(*args: Any, **kwargs: Any) -> Any:
+                return self._run(target(*args, **kwargs))
+            return blocking
+        return target
+
+    def on_message(self, filters: Any = None, commands: Any = None):
+        def decorator(function: Callable[..., Any]):
+            if inspect.iscoroutinefunction(function):
+                raise TypeError("Bot handlers must be regular def functions; use Webot for async handlers")
+            async def dispatch(_webot: Any, message: AsyncMessage) -> None:
+                await asyncio.to_thread(function, self, SyncMessage(self, message))
+            self._webot.on_message(filters=filters, commands=commands)(dispatch)
+            return function
+        return decorator
+
+    def on_edited_message(self, filters: Any = None, commands: Any = None):
+        def decorator(function: Callable[..., Any]):
+            if inspect.iscoroutinefunction(function):
+                raise TypeError("Bot handlers must be regular def functions; use Webot for async handlers")
+            async def dispatch(_webot: Any, message: AsyncMessage) -> None:
+                await asyncio.to_thread(function, self, SyncMessage(self, message))
+            self._webot.on_edited_message(filters=filters, commands=commands)(dispatch)
+            return function
+        return decorator
+
+    def on_startup(self):
+        def decorator(function: Callable[..., Any]):
+            async def dispatch() -> None:
+                await asyncio.to_thread(function)
+            self._webot.on_startup()(dispatch)
+            return function
+        return decorator
+
+    def on_shutdown(self):
+        def decorator(function: Callable[..., Any]):
+            async def dispatch() -> None:
+                await asyncio.to_thread(function)
+            self._webot.on_shutdown()(dispatch)
+            return function
+        return decorator
+
+    def on_error(self):
+        def decorator(function: Callable[..., Any]):
+            async def dispatch(_webot: Any, error: BaseException) -> None:
+                await asyncio.to_thread(function, self, error)
+            self._webot.on_error()(dispatch)
+            return function
+        return decorator
+
+    def run(self, *, poll_interval: float = 1.0, update_limit: int = 100) -> None:
+        self._run(self._webot.start(
+            poll_interval=poll_interval, update_limit=update_limit
+        ))
+
+    start = run
+
+    def stop(self) -> None:
+        self._webot._running = False
+
