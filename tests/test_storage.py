@@ -46,3 +46,12 @@ def test_sqlite_state_persists_between_instances(tmp_path):
 def test_webot_defaults_to_memory_state_store():
     bot = Webot("test-token")
     assert isinstance(bot.state, MemoryStateStore)
+
+
+def test_sqlite_busy_timeout_uses_configured_value(tmp_path):
+    store = SQLiteStateStore(str(tmp_path / "timeout.sqlite3"), timeout=1.25)
+    connection = store._connect()
+    try:
+        assert connection.execute("PRAGMA busy_timeout").fetchone()[0] == 1250
+    finally:
+        connection.close()
