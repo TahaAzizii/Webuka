@@ -55,12 +55,12 @@ def test_sync_callback_handler_receives_inline_button_id():
     assert seen == [(True, "open")]
 
 
-def test_sync_scheduled_message_returns_result_and_runs_once():
+def test_sync_scheduled_message_returns_result_and_runs_once(monkeypatch):
     bot = Bot("test-token")
     calls = []
-    bot.send_message = lambda chat_id, text, **options: calls.append(
+    monkeypatch.setattr(Bot, "send_message", lambda self, chat_id, text, **options: calls.append(
         (chat_id, text, options)
-    ) or {"ok": True}
+    ) or {"ok": True})
 
     task = bot.send_scheduled_message("chat", "hello", delay=0.01, disable_notification=True)
     assert task.result(timeout=2) == {"ok": True}
@@ -68,10 +68,10 @@ def test_sync_scheduled_message_returns_result_and_runs_once():
     assert calls == [("chat", "hello", {"disable_notification": True})]
 
 
-def test_sync_scheduled_message_can_be_cancelled():
+def test_sync_scheduled_message_can_be_cancelled(monkeypatch):
     bot = Bot("test-token")
     calls = []
-    bot.send_message = lambda *args, **kwargs: calls.append(args)
+    monkeypatch.setattr(Bot, "send_message", lambda self, *args, **kwargs: calls.append(args))
 
     task = bot.send_scheduled_message("chat", "hello", delay=10)
     assert task.cancel()
