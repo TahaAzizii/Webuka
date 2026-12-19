@@ -231,13 +231,23 @@ class Bot:
             return blocking
         return target
 
+    async def _invoke_sync_handler(self, function: Callable[..., Any], *args: Any) -> Any:
+        result = await asyncio.to_thread(function, *args)
+        if inspect.isawaitable(result):
+            if inspect.iscoroutine(result):
+                result.close()
+            raise TypeError(
+                "Bot handlers must return synchronously; use Webot for async handlers"
+            )
+        return result
+
     def on_message(self, filters: Any = None, commands: Any = None):
         def decorator(function: Callable[..., Any]):
             if inspect.iscoroutinefunction(function):
                 raise TypeError("Bot handlers must be regular def functions; use Webot for async handlers")
 
             async def dispatch(_webot: Any, message: AsyncMessage) -> None:
-                await asyncio.to_thread(function, self, SyncMessage(self, message))
+                await self._invoke_sync_handler(function, self, SyncMessage(self, message))
 
             self._webot.on_message(filters=filters, commands=commands)(dispatch)
             return function
@@ -336,7 +346,7 @@ class Bot:
                 raise TypeError("Bot handlers must be regular def functions; use Webot for async handlers")
 
             async def dispatch(_webot: Any, update: dict[str, Any]) -> None:
-                await asyncio.to_thread(function, self, update)
+                await self._invoke_sync_handler(function, self, update)
 
             self._webot.on_event(event_type)(dispatch)
             return function
@@ -351,7 +361,7 @@ class Bot:
                 raise TypeError("Bot lifecycle handlers must be regular def functions; use Webot for async handlers")
 
             async def dispatch() -> None:
-                await asyncio.to_thread(function)
+                await self._invoke_sync_handler(function)
 
             self._webot.on_startup()(dispatch)
             return function
@@ -375,7 +385,7 @@ class Bot:
                 raise TypeError("Bot error handlers must be regular def functions; use Webot for async handlers")
 
             async def dispatch(_webot: Any, error: BaseException) -> None:
-                await asyncio.to_thread(function, self, error)
+                await self._invoke_sync_handler(function, self, error)
 
             self._webot.on_error()(dispatch)
             return function
