@@ -139,3 +139,18 @@ def test_membership_checks_reject_left_banned_and_unknown_statuses():
         assert not await message.is_admin("member")
         assert not await message.is_creator("admin")
     asyncio.run(run())
+
+
+def test_message_models_raise_protocol_error_for_non_object_payloads():
+    from webuka import InlineMessage, ProtocolError
+
+    for constructor, payload in (
+        (Message, {"type": "NewMessage", "new_message": "broken"}),
+        (InlineMessage, ["not", "an", "object"]),
+    ):
+        try:
+            constructor(None, payload)
+        except ProtocolError:
+            pass
+        else:
+            raise AssertionError("malformed payload must raise ProtocolError")
