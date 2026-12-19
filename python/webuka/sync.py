@@ -378,6 +378,33 @@ class Bot:
             return function
         return decorator
 
+    def add_task(self, awaitable: Any) -> Future[Any]:
+        """Schedule an awaitable on the dedicated loop and return a thread-safe Future."""
+        if not inspect.isawaitable(awaitable):
+            raise TypeError("add_task expects an awaitable object")
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            pass
+        else:
+            if inspect.iscoroutine(awaitable):
+                awaitable.close()
+            raise RuntimeError(
+                "Synchronous Bot methods cannot run inside an active asyncio event loop; use Webot instead"
+            )
+
+        async def register_and_wait():
+            task = self._webot.add_task(awaitable)
+            return await task
+
+        try:
+            loop = self._ensure_loop()
+        except BaseException:
+            if inspect.iscoroutine(awaitable):
+                awaitable.close()
+            raise
+        return asyncio.run_coroutine_threadsafe(register_and_wait(), loop)
+
     def send_scheduled_message(
         self, chat_id: str, text: str, *, delay: float, **options: Any
     ) -> SyncScheduledTask:
