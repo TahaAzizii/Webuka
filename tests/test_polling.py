@@ -31,3 +31,79 @@ def test_start_polls_updates_and_stops_cleanly():
     assert calls == [(None, 100)]
     assert bot._offset_id == "offset-2"
     assert not bot.is_running
+
+
+def test_polling_retries_transient_transport_failure():
+    from webuka import TransportError
+
+    bot = Webot("test-token")
+    calls = []
+
+    async def fake_get_updates(*, offset_id=None, limit=None):
+        calls.append(offset_id)
+        if len(calls) == 1:
+            raise TransportError("temporary network interruption")
+        return {
+            "data": {
+                "updates": [{
+                    "type": "NewMessage",
+                    "chat_id": "c",
+                    "new_message": {"message_id": "m", "sender_id": "u", "text": "/stop"},
+                }],
+                "next_offset_id": "offset-after-retry",
+            }
+        }
+
+    bot.get_updates = fake_get_updates
+
+    @bot.on_message(commands=["stop"])
+    async def stop_handler(instance, message):
+        await instance.stop()
+
+    asyncio.run(bot.start(retry_initial_delay=0.001, retry_max_delay=0.01))
+    assert calls == [None, None]
+    assert bot._offset_id == "offset-after-retry"
+
+
+def test_polling_retries_rate_limit_but_not_permanent_http_errors():
+    from webuka import HTTPError
+
+    bot = Webot("test-token")
+    calls = []
+
+    async def fake_get_updates(*, offset_id=None, limit=None):
+        calls.append(1)
+        if len(calls) == 1:
+            raise HTTPError("rate limited", status_code=429)
+        return {
+            "data": {
+                "updates": [{
+                    "type": "NewMessage",
+                    "chat_id": "c",
+                    "new_message": {"message_id": "m", "sender_id": "u", "text": "/stop"},
+                }],
+                "next_offset_id": "offset-3",
+            }
+        }
+
+    bot.get_updates = fake_get_updates
+
+    @bot.on_message(commands=["stop"])
+    async def stop_handler(instance, message):
+        await instance.stop()
+
+    asyncio.run(bot.start(retry_initial_delay=0.001, retry_max_delay=0.01))
+    assert len(calls) == 2
+
+    bot2 = Webot("test-token")
+
+    async def bad_request(**kwargs):
+        raise HTTPError("bad request", status_code=400)
+
+    bot2.get_updates = bad_request
+    try:
+        asyncio.run(bot2.start(retry_initial_delay=0.001, retry_max_delay=0.01))
+    except HTTPError as exc:
+        assert exc.status_code == 400
+    else:
+        raise AssertionError("permanent HTTP errors must not be retried")
