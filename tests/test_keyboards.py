@@ -148,3 +148,10 @@ def test_typed_button_validation_and_custom_fields():
         InlineBuilder.button_payment("pay", "Pay", -1)
     custom = InlineBuilder.button_custom("FutureType", "future", "Future", extra={"x": 1})
     assert custom["extra"] == {"x": 1}
+
+
+def test_link_button_helpers_reject_blank_destinations():
+    with pytest.raises(ValueError, match="object_guid"):
+        InlineBuilder.button_open_chat("open", "Open", " ")
+    with pytest.raises(ValueError, match="channel username"):
+        InlineBuilder.button_join_channel("join", "Join", " @ ")
