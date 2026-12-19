@@ -134,7 +134,7 @@ class _SyncStateProxy:
 class Bot:
     """Synchronous counterpart to Webot; use Webot inside asyncio applications."""
 
-    __slots__ = ("_webot", "_loop", "_loop_thread", "_loop_ready", "_loop_lock", "_closed")
+    __slots__ = ("_webot", "_loop", "_loop_thread", "_loop_ready", "_loop_lock", "_close_lock", "_closed")
 
     def __init__(self, token: str, **options: Any) -> None:
         from . import Webot
@@ -143,6 +143,7 @@ class Bot:
         self._loop_thread: threading.Thread | None = None
         self._loop_ready = threading.Event()
         self._loop_lock = threading.Lock()
+        self._close_lock = threading.Lock()
         self._closed = False
 
     @property
@@ -477,6 +478,10 @@ class Bot:
 
     def close(self, timeout: float = 30.0) -> None:
         """Stop the bot, cancel remaining tasks and close its dedicated event loop."""
+        with self._close_lock:
+            self._close(timeout)
+
+    def _close(self, timeout: float) -> None:
         if (
             isinstance(timeout, bool)
             or not isinstance(timeout, (int, float))
