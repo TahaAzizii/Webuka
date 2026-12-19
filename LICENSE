@@ -1,21 +1,44 @@
-MIT License
+Webuka Proprietary License 1.0
 
-Copyright (c) 2026 Taha Azizi
+Copyright (c) 2026 Taha Azizi. All rights reserved.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+1. Definitions
+"Software" means the Webuka package, its source code, compiled binaries,
+documentation, and associated materials owned by the copyright holder.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+2. Limited use permission
+The copyright holder grants the licensee a limited, non-exclusive,
+non-transferable, revocable permission to install and use an unmodified copy
+of the published Webuka binary package solely as a dependency in applications
+and bots developed by the licensee.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+3. Restrictions
+Except where applicable law does not permit the restriction, the licensee
+must not:
+- modify, adapt, translate, or create derivative works of the Software;
+- reverse engineer, decompile, or disassemble the Software;
+- redistribute, sublicense, sell, rent, or publish copies of the Software;
+- publish, disclose, or provide access to the Software's source code;
+- remove or alter copyright, ownership, or license notices.
+
+4. Ownership
+All rights not expressly granted remain with the copyright holder. This license
+does not transfer ownership or intellectual-property rights.
+
+5. Third-party components
+Third-party components remain subject to their own licenses. This license does
+not override rights that those licenses or applicable law require to be granted.
+
+6. Termination
+The permission ends automatically if the licensee materially violates these
+terms. Upon termination, the licensee must stop using and delete copies of the
+Software, except where retention is required by law.
+
+7. Disclaimer
+To the maximum extent permitted by applicable law, the Software is provided
+"AS IS", without warranties or conditions of any kind. The copyright holder is
+not liable for claims or damages arising from use of the Software.
+
+8. Governing law
+Any governing law and dispute provisions must be specified in a separate
+written agreement or determined under applicable law.
