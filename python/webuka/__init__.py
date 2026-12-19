@@ -768,18 +768,26 @@ class Webot:
     def add_task(self, awaitable):
         if not inspect.isawaitable(awaitable):
             raise TypeError("add_task expects an awaitable object")
-        loop = asyncio.get_running_loop()
+
+        def close_unsubmitted() -> None:
+            close = getattr(awaitable, "close", None)
+            if callable(close):
+                close()
+
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            close_unsubmitted()
+            raise RuntimeError("Webot.add_task() must be called from a running event loop") from None
         if len(self._background_tasks) >= self.max_background_tasks:
-            if inspect.iscoroutine(awaitable):
-                awaitable.close()
+            close_unsubmitted()
             raise CapacityError(
                 f"Background task capacity reached ({self.max_background_tasks} tasks)"
             )
         try:
-            task = loop.create_task(awaitable)
+            task = asyncio.ensure_future(awaitable, loop=loop)
         except BaseException:
-            if inspect.iscoroutine(awaitable):
-                awaitable.close()
+            close_unsubmitted()
             raise
         self._background_tasks.add(task)
         task.add_done_callback(self._background_tasks.discard)
