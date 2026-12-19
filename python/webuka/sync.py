@@ -388,9 +388,15 @@ class Bot:
             delay, lambda: self.send_message(chat_id, text, **options)
         )
 
-    def run(self, *, poll_interval: float = 1.0, update_limit: int = 100) -> None:
+    def run(
+        self, *, poll_interval: float = 1.0, update_limit: int = 100,
+        retry_initial_delay: float = 0.5, retry_max_delay: float = 30.0,
+    ) -> None:
         self._run(self._webot.start(
-            poll_interval=poll_interval, update_limit=update_limit
+            poll_interval=poll_interval,
+            update_limit=update_limit,
+            retry_initial_delay=retry_initial_delay,
+            retry_max_delay=retry_max_delay,
         ))
 
     start = run
