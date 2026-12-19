@@ -117,6 +117,18 @@ chat_menu = (
 
 These builders currently cover the verified simple-button schema. Other Rubika button types are being added only after their payload contracts are checked.
 
+Callback handlers:
+
+```python
+@bot.on_message(commands=["menu"])
+async def show_menu(bot, message):
+    await message.reply("Choose an option:", inline_keypad=inline)
+
+@bot.on_callback("help")
+async def help_callback(bot, message):
+    await message.reply("This is the help section.")
+```
+
 ## Architecture
 
 - `crates/webuka-core` — Rust/PyO3 extension and native HTTP transport.
