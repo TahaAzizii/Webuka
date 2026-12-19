@@ -13,7 +13,7 @@ import mimetypes
 import time
 from typing import Any, Iterable
 
-from ._native import NativeClient, NativeUpdateQueue, match_handler_indices, version
+from ._native import NativeClient, NativeRetryPolicy, NativeUpdateQueue, match_handler_indices, version
 from .models import InlineMessage, JoinResult, Message
 from .keyboards import ChatKeypadBuilder, InlineBuilder
 from .router import Router
@@ -1075,7 +1075,7 @@ class Webot:
         update_queue = NativeUpdateQueue(capacity=max(1024, update_limit))
         self._running = True
         self._started_at = time.monotonic()
-        retry_delay = retry_initial_delay
+        retry_policy = NativeRetryPolicy(retry_initial_delay, retry_max_delay)
         try:
             if self.persist_offset and self._offset_id is None:
                 await self.load_offset_id()
@@ -1110,21 +1110,21 @@ class Webot:
                 try:
                     response = request_task.result()
                 except (TransportError, HTTPError) as exc:
-                    retryable = isinstance(exc, TransportError) or (
-                        isinstance(exc, HTTPError)
-                        and exc.status_code is not None
-                        and (exc.status_code in {408, 425, 429} or exc.status_code >= 500)
+                    retryable = retry_policy.should_retry(
+                        isinstance(exc, TransportError),
+                        exc.status_code if isinstance(exc, HTTPError) else None,
                     )
                     if not retryable:
                         raise
                     try:
-                        await asyncio.wait_for(stop_event.wait(), timeout=retry_delay)
+                        await asyncio.wait_for(
+                            stop_event.wait(), timeout=retry_policy.next_delay()
+                        )
                         break
                     except TimeoutError:
                         pass
-                    retry_delay = min(retry_delay * 2, retry_max_delay)
                     continue
-                retry_delay = retry_initial_delay
+                retry_policy.reset()
                 data = response.get("data", response)
                 updates = data.get("updates", []) if isinstance(data, dict) else []
                 if not isinstance(updates, list):
