@@ -129,7 +129,7 @@ class Message:
 
     @property
     def is_private(self) -> bool:
-        return self.chat_type.casefold() in {"user", "private", "privatechat"}
+        return self.chat_type.casefold() in {"user", "bot", "private", "privatechat"}
 
     @property
     def is_channel(self) -> bool:
