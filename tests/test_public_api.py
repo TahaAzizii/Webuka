@@ -25,6 +25,16 @@ def test_robot_rejects_invalid_timeout():
         webuka.Robot("test-token", timeout=float("inf"))
 
 
+def test_robot_rejects_invalid_rate_limit():
+    with pytest.raises(ValueError):
+        webuka.Robot("test-token", max_requests_per_second=-1)
+
+
+def test_robot_rejects_zero_response_limit():
+    with pytest.raises(ValueError):
+        webuka.Robot("test-token", max_response_bytes=0)
+
+
 def test_bot_alias_points_to_robot():
     assert webuka.Bot is webuka.Robot
 
