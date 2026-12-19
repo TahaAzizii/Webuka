@@ -20,6 +20,8 @@ class SyncScheduledTask:
         delay = finite_number(delay, "delay")
         if delay < 0:
             raise ValueError("delay must be a finite non-negative number")
+        if not callable(operation):
+            raise TypeError("operation must be callable")
         self._future: Future[Any] = Future()
 
         def execute() -> None:
@@ -47,10 +49,24 @@ class SyncScheduledTask:
         return self._future.done()
 
     def result(self, timeout: float | None = None) -> Any:
-        return self._future.result(timeout)
+        if timeout is not None:
+            timeout = finite_number(timeout, "timeout")
+            if timeout < 0:
+                raise ValueError("timeout must be non-negative")
+        try:
+            return self._future.result(timeout)
+        except FutureTimeoutError as exc:
+            raise TimeoutError("scheduled task did not finish before the timeout") from exc
 
     def exception(self, timeout: float | None = None) -> BaseException | None:
-        return self._future.exception(timeout)
+        if timeout is not None:
+            timeout = finite_number(timeout, "timeout")
+            if timeout < 0:
+                raise ValueError("timeout must be non-negative")
+        try:
+            return self._future.exception(timeout)
+        except FutureTimeoutError as exc:
+            raise TimeoutError("scheduled task did not finish before the timeout") from exc
 
 
 class SyncMessage:
