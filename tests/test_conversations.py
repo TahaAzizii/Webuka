@@ -394,3 +394,34 @@ def test_native_deadline_heap_expires_large_batch_and_clears():
     assert len(registry) == 0
     assert registry.remaining_capacity == count
     assert registry.clear() == []
+
+
+
+def test_response_received_before_wait_does_not_turn_into_timeout():
+    from types import SimpleNamespace
+
+    bot = Webot("test-token")
+    async def run():
+        manager = bot.conversations
+        waiter = manager._add("chat", "user", "message")
+        message = SimpleNamespace(chat_id="chat", sender_id="user", text="early")
+        assert manager.resolve_message(message) is True
+        assert waiter.future.done()
+        assert await manager._wait(waiter, 0.01) is message
+        assert manager._pending_count == 0
+    asyncio.run(run())
+
+
+def test_wait_handles_native_waiter_removed_before_deadline_setup():
+    from types import SimpleNamespace
+
+    bot = Webot("test-token")
+    async def run():
+        manager = bot.conversations
+        waiter = manager._add("chat", "user", "message")
+        message = SimpleNamespace(chat_id="chat", sender_id="user", text="already received")
+        manager.resolve_message(message)
+        result = await manager._wait(waiter, 30)
+        assert result.text == "already received"
+        assert manager._pending_count == 0
+    asyncio.run(run())

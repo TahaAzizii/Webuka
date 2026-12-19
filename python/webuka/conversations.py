@@ -73,15 +73,28 @@ class ConversationManager:
     async def _wait(self, waiter, timeout):
         try:
             _validate_timeout(timeout)
-            self._native.set_deadline(
+            # A response may arrive while ask() is awaiting send_message().
+            # In that case _resolve() has already removed the native waiter
+            # and completed its Future; never turn that successful result
+            # into a timeout merely because the registry entry is gone.
+            if waiter.future.done():
+                return await waiter.future
+
+            registered = self._native.set_deadline(
                 waiter.native_id, None if timeout is None else float(timeout)
             )
+            if not registered:
+                if waiter.future.done():
+                    return await waiter.future
+                waiter.future.cancel()
+                raise asyncio.CancelledError
+
             if timeout is None:
                 return await waiter.future
             remaining = self._native.remaining_time(waiter.native_id)
             if remaining is None:
-                if waiter.future.cancelled():
-                    raise asyncio.CancelledError
+                if waiter.future.done():
+                    return await waiter.future
                 raise asyncio.TimeoutError
             return await asyncio.wait_for(waiter.future, remaining)
         finally:
