@@ -619,6 +619,46 @@ impl NativeUpdateQueue {
         Ok(result)
     }
 
+    /// Drain updates grouped by chat in first-seen order, preserving FIFO within each group.
+    fn drain_grouped<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
+        let values = {
+            let mut items = self.items.lock().map_err(|_| {
+                PyRuntimeError::new_err("native update queue lock was poisoned")
+            })?;
+            items.drain(..).collect::<Vec<_>>()
+        };
+
+        let mut group_positions = std::collections::HashMap::<String, usize>::new();
+        let mut groups = Vec::<Vec<Value>>::new();
+        for (index, update) in values.into_iter().enumerate() {
+            let chat_id = update.get("chat_id")
+                .and_then(Value::as_str)
+                .or_else(|| update.get("inline_message").and_then(|v| v.get("chat_id")).and_then(Value::as_str))
+                .or_else(|| update.get("new_message").and_then(|v| v.get("chat_id")).and_then(Value::as_str))
+                .or_else(|| update.get("updated_message").and_then(|v| v.get("chat_id")).and_then(Value::as_str));
+            let key = chat_id.map(|id| format!("chat:{id}"))
+                .unwrap_or_else(|| format!("update:{index}"));
+            let position = *group_positions.entry(key).or_insert_with(|| {
+                groups.push(Vec::new());
+                groups.len() - 1
+            });
+            groups[position].push(update);
+        }
+
+        let result = PyList::empty(py);
+        for group in groups {
+            let py_group = PyList::empty(py);
+            for update in group {
+                let item = pythonize::pythonize(py, &update).map_err(|err| {
+                    PyRuntimeError::new_err(format!("Could not decode grouped update: {err}"))
+                })?;
+                py_group.append(item)?;
+            }
+            result.append(py_group)?;
+        }
+        Ok(result)
+    }
+
     /// Stop accepting new updates. Already queued updates remain readable.
     fn close(&self) {
         self.closed.store(true, Ordering::Release);
