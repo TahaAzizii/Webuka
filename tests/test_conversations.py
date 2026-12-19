@@ -358,3 +358,39 @@ def test_wait_for_message_expires_and_cleans_native_waiter():
         assert manager._pending_count == 0
         assert manager.get_pending_asks() == []
     asyncio.run(run())
+
+
+def test_native_deadline_heap_ignores_stale_rescheduled_entries():
+    import time
+    from webuka._native import NativeConversationRegistry
+
+    registry = NativeConversationRegistry(4)
+    first = registry.register("chat", "u1", "message", 0.01)
+    second = registry.register("chat", "u2", "message", 0.03)
+    assert registry.set_deadline(first, 1.0) is True
+    time.sleep(0.06)
+    assert registry.expire_due() == [second]
+    assert registry.remaining_time(first) is not None
+    assert registry.candidates("chat", "u1", "message") == [first]
+    assert len(registry) == 1
+    assert registry.remove(first) is True
+    assert registry.expire_due() == []
+
+
+def test_native_deadline_heap_expires_large_batch_and_clears():
+    import time
+    from webuka._native import NativeConversationRegistry
+
+    count = 1500
+    registry = NativeConversationRegistry(count)
+    ids = [
+        registry.register(f"chat-{index % 25}", f"user-{index}", "message", 0.01)
+        for index in range(count)
+    ]
+    time.sleep(0.04)
+    expired = registry.expire_due()
+    assert len(expired) == count
+    assert set(expired) == set(ids)
+    assert len(registry) == 0
+    assert registry.remaining_capacity == count
+    assert registry.clear() == []

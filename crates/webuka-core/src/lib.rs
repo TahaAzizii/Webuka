@@ -5,6 +5,8 @@ use pyo3::types::{PyDict, PyList};
 use reqwest::multipart::{Form, Part};
 use reqwest::{Body, Client, Url};
 use serde_json::Value;
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -1230,6 +1232,7 @@ struct ConversationState {
     by_id: std::collections::HashMap<u64, ConversationEntry>,
     by_key: std::collections::HashMap<(String, Option<String>, String), Vec<u64>>,
     by_chat: std::collections::HashMap<String, Vec<u64>>,
+    deadlines: BinaryHeap<Reverse<(Instant, u64)>>,
 }
 
 #[pyclass]
@@ -1328,6 +1331,9 @@ impl NativeConversationRegistry {
         let key = (chat_id.clone(), user_id.clone(), kind.clone());
         state.by_key.entry(key).or_default().push(id);
         state.by_chat.entry(chat_id.clone()).or_default().push(id);
+        if let Some(deadline) = deadline {
+            state.deadlines.push(Reverse((deadline, id)));
+        }
         state.by_id.insert(id, ConversationEntry {
             chat_id, user_id, kind,
             deadline,
@@ -1344,6 +1350,9 @@ impl NativeConversationRegistry {
             return Ok(false);
         };
         entry.deadline = deadline;
+        if let Some(deadline) = deadline {
+            state.deadlines.push(Reverse((deadline, waiter_id)));
+        }
         Ok(true)
     }
 
@@ -1364,11 +1373,18 @@ impl NativeConversationRegistry {
             PyRuntimeError::new_err("conversation registry lock is poisoned")
         })?;
         let now = Instant::now();
-        let expired: Vec<u64> = state.by_id.iter()
-            .filter_map(|(id, entry)| entry.deadline.filter(|deadline| *deadline <= now).map(|_| *id))
-            .collect();
-        for id in &expired {
-            Self::remove_locked(&mut state, *id);
+        let mut expired = Vec::new();
+        while let Some(Reverse((deadline, waiter_id))) = state.deadlines.peek().copied() {
+            if deadline > now {
+                break;
+            }
+            state.deadlines.pop();
+            let is_current_deadline = state.by_id.get(&waiter_id)
+                .is_some_and(|entry| entry.deadline == Some(deadline));
+            if is_current_deadline {
+                Self::remove_locked(&mut state, waiter_id);
+                expired.push(waiter_id);
+            }
         }
         Ok(expired)
     }
@@ -1404,6 +1420,7 @@ impl NativeConversationRegistry {
         state.by_id.clear();
         state.by_key.clear();
         state.by_chat.clear();
+        state.deadlines.clear();
         Ok(ids)
     }
 
