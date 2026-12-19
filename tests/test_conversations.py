@@ -489,3 +489,50 @@ def test_concurrent_conversations_resolve_one_waiter_per_update_in_fifo_order():
         assert bot.conversations._pending_count == 0
 
     asyncio.run(run())
+
+
+
+def test_async_conversation_predicate_is_rejected_without_leaking_waiter():
+    bot = Webot("test-token")
+
+    async def predicate(_value):
+        return True
+
+    async def run():
+        try:
+            await bot.wait_for_message("chat", predicate=predicate)
+        except TypeError as error:
+            assert "synchronous" in str(error)
+        else:
+            raise AssertionError("async conversation predicate must be rejected")
+        assert bot.get_pending_asks() == []
+
+    asyncio.run(run())
+
+
+def test_awaitable_conversation_predicate_result_is_not_treated_as_true():
+    from types import SimpleNamespace
+
+    bot = Webot("test-token")
+
+    class AwaitablePredicate:
+        def __call__(self, _value):
+            async def result():
+                return True
+            return result()
+
+    async def run():
+        manager = bot.conversations
+        waiter = manager._add("chat", "user", "message", AwaitablePredicate())
+        assert manager.resolve_message(
+            SimpleNamespace(chat_id="chat", sender_id="user", text="answer")
+        ) is False
+        try:
+            await waiter.future
+        except TypeError as error:
+            assert "synchronously" in str(error)
+        else:
+            raise AssertionError("awaitable predicate result must not resolve a waiter")
+        assert manager._pending_count == 0
+
+    asyncio.run(run())
