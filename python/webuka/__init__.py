@@ -195,6 +195,26 @@ class Webot:
     async def send_message(self, chat_id: str, text: str, **options: Any) -> dict[str, Any]:
         return await self.api_call("sendMessage", chat_id=chat_id, text=text, **options)
 
+    async def send_button_join(
+        self, chat_id: str, text: str, button_text: str, username: str,
+        *, button_id: str = "join", ask_join: bool = False, **options: Any
+    ) -> dict[str, Any]:
+        button = InlineBuilder.button_join_channel(
+            button_id, button_text, username, ask_join=ask_join
+        )
+        keyboard = InlineBuilder().row(button).build()
+        return await self.send_message(chat_id, text, inline_keypad=keyboard, **options)
+
+    async def send_button_link(
+        self, chat_id: str, text: str, button_text: str, url: str,
+        *, button_id: str = "link", **options: Any
+    ) -> dict[str, Any]:
+        button = InlineBuilder.button_url_link(button_id, button_text, url)
+        keyboard = InlineBuilder().row(button).build()
+        return await self.send_message(chat_id, text, inline_keypad=keyboard, **options)
+
+    send_button_url = send_button_link
+
     async def send_poll(self, chat_id: str, question: str, options: list[str], **params: Any) -> dict[str, Any]:
         return await self.api_call(
             "sendPoll", chat_id=chat_id, question=question, options=options, **params
