@@ -1,0 +1,35 @@
+import asyncio
+
+import pytest
+
+from webuka import Bot, Webot
+
+
+def test_bot_is_a_real_sync_facade():
+    assert Bot is not Webot
+    bot = Bot("test-token")
+    assert bot.available_request_slots == 16
+
+
+def test_sync_message_handler_runs_off_event_loop_thread():
+    bot = Bot("test-token")
+    seen = []
+
+    @bot.on_message(commands=["start"])
+    def handler(instance, message):
+        seen.append((instance is bot, message.text, message.args))
+
+    asyncio.run(bot._webot._dispatch_update({
+        "type": "NewMessage",
+        "chat_id": "chat",
+        "new_message": {"message_id": "1", "sender_id": "u", "text": "/start now"},
+    }))
+    assert seen == [(True, "/start now", ["now"])]
+
+
+def test_sync_methods_fail_clearly_inside_running_loop():
+    bot = Bot("test-token")
+    async def run():
+        with pytest.raises(RuntimeError, match="use Webot instead"):
+            bot.get_me()
+    asyncio.run(run())
