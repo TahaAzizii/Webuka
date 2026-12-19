@@ -154,3 +154,49 @@ def test_conversation_context_validates_timeout_at_creation():
             pass
         else:
             raise AssertionError("invalid conversation timeout should be rejected")
+
+
+def test_native_registry_is_authoritative_for_capacity_and_matching_order():
+    bot = Webot("test-token")
+    async def run():
+        manager = bot.conversations
+        first = manager._add("chat", "user", "message")
+        second = manager._add("chat", None, "message")
+        third = manager._add("chat", "other", "message")
+        assert manager._pending_count == 3
+        assert manager._native.candidates("chat", "user", "message") == [
+            first.native_id, second.native_id
+        ]
+        manager._remove(first)
+        manager._remove(second)
+        manager._remove(third)
+        assert manager._pending_count == 0
+        assert manager._native.remaining_capacity == 1024
+    asyncio.run(run())
+
+
+def test_native_registry_enforces_capacity():
+    from webuka.conversations import ConversationManager
+    manager = ConversationManager(Webot("test-token"), max_pending=1)
+    first = manager._add("chat", None, "message")
+    try:
+        manager._add("chat", None, "message")
+    except RuntimeError as error:
+        assert "capacity reached" in str(error).lower()
+    else:
+        raise AssertionError("native registry must enforce its own capacity")
+    manager._remove(first)
+    assert len(manager._native) == 0
+
+
+def test_native_registry_separates_message_and_callback_candidates():
+    bot = Webot("test-token")
+    async def run():
+        manager = bot.conversations
+        message = manager._add("chat", "u", "message")
+        callback = manager._add("chat", "u", "callback")
+        assert manager._native.candidates("chat", "u", "message") == [message.native_id]
+        assert manager._native.candidates("chat", "u", "callback") == [callback.native_id]
+        manager._remove(message)
+        manager._remove(callback)
+    asyncio.run(run())

@@ -1216,6 +1216,105 @@ impl NativeMiddlewareTable {
     }
 }
 
+
+#[derive(Clone)]
+struct ConversationEntry {
+    id: u64,
+    chat_id: String,
+    user_id: Option<String>,
+    kind: String,
+}
+
+/// Native bounded waiter index. Python retains Futures and user predicates.
+#[pyclass]
+struct NativeConversationRegistry {
+    capacity: usize,
+    next_id: std::sync::atomic::AtomicU64,
+    entries: std::sync::Mutex<Vec<ConversationEntry>>,
+}
+
+#[pymethods]
+impl NativeConversationRegistry {
+    #[new]
+    #[pyo3(signature = (capacity = 1024))]
+    fn new(capacity: usize) -> PyResult<Self> {
+        if capacity == 0 || capacity > 1_000_000 {
+            return Err(PyValueError::new_err("capacity must be between 1 and 1,000,000"));
+        }
+        Ok(Self {
+            capacity,
+            next_id: std::sync::atomic::AtomicU64::new(1),
+            entries: std::sync::Mutex::new(Vec::with_capacity(capacity.min(4096))),
+        })
+    }
+
+    fn register(&self, chat_id: String, user_id: Option<String>, kind: String) -> PyResult<u64> {
+        if chat_id.is_empty() {
+            return Err(PyValueError::new_err("chat_id must not be empty"));
+        }
+        if !matches!(kind.as_str(), "message" | "callback") {
+            return Err(PyValueError::new_err("conversation kind must be message or callback"));
+        }
+        let mut entries = self.entries.lock().map_err(|_| {
+            PyRuntimeError::new_err("conversation registry lock is poisoned")
+        })?;
+        if entries.len() >= self.capacity {
+            return Err(PyRuntimeError::new_err(format!(
+                "Conversation capacity reached ({} pending); complete existing conversations or increase max_pending",
+                self.capacity
+            )));
+        }
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        if id == u64::MAX {
+            return Err(PyRuntimeError::new_err("conversation waiter identifier space exhausted"));
+        }
+        entries.push(ConversationEntry { id, chat_id, user_id, kind });
+        Ok(id)
+    }
+
+    fn remove(&self, waiter_id: u64) -> PyResult<bool> {
+        let mut entries = self.entries.lock().map_err(|_| {
+            PyRuntimeError::new_err("conversation registry lock is poisoned")
+        })?;
+        if let Some(index) = entries.iter().position(|entry| entry.id == waiter_id) {
+            entries.remove(index);
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
+    fn candidates(&self, chat_id: &str, user_id: Option<&str>, kind: &str) -> PyResult<Vec<u64>> {
+        let entries = self.entries.lock().map_err(|_| {
+            PyRuntimeError::new_err("conversation registry lock is poisoned")
+        })?;
+        let mut result = Vec::new();
+        if let Some(user_id) = user_id {
+            result.extend(entries.iter().filter(|entry| {
+                entry.chat_id == chat_id
+                    && entry.user_id.as_deref() == Some(user_id)
+                    && entry.kind == kind
+            }).map(|entry| entry.id));
+        }
+        result.extend(entries.iter().filter(|entry| {
+            entry.chat_id == chat_id && entry.user_id.is_none() && entry.kind == kind
+        }).map(|entry| entry.id));
+        Ok(result)
+    }
+
+    fn __len__(&self) -> PyResult<usize> {
+        let entries = self.entries.lock().map_err(|_| {
+            PyRuntimeError::new_err("conversation registry lock is poisoned")
+        })?;
+        Ok(entries.len())
+    }
+
+    #[getter]
+    fn remaining_capacity(&self) -> PyResult<usize> {
+        Ok(self.capacity.saturating_sub(self.__len__()?))
+    }
+}
+
 #[pyfunction]
 fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")
@@ -1231,6 +1330,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<NativePollScheduler>()?;
     module.add_class::<NativeHandlerTable>()?;
     module.add_class::<NativeMiddlewareTable>()?;
+    module.add_class::<NativeConversationRegistry>()?;
     module.add_function(wrap_pyfunction!(parse_poll_response, module)?)?;
     module.add_function(wrap_pyfunction!(match_handler_indices, module)?)?;
     module.add_function(wrap_pyfunction!(evaluate_message_filter, module)?)?;

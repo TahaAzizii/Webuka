@@ -8,6 +8,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Any, Callable
 
+from ._native import NativeConversationRegistry
 from .keyboards import InlineBuilder
 
 
@@ -31,18 +32,23 @@ class _Waiter:
     kind: str
     predicate: Callable[[Any], bool] | None
     created_at: float
+    native_id: int
 
 
 class ConversationManager:
-    __slots__ = ("bot", "_waiters", "_max_pending", "_pending_count")
+    __slots__ = ("bot", "_waiters", "_max_pending", "_native")
 
     def __init__(self, bot: Any, *, max_pending: int = 1024) -> None:
         if isinstance(max_pending, bool) or not isinstance(max_pending, int) or max_pending < 1:
             raise ValueError("max_pending must be a positive integer")
         self.bot = bot
-        self._waiters: dict[tuple[str, str | None], list[_Waiter]] = {}
+        self._waiters: dict[int, _Waiter] = {}
         self._max_pending = max_pending
-        self._pending_count = 0
+        self._native = NativeConversationRegistry(max_pending)
+
+    @property
+    def _pending_count(self) -> int:
+        return len(self._native)
 
     def _add(self, chat_id, user_id, kind, predicate=None):
         if not chat_id:
@@ -50,32 +56,19 @@ class ConversationManager:
         if predicate is not None and not callable(predicate):
             raise TypeError("predicate must be callable or None")
         loop = asyncio.get_running_loop()
-        if self._pending_count >= self._max_pending:
-            raise RuntimeError(
-                f"Conversation capacity reached ({self._max_pending} pending); "
-                "complete existing conversations or increase max_pending"
-            )
+        normalized_user = None if user_id is None else str(user_id)
+        native_id = self._native.register(str(chat_id), normalized_user, kind)
         waiter = _Waiter(
-            loop.create_future(), str(chat_id),
-            None if user_id is None else str(user_id),
-            kind, predicate, time.monotonic(),
+            loop.create_future(), str(chat_id), normalized_user,
+            kind, predicate, time.monotonic(), native_id,
         )
-        self._waiters.setdefault((waiter.chat_id, waiter.user_id), []).append(waiter)
-        self._pending_count += 1
+        self._waiters[native_id] = waiter
         return waiter
 
     def _remove(self, waiter):
-        key = (waiter.chat_id, waiter.user_id)
-        items = self._waiters.get(key)
-        if items is not None:
-            try:
-                items.remove(waiter)
-            except ValueError:
-                pass
-            else:
-                self._pending_count -= 1
-            if not items:
-                self._waiters.pop(key, None)
+        existing = self._waiters.pop(waiter.native_id, None)
+        if existing is not None:
+            self._native.remove(waiter.native_id)
 
     async def _wait(self, waiter, timeout):
         try:
@@ -89,22 +82,25 @@ class ConversationManager:
                 waiter.future.cancel()
 
     def _resolve(self, kind, chat_id, user_id, value):
-        for key in ((str(chat_id), str(user_id)), (str(chat_id), None)):
-            for waiter in tuple(self._waiters.get(key, ())):
-                if waiter.kind != kind:
-                    continue
-                try:
-                    matched = waiter.predicate is None or waiter.predicate(value)
-                except Exception as exc:
-                    if not waiter.future.done():
-                        waiter.future.set_exception(exc)
-                    self._remove(waiter)
-                    continue
-                if matched:
-                    if not waiter.future.done():
-                        waiter.future.set_result(value)
-                    self._remove(waiter)
-                    return True
+        candidate_ids = self._native.candidates(
+            str(chat_id), None if user_id is None else str(user_id), kind
+        )
+        for waiter_id in candidate_ids:
+            waiter = self._waiters.get(waiter_id)
+            if waiter is None:
+                continue
+            try:
+                matched = waiter.predicate is None or waiter.predicate(value)
+            except Exception as exc:
+                if not waiter.future.done():
+                    waiter.future.set_exception(exc)
+                self._remove(waiter)
+                continue
+            if matched:
+                if not waiter.future.done():
+                    waiter.future.set_result(value)
+                self._remove(waiter)
+                return True
         return False
 
     def resolve_message(self, message):
@@ -169,9 +165,12 @@ class ConversationManager:
     def cancel_ask(self, chat_id, *, user_id=None):
         chat = str(chat_id)
         if user_id is None:
-            waiters = tuple(w for key, group in self._waiters.items() if key[0] == chat for w in group)
+            waiters = tuple(w for w in self._waiters.values() if w.chat_id == chat)
         else:
-            waiters = tuple(self._waiters.get((chat, str(user_id)), ()))
+            waiters = tuple(
+                w for w in self._waiters.values()
+                if w.chat_id == chat and w.user_id == str(user_id)
+            )
         for waiter in waiters:
             self._remove(waiter)
             if not waiter.future.done():
@@ -183,11 +182,11 @@ class ConversationManager:
         return [
             {"chat_id": w.chat_id, "user_id": w.user_id, "kind": w.kind,
              "age_seconds": max(0.0, now - w.created_at)}
-            for group in self._waiters.values() for w in group
+            for w in self._waiters.values()
         ]
 
     def clear_pending_asks(self):
-        waiters = [w for group in self._waiters.values() for w in tuple(group)]
+        waiters = list(self._waiters.values())
         for waiter in waiters:
             self._remove(waiter)
             if not waiter.future.done():
