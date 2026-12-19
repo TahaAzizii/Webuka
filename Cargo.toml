@@ -5,8 +5,8 @@ resolver = "2"
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
-license = "MIT"
-rust-version = "1.75"
+license = "LicenseRef-Webuka-Proprietary"
+rust-version = "1.85"
 
 [workspace.dependencies]
 pyo3 = { version = "0.27", features = ["extension-module"] }
