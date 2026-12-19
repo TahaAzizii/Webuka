@@ -91,6 +91,32 @@ asyncio.run(main())
 
 Implemented convenience methods are an initial subset and are being expanded against the current Rubika Bot API contract. See [the compatibility map](docs/rubka-feature-map.md).
 
+## Keyboards
+
+```python
+from webuka import InlineBuilder, ChatKeypadBuilder
+
+inline = (
+    InlineBuilder()
+    .row(
+        InlineBuilder.button_simple("about", "About"),
+        InlineBuilder.button_simple("help", "Help"),
+    )
+    .build()
+)
+
+chat_menu = (
+    ChatKeypadBuilder()
+    .row(
+        ChatKeypadBuilder.button("profile", "Profile"),
+        ChatKeypadBuilder.button("help", "Help"),
+    )
+    .build()
+)
+```
+
+These builders currently cover the verified simple-button schema. Other Rubika button types are being added only after their payload contracts are checked.
+
 ## Architecture
 
 - `crates/webuka-core` — Rust/PyO3 extension and native HTTP transport.

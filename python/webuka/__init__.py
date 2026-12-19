@@ -13,6 +13,7 @@ from typing import Any
 
 from ._native import NativeClient, version
 from .models import InlineMessage, Message
+from .keyboards import ChatKeypadBuilder, InlineBuilder
 from . import filters
 from .errors import (
     APIError,
@@ -409,7 +410,7 @@ Robot = Webot
 from .sync import Bot
 
 __all__ = [
-    "APIError", "Bot", "CapacityError", "HTTPError", "NativeClient",
+    "APIError", "Bot", "ChatKeypadBuilder", "CapacityError", "HTTPError", "NativeClient",
     "ProtocolError", "ResponseLimitError", "Robot", "TransportError",
-    "InlineMessage", "Message", "Webot", "WebukaError", "__version__", "filters", "version",
+    "InlineBuilder", "InlineMessage", "Message", "Webot", "WebukaError", "__version__", "filters", "version",
 ]

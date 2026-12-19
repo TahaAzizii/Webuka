@@ -50,8 +50,8 @@ Webuka is an independent implementation. Do not copy Rubka source files, impleme
 
 ## 5. Keyboards and callbacks
 
-- [ ] ChatKeypadBuilder
-- [ ] InlineBuilder
+- [~] ChatKeypadBuilder (simple buttons and row serialization)
+- [~] InlineBuilder (simple buttons and row serialization)
 - [ ] Row and button builder ergonomics
 - [ ] Simple, link, payment, calendar, location and picker buttons
 - [ ] Camera, gallery, file, audio and recording buttons
