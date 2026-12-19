@@ -54,8 +54,9 @@ A method name alone is not proof of compatibility. Before marking a feature comp
 
 - [x] ChatKeypad builder and row serialization
 - [x] InlineBuilder simple buttons and generic custom-button escape hatch
-- [~] Named builders for documented inline button families with structured payloads; live API integration tests remain
-- [ ] Contract tests for every button payload and interactive response
+- [x] Named builders for documented inline button families with structured payloads and local contract tests
+- [x] Local contract tests for button payload structure, validation, reserved keys, multi-row JSON serialization
+- [ ] Live API integration tests for interactive button responses
 - [~] `editChatKeypad` and `editMessageKeypad` API methods
 - [~] `remove_keypad` and `edit_inline_keypad` helpers; API-level removal behavior still needs integration testing
 
@@ -67,7 +68,8 @@ A method name alone is not proof of compatibility. Before marking a feature comp
 - [x] Image, photo, video, document, file, music, voice and GIF convenience methods
 - [~] Sticker send/reply convenience methods; live API contract test remains
 - [ ] Mini-GIF, resend and avatar helpers
-- [~] Upload size cap and MIME inference; full MIME/path/content validation remains
+- [x] Upload size cap enforced in native path with local regression tests
+- [~] MIME inference and full path/content validation; additional hardening tests added
 - [ ] Transfer progress callbacks and bounded parallel transfer queue
 
 ## Chats, groups and channels
