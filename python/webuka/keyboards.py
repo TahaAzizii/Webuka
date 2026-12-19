@@ -85,9 +85,8 @@ class InlineBuilder:
 
     @staticmethod
     def button_link(id: str, title: str, url: str) -> dict[str, Any]:
-        if not isinstance(url, str) or not url.strip():
-            raise ValueError("url must be a non-empty string")
-        return _custom_button("Link", id, title, url=url)
+        """Backward-compatible alias for button_url_link."""
+        return InlineBuilder.button_url_link(id, title, url)
 
     @staticmethod
     def button_payment(
@@ -181,16 +180,14 @@ class InlineBuilder:
 
     @staticmethod
     def button_location(
-        id: str, type_: str, location_image_url: str,
+        id: str, type_: str,
         default_pointer_location: dict[str, Any] | None = None,
         default_map_location: dict[str, Any] | None = None,
         title: str | None = None,
     ) -> dict[str, Any]:
         if type_ not in {"Picker", "View"}:
             raise ValueError("type_ must be Picker or View")
-        if not isinstance(location_image_url, str) or not location_image_url.strip():
-            raise ValueError("location_image_url must be a non-empty string")
-        location: dict[str, Any] = {"type": type_, "location_image_url": location_image_url}
+        location: dict[str, Any] = {"type": type_}
         if default_pointer_location is not None:
             location["default_pointer_location"] = deepcopy(default_pointer_location)
         if default_map_location is not None:
@@ -247,7 +244,7 @@ class InlineBuilder:
 
     @staticmethod
     def button_my_phone_number(id: str, text: str) -> dict[str, Any]:
-        return _typed_button("MyPhoneNumber", id, text)
+        return _typed_button("AskMyPhoneNumber", id, text)
 
     @staticmethod
     def button_ask_my_phone_number(id: str, text: str) -> dict[str, Any]:
@@ -255,11 +252,11 @@ class InlineBuilder:
 
     @staticmethod
     def button_my_location(id: str, text: str) -> dict[str, Any]:
-        return _typed_button("MyLocation", id, text)
+        return _typed_button("AskMyLocation", id, text)
 
     @staticmethod
     def button_ask_location(id: str, text: str) -> dict[str, Any]:
-        return _typed_button("AskLocation", id, text)
+        return _typed_button("AskMyLocation", id, text)
 
     @staticmethod
     def button_barcode(id: str, text: str) -> dict[str, Any]:
@@ -308,12 +305,12 @@ class ChatKeypadBuilder:
         return self
 
     def build(
-        self, *, resize_keyboard: bool = True, on_time_keyboard: bool = False
+        self, *, resize_keyboard: bool = True, one_time_keyboard: bool = False
     ) -> dict[str, Any]:
         if not self._rows:
             raise ValueError("cannot build an empty chat keypad")
         return {
             "rows": deepcopy(self._rows),
             "resize_keyboard": bool(resize_keyboard),
-            "on_time_keyboard": bool(on_time_keyboard),
+            "one_time_keyboard": bool(one_time_keyboard),
         }
