@@ -970,6 +970,58 @@ fn parse_poll_response<'py>(
     Ok((py_updates, next_offset))
 }
 
+/// Native polling scheduler: owns retry policy and idle-poll pacing decisions.
+#[pyclass]
+struct NativePollScheduler {
+    retry: NativeRetryPolicy,
+    poll_interval: f64,
+}
+
+#[pymethods]
+impl NativePollScheduler {
+    #[new]
+    #[pyo3(signature = (poll_interval = 1.0, retry_initial_delay = 0.5, retry_max_delay = 30.0))]
+    fn new(
+        poll_interval: f64,
+        retry_initial_delay: f64,
+        retry_max_delay: f64,
+    ) -> PyResult<Self> {
+        if !poll_interval.is_finite() || poll_interval <= 0.0 {
+            return Err(PyValueError::new_err(
+                "poll_interval must be finite and greater than zero",
+            ));
+        }
+        Ok(Self {
+            retry: NativeRetryPolicy::new(retry_initial_delay, retry_max_delay)?,
+            poll_interval,
+        })
+    }
+
+    /// Return retry delay for a retryable failure, or None for a permanent failure.
+    fn on_failure(&mut self, transport_error: bool, status_code: Option<u16>) -> Option<f64> {
+        if self.retry.should_retry(transport_error, status_code) {
+            Some(self.retry.next_delay())
+        } else {
+            None
+        }
+    }
+
+    /// Reset retry state after success and return idle delay only for empty batches.
+    fn on_success(&mut self, update_count: usize) -> Option<f64> {
+        self.retry.reset();
+        if update_count == 0 {
+            Some(self.poll_interval)
+        } else {
+            None
+        }
+    }
+
+    #[getter]
+    fn current_retry_delay(&self) -> f64 {
+        self.retry.current_delay()
+    }
+}
+
 /// Native owner for the active Rubika polling offset.
 #[pyclass]
 struct NativePollingOffset {
@@ -1063,6 +1115,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<NativeRegexFilter>()?;
     module.add_class::<NativeRetryPolicy>()?;
     module.add_class::<NativePollingOffset>()?;
+    module.add_class::<NativePollScheduler>()?;
     module.add_function(wrap_pyfunction!(parse_poll_response, module)?)?;
     module.add_function(wrap_pyfunction!(match_handler_indices, module)?)?;
     module.add_function(wrap_pyfunction!(evaluate_message_filter, module)?)?;
