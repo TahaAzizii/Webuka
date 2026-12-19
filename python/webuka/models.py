@@ -5,6 +5,8 @@ import asyncio
 from dataclasses import dataclass
 from typing import Any
 
+from .errors import ProtocolError
+
 
 @dataclass(slots=True)
 class JoinResult:
@@ -59,9 +61,13 @@ class Message:
     )
 
     def __init__(self, bot: Any, update: dict[str, Any]) -> None:
+        if not isinstance(update, dict):
+            raise ProtocolError("message update must be an object")
         self.bot = bot
         self.type = str(update.get("type", ""))
         raw = update.get("new_message") or update.get("updated_message") or update
+        if not isinstance(raw, dict):
+            raise ProtocolError("message payload must be an object")
         self.raw_data = raw
         self.chat_id = str(update.get("chat_id") or raw.get("chat_id") or "")
         self.chat_type = str(raw.get("chat_type") or update.get("chat_type") or "")
@@ -353,6 +359,8 @@ class InlineMessage:
     )
 
     def __init__(self, bot: Any, raw_data: dict[str, Any]) -> None:
+        if not isinstance(raw_data, dict):
+            raise ProtocolError("inline message payload must be an object")
         self.bot = bot
         self.raw_data = raw_data
         self.chat_id = str(raw_data.get("chat_id") or "")
