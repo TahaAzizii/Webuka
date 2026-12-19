@@ -81,6 +81,56 @@ class Bot:
             return function
         return decorator
 
+
+    def _on_message_type(self, required, filters=None, commands=None):
+        async def combined(message):
+            if not required(message):
+                return False
+            if filters is None:
+                return True
+            result = filters(message)
+            if inspect.isawaitable(result):
+                result = await result
+            return bool(result)
+        return self.on_message(filters=combined, commands=commands)
+
+    def on_message_text(self, filters=None, commands=None):
+        from .filters import is_text
+        return self._on_message_type(is_text, filters, commands)
+
+    def on_message_file(self, filters=None, commands=None):
+        return self._on_message_type(lambda m: m.has_file, filters, commands)
+
+    def on_message_media(self, filters=None, commands=None):
+        return self._on_message_type(lambda m: m.is_media, filters, commands)
+
+    def on_message_sticker(self, filters=None, commands=None):
+        return self._on_message_type(lambda m: m.is_sticker, filters, commands)
+
+    def on_message_contact(self, filters=None, commands=None):
+        return self._on_message_type(lambda m: m.is_contact, filters, commands)
+
+    def on_message_location(self, filters=None, commands=None):
+        return self._on_message_type(lambda m: m.is_location, filters, commands)
+
+    def on_message_poll(self, filters=None, commands=None):
+        return self._on_message_type(lambda m: m.is_poll, filters, commands)
+
+    def on_message_forwarded(self, filters=None, commands=None):
+        return self._on_message_type(lambda m: m.is_forwarded, filters, commands)
+
+    def on_message_reply(self, filters=None, commands=None):
+        return self._on_message_type(lambda m: m.is_reply, filters, commands)
+
+    def on_message_private(self, filters=None, commands=None):
+        return self._on_message_type(lambda m: m.is_private, filters, commands)
+
+    def on_message_group(self, filters=None, commands=None):
+        return self._on_message_type(lambda m: m.is_group, filters, commands)
+
+    def on_message_channel(self, filters=None, commands=None):
+        return self._on_message_type(lambda m: m.is_channel, filters, commands)
+
     def on_edited_message(self, filters: Any = None, commands: Any = None):
         def decorator(function: Callable[..., Any]):
             if inspect.iscoroutinefunction(function):

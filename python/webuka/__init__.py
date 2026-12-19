@@ -10,7 +10,8 @@ import asyncio
 import inspect
 import math
 import mimetypes
-from typing import Any
+import time
+from typing import Any, Iterable
 
 from ._native import NativeClient, version
 from .models import InlineMessage, Message
@@ -107,6 +108,10 @@ class Webot:
         self._routers: list[Router] = []
         self.conversations = ConversationManager(self)
         self._running = False
+        self._created_at = time.monotonic()
+        self._started_at: float | None = None
+        self._ready_event = asyncio.Event()
+        self._background_tasks: set[asyncio.Task] = set()
         self._offset_id: str | None = None
 
         self.api = _APIProxy(self)
@@ -333,6 +338,199 @@ class Webot:
             return function
         return decorator
 
+
+    def _and_filters(self, *predicates):
+        async def combined(message):
+            for predicate in predicates:
+                if predicate is None:
+                    continue
+                result = predicate(message)
+                if inspect.isawaitable(result):
+                    result = await result
+                if not result:
+                    return False
+            return True
+        return combined
+
+    def on_message_text(self, filters: Any = None, commands: Any = None):
+        return self.on_message(filters=self._and_filters(filters, lambda m: m.is_text), commands=commands)
+
+    def on_message_file(self, filters: Any = None, commands: Any = None):
+        return self.on_message(filters=self._and_filters(filters, lambda m: m.has_file), commands=commands)
+
+    def on_message_media(self, filters: Any = None, commands: Any = None):
+        return self.on_message(filters=self._and_filters(filters, lambda m: m.is_media), commands=commands)
+
+    def on_message_sticker(self, filters: Any = None, commands: Any = None):
+        return self.on_message(filters=self._and_filters(filters, lambda m: m.is_sticker), commands=commands)
+
+    def on_message_contact(self, filters: Any = None, commands: Any = None):
+        return self.on_message(filters=self._and_filters(filters, lambda m: m.is_contact), commands=commands)
+
+    def on_message_location(self, filters: Any = None, commands: Any = None):
+        return self.on_message(filters=self._and_filters(filters, lambda m: m.is_location), commands=commands)
+
+    def on_message_poll(self, filters: Any = None, commands: Any = None):
+        return self.on_message(filters=self._and_filters(filters, lambda m: m.is_poll), commands=commands)
+
+    def on_message_forwarded(self, filters: Any = None, commands: Any = None):
+        return self.on_message(filters=self._and_filters(filters, lambda m: m.is_forwarded), commands=commands)
+
+    def on_message_reply(self, filters: Any = None, commands: Any = None):
+        return self.on_message(filters=self._and_filters(filters, lambda m: m.is_reply), commands=commands)
+
+    def on_message_private(self, filters: Any = None, commands: Any = None):
+        return self.on_message(filters=self._and_filters(filters, lambda m: m.is_private), commands=commands)
+
+    def on_message_group(self, filters: Any = None, commands: Any = None):
+        return self.on_message(filters=self._and_filters(filters, lambda m: m.is_group), commands=commands)
+
+    def on_message_channel(self, filters: Any = None, commands: Any = None):
+        return self.on_message(filters=self._and_filters(filters, lambda m: m.is_channel), commands=commands)
+
+    def remove_handler(self, function) -> bool:
+        removed = False
+        for registry in (
+            self._message_handlers, self._edited_message_handlers,
+            self._callback_handlers, self._inline_query_handlers,
+            self._event_handlers, self._startup_handlers, self._shutdown_handlers,
+            self._error_handlers,
+        ):
+            old_size = len(registry)
+            if registry and isinstance(registry[0], dict):
+                registry[:] = [entry for entry in registry if entry.get("function") is not function]
+            else:
+                registry[:] = [entry for entry in registry if entry is not function]
+            removed = removed or len(registry) != old_size
+        return removed
+
+    def add_event_handler(self, function, event_type=None):
+        allowed = None if event_type is None else (
+            {event_type} if isinstance(event_type, str) else set(event_type)
+        )
+        self._event_handlers.append({"function": function, "event_types": allowed})
+        return function
+
+    def remove_event_handler(self, function) -> bool:
+        old_size = len(self._event_handlers)
+        self._event_handlers[:] = [
+            entry for entry in self._event_handlers if entry["function"] is not function
+        ]
+        return len(self._event_handlers) != old_size
+
+    async def dispatch_event(self, event_type: str, **payload: Any) -> None:
+        await self._dispatch_update({"type": event_type, **payload})
+
+    async def wait_until_ready(self, timeout: float | None = None) -> None:
+        if timeout is None:
+            await self._ready_event.wait()
+        else:
+            await asyncio.wait_for(self._ready_event.wait(), timeout)
+
+    def add_task(self, awaitable):
+        if not inspect.isawaitable(awaitable):
+            raise TypeError("add_task expects an awaitable object")
+        task = asyncio.create_task(awaitable)
+        self._background_tasks.add(task)
+        task.add_done_callback(self._background_tasks.discard)
+        return task
+
+    def get_uptime(self) -> float:
+        if self._started_at is None:
+            return 0.0
+        return max(0.0, time.monotonic() - self._started_at)
+
+    def get_stats(self) -> dict[str, Any]:
+        return {
+            "is_running": self._running,
+            "uptime_seconds": self.get_uptime(),
+            "available_request_slots": self.available_request_slots,
+            "max_concurrent_handlers": self.max_concurrent_handlers,
+            "pending_conversations": len(self.get_pending_asks()),
+            "background_tasks": len(self._background_tasks),
+            "message_handlers": len(self._message_handlers),
+            "edited_message_handlers": len(self._edited_message_handlers),
+            "callback_handlers": len(self._callback_handlers),
+            "event_handlers": len(self._event_handlers),
+            "routers": len(self._routers),
+        }
+
+    async def _bounded_map(self, items, operation, concurrency: int):
+        values = list(items)
+        if not values:
+            return []
+        if concurrency < 1:
+            raise ValueError("concurrency must be at least one")
+        concurrency = min(concurrency, self.max_concurrent_handlers, len(values))
+        results: list[Any] = [None] * len(values)
+        iterator = iter(enumerate(values))
+
+        async def worker():
+            while True:
+                try:
+                    index, item = next(iterator)
+                except StopIteration:
+                    return
+                try:
+                    results[index] = await operation(item)
+                except Exception as error:
+                    results[index] = error
+
+        await asyncio.gather(*(asyncio.create_task(worker()) for _ in range(concurrency)))
+        return results
+
+    async def send_bulk_message(
+        self, chat_ids: Iterable[str], text: str, *,
+        concurrency: int = 5, delay_between: float = 0.0, **options: Any,
+    ) -> list[Any]:
+        if not math.isfinite(delay_between) or delay_between < 0:
+            raise ValueError("delay_between must be a finite non-negative number")
+        recipients = list(chat_ids)
+        if len(recipients) > 1000:
+            raise ValueError("send_bulk_message is limited to 1000 recipients per call")
+        async def send(chat_id):
+            if delay_between:
+                await asyncio.sleep(delay_between)
+            return await self.send_message(chat_id, text, **options)
+        return await self._bounded_map(recipients, send, concurrency)
+
+    async def edit_bulk_message(self, chat_id: str, messages: dict[str, str], *, concurrency: int = 5) -> list[Any]:
+        items = list(messages.items())
+        if len(items) > 1000:
+            raise ValueError("edit_bulk_message is limited to 1000 messages per call")
+        async def edit(item):
+            message_id, text = item
+            return await self.edit_message_text(chat_id, message_id, text)
+        return await self._bounded_map(items, edit, concurrency)
+
+    async def delete_bulk_message(self, chat_id: str, message_ids: Iterable[str], *, concurrency: int = 5) -> list[Any]:
+        ids = list(message_ids)
+        if len(ids) > 1000:
+            raise ValueError("delete_bulk_message is limited to 1000 messages per call")
+        async def delete(message_id):
+            return await self.delete_message(chat_id, message_id)
+        return await self._bounded_map(ids, delete, concurrency)
+
+    def send_scheduled_message(self, chat_id: str, text: str, *, delay: float, **options: Any):
+        if not math.isfinite(delay) or delay < 0:
+            raise ValueError("delay must be a finite non-negative number")
+        async def scheduled():
+            await asyncio.sleep(delay)
+            return await self.send_message(chat_id, text, **options)
+        return self.add_task(scheduled())
+
+    async def delete_after(self, chat_id: str, message_id: str, *, delay: float):
+        if not math.isfinite(delay) or delay < 0:
+            raise ValueError("delay must be a finite non-negative number")
+        await asyncio.sleep(delay)
+        return await self.delete_message(chat_id, message_id)
+
+    async def edit_after(self, chat_id: str, message_id: str, text: str, *, delay: float):
+        if not math.isfinite(delay) or delay < 0:
+            raise ValueError("delay must be a finite non-negative number")
+        await asyncio.sleep(delay)
+        return await self.edit_message_text(chat_id, message_id, text)
+
     def on_edited_message(self, filters: Any = None, commands: Any = None):
         """Register an UpdatedMessage handler."""
         normalized = None if not commands else (
@@ -519,9 +717,11 @@ class Webot:
         if self._running:
             raise RuntimeError("This Webot instance is already running")
         self._running = True
+        self._started_at = time.monotonic()
         try:
             for handler in tuple(self._startup_handlers):
                 await self._invoke(handler)
+            self._ready_event.set()
             semaphore = asyncio.Semaphore(self.max_concurrent_handlers)
             while self._running:
                 response = await self.get_updates(offset_id=self._offset_id, limit=update_limit)
@@ -541,6 +741,12 @@ class Webot:
                     await asyncio.sleep(poll_interval)
         finally:
             self._running = False
+            self._ready_event.clear()
+            pending_tasks = tuple(self._background_tasks)
+            for task in pending_tasks:
+                task.cancel()
+            if pending_tasks:
+                await asyncio.gather(*pending_tasks, return_exceptions=True)
             for handler in tuple(self._shutdown_handlers):
                 await self._invoke(handler)
 

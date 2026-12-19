@@ -9,7 +9,7 @@ class Message:
 
     __slots__ = (
         "bot", "raw_data", "chat_id", "message_id", "sender_id",
-        "text", "args", "type", "file", "aux_data",
+        "text", "args", "type", "file", "aux_data", "chat_type",
     )
 
     def __init__(self, bot: Any, update: dict[str, Any]) -> None:
@@ -18,6 +18,7 @@ class Message:
         raw = update.get("new_message") or update.get("updated_message") or update
         self.raw_data = raw
         self.chat_id = str(update.get("chat_id") or raw.get("chat_id") or "")
+        self.chat_type = str(raw.get("chat_type") or update.get("chat_type") or "")
         self.message_id = str(raw.get("message_id") or "")
         self.sender_id = str(raw.get("sender_id") or "")
         self.text = str(raw.get("text") or "")
@@ -73,6 +74,10 @@ class Message:
     @property
     def is_group(self) -> bool:
         return str(self.raw_data.get("chat_type", "")).casefold() == "group"
+
+    @property
+    def is_private(self) -> bool:
+        return self.chat_type.casefold() in {"user", "private", "privatechat"}
 
     @property
     def is_channel(self) -> bool:
