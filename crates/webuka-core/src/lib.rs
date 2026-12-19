@@ -688,6 +688,43 @@ impl NativeUpdateQueue {
     }
 }
 
+#[pyclass]
+struct NativeRegexFilter {
+    compiled: regex::Regex,
+}
+
+#[pymethods]
+impl NativeRegexFilter {
+    #[new]
+    #[pyo3(signature = (pattern, flags = 0))]
+    fn new(pattern: &str, flags: u32) -> PyResult<Self> {
+        // Python re flag values: IGNORECASE=2, MULTILINE=8, DOTALL=16,
+        // UNICODE=32 (already the Rust regex default), VERBOSE=64.
+        // ASCII/LOCALE and unknown flags are rejected rather than silently changed.
+        let supported = 2 | 8 | 16 | 32 | 64;
+        if flags & !supported != 0 {
+            return Err(PyValueError::new_err(
+                "native regex supports IGNORECASE, MULTILINE, DOTALL, UNICODE and VERBOSE flags",
+            ));
+        }
+        let mut builder = regex::RegexBuilder::new(pattern);
+        builder
+            .case_insensitive(flags & 2 != 0)
+            .multi_line(flags & 8 != 0)
+            .dot_matches_new_line(flags & 16 != 0)
+            .ignore_whitespace(flags & 64 != 0);
+        let compiled = builder.build().map_err(|error| {
+            PyValueError::new_err(format!("invalid native regex pattern: {error}"))
+        })?;
+        Ok(Self { compiled })
+    }
+
+    fn __call__(&self, message: &Bound<'_, PyAny>) -> bool {
+        let text = message_string_field(message, "text").unwrap_or_default();
+        self.compiled.is_match(&text)
+    }
+}
+
 fn message_string_field(message: &Bound<'_, PyAny>, name: &str) -> Option<String> {
     message
         .getattr(name)
@@ -898,6 +935,7 @@ fn version() -> &'static str {
 fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<NativeClient>()?;
     module.add_class::<NativeUpdateQueue>()?;
+    module.add_class::<NativeRegexFilter>()?;
     module.add_function(wrap_pyfunction!(match_handler_indices, module)?)?;
     module.add_function(wrap_pyfunction!(evaluate_message_filter, module)?)?;
     module.add_function(wrap_pyfunction!(version, module)?)?;
