@@ -118,7 +118,14 @@ class Webot:
         self.plugins = PluginManager(self)
         if state_store is not None and state_db is not None:
             raise ValueError('pass either state_store or state_db, not both')
-        self.state = state_store or (SQLiteStateStore(state_db) if state_db else MemoryStateStore())
+        self.state = (
+            state_store
+            if state_store is not None
+            else (SQLiteStateStore(state_db) if state_db else MemoryStateStore())
+        )
+        for required_method in ("get", "set", "delete", "clear", "ttl"):
+            if not callable(getattr(self.state, required_method, None)):
+                raise TypeError(f"state_store must implement {required_method}()")
         self._running = False
         self._created_at = time.monotonic()
         self._started_at: float | None = None

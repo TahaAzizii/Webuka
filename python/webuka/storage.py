@@ -5,11 +5,15 @@ import asyncio
 import json
 import math
 import sqlite3
+import threading
 import time
+from contextlib import contextmanager
 from typing import Any
 
+from .errors import WebukaError
 
-class StateCapacityError(RuntimeError):
+
+class StateCapacityError(WebukaError):
     """The in-memory state store reached its configured entry limit."""
 
 
@@ -38,7 +42,7 @@ class MemoryStateStore:
             raise ValueError("max_entries must be at least one")
         self.max_entries = max_entries
         self._data: dict[tuple[str, str], tuple[float | None, str]] = {}
-        self._lock = asyncio.Lock()
+        self._lock = threading.RLock()
 
     def _purge_expired(self, now: float) -> None:
         expired = [
@@ -50,7 +54,7 @@ class MemoryStateStore:
 
     async def get(self, key: str, *, namespace: str = "default", default: Any = None) -> Any:
         identity = _validate_key(key, namespace)
-        async with self._lock:
+        with self._lock:
             item = self._data.get(identity)
             if item is None:
                 return default
@@ -66,7 +70,7 @@ class MemoryStateStore:
         if ttl is not None and (not math.isfinite(ttl) or ttl <= 0):
             raise ValueError("ttl must be a finite number greater than zero")
         expires_at = None if ttl is None else time.monotonic() + ttl
-        async with self._lock:
+        with self._lock:
             self._purge_expired(time.monotonic())
             if identity not in self._data and len(self._data) >= self.max_entries:
                 raise StateCapacityError(
@@ -76,11 +80,11 @@ class MemoryStateStore:
 
     async def delete(self, key: str, *, namespace: str = "default") -> bool:
         identity = _validate_key(key, namespace)
-        async with self._lock:
+        with self._lock:
             return self._data.pop(identity, None) is not None
 
     async def clear(self, *, namespace: str | None = None) -> int:
-        async with self._lock:
+        with self._lock:
             if namespace is None:
                 count = len(self._data)
                 self._data.clear()
@@ -92,7 +96,7 @@ class MemoryStateStore:
 
     async def ttl(self, key: str, *, namespace: str = "default") -> float | None:
         identity = _validate_key(key, namespace)
-        async with self._lock:
+        with self._lock:
             item = self._data.get(identity)
             if item is None:
                 return None
@@ -116,33 +120,47 @@ class SQLiteStateStore:
             raise ValueError("SQLite state path must be a non-empty string")
         if not math.isfinite(timeout) or timeout <= 0:
             raise ValueError("SQLite timeout must be greater than zero")
+        if path == ":memory:":
+            raise ValueError("use MemoryStateStore for in-memory state; SQLite requires a persistent file path")
         self.path = path
         self.timeout = timeout
-        self._run_sync(self._initialize)
+        self._initialize()
 
     def _connect(self):
         connection = sqlite3.connect(self.path, timeout=self.timeout)
-        connection.execute("PRAGMA journal_mode=WAL")
         connection.execute("PRAGMA busy_timeout=5000")
         return connection
 
+    @contextmanager
+    def _connection(self):
+        connection = self._connect()
+        try:
+            yield connection
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+
     def _initialize(self):
-        with self._connect() as connection:
+        connection = self._connect()
+        try:
+            connection.execute("PRAGMA journal_mode=WAL")
             connection.execute(
                 "CREATE TABLE IF NOT EXISTS webuka_state ("
                 "namespace TEXT NOT NULL, state_key TEXT NOT NULL, "
                 "value_json TEXT NOT NULL, expires_at REAL NULL, "
                 "PRIMARY KEY(namespace, state_key))"
             )
-
-    @staticmethod
-    def _run_sync(function, *args):
-        return function(*args)
+            connection.commit()
+        finally:
+            connection.close()
 
     async def get(self, key: str, *, namespace: str = "default", default: Any = None) -> Any:
         namespace, key = _validate_key(key, namespace)
         def operation():
-            with self._connect() as connection:
+            with self._connection() as connection:
                 row = connection.execute(
                     "SELECT value_json, expires_at FROM webuka_state "
                     "WHERE namespace=? AND state_key=?",
@@ -167,7 +185,7 @@ class SQLiteStateStore:
             raise ValueError("ttl must be a finite number greater than zero")
         expires_at = None if ttl is None else time.time() + ttl
         def operation():
-            with self._connect() as connection:
+            with self._connection() as connection:
                 connection.execute(
                     "INSERT INTO webuka_state(namespace,state_key,value_json,expires_at) "
                     "VALUES(?,?,?,?) ON CONFLICT(namespace,state_key) DO UPDATE SET "
@@ -179,7 +197,7 @@ class SQLiteStateStore:
     async def delete(self, key: str, *, namespace: str = "default") -> bool:
         namespace, key = _validate_key(key, namespace)
         def operation():
-            with self._connect() as connection:
+            with self._connection() as connection:
                 cursor = connection.execute(
                     "DELETE FROM webuka_state WHERE namespace=? AND state_key=?",
                     (namespace, key),
@@ -189,7 +207,7 @@ class SQLiteStateStore:
 
     async def clear(self, *, namespace: str | None = None) -> int:
         def operation():
-            with self._connect() as connection:
+            with self._connection() as connection:
                 if namespace is None:
                     cursor = connection.execute("DELETE FROM webuka_state")
                 else:
@@ -202,7 +220,7 @@ class SQLiteStateStore:
     async def ttl(self, key: str, *, namespace: str = "default") -> float | None:
         namespace, key = _validate_key(key, namespace)
         def operation():
-            with self._connect() as connection:
+            with self._connection() as connection:
                 row = connection.execute(
                     "SELECT expires_at FROM webuka_state WHERE namespace=? AND state_key=?",
                     (namespace, key),
