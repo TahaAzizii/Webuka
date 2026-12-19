@@ -8,10 +8,10 @@ This file is a roadmap; the detailed branch status is maintained in [compatibili
 
 ## Current architecture
 
-- Rust: HTTP transport, connection pooling, bounded request admission, rate limiting, serialization, streaming uploads/downloads.
-- Python: ergonomic API, decorators, message models, filters, routers, middleware, conversations, plugins, state adapters and Sync facade.
-- API extensibility: `bot.api.some_future_method(...)` maps snake_case to the Bot API method; `bot.api.call("methodName", ...)` is the explicit escape hatch.
-- Dispatch: bounded handler concurrency, FIFO within each chat, parallel execution across different chats.
+- Rust: every Bot API HTTP operation through the native client, connection pooling, bounded request admission, rate limiting, JSON serialization, streaming transfers, bounded update queue, atomic batch admission/drain, per-chat grouping, and built-in handler metadata matching.
+- Python: public API syntax, decorators, user callback functions, message models, arbitrary user-defined predicates, middleware execution, conversations, plugins, state adapters and Sync facade.
+- API extensibility: `bot.api.some_future_method(...)` maps snake_case to the Bot API method; `bot.api.call("methodName", ...)` is the explicit escape hatch. Both execute the actual HTTP request through Rust.
+- Dispatch: Rust performs built-in route/command/callback/event selection and per-chat grouping; Python invokes user callbacks and arbitrary Python predicates. Handler concurrency remains bounded, FIFO within each chat, parallel across different chats.
 - State: bounded in-memory and SQLite adapters; polling offset persistence can use the configured backend.
 - Compatibility: typed errors, request/response bounds and explicit non-idempotent retry policy.
 
@@ -27,11 +27,11 @@ This file is a roadmap; the detailed branch status is maintained in [compatibili
 
 ## 2. Updates and delivery
 
-- [x] Polling, bounded dispatch and per-chat FIFO
+- [~] Polling: native bounded queue, atomic batch admission, Rust per-chat grouping and built-in handler metadata matching; network polling loop/retry/offset orchestration remains Python
 - [x] Optional state-backed offset save/load
 - [~] ASGI webhook receiver with secret validation, body limit, bounded concurrency and deduplication
-- [ ] Retry/backoff, reconnect and complete webhook lifecycle
-- [ ] Durable exactly-once/at-least-once delivery semantics
+- [ ] Move polling loop, retry/backoff, reconnect and offset cursor policy into Rust
+- [ ] Durable delivery semantics with explicit acknowledgement/replay guarantees
 - [ ] Complete typed Update model coverage
 
 ## 3. Message model and responses
@@ -87,7 +87,7 @@ This file is a roadmap; the detailed branch status is maintained in [compatibili
 - [ ] Retry classification and idempotency-aware policy
 - [ ] Structured logging, redaction, metrics and tracing
 - [ ] Reproducible benchmarks and performance regression gates
-- [ ] Rust-native bounded update dispatcher
+- [~] Rust-native bounded update ingress, batch grouping and built-in handler metadata matcher; user callbacks and arbitrary predicates intentionally remain Python
 - [ ] Complete wheel build/test matrix for supported OS and architectures
 
 ## Compatibility gates
