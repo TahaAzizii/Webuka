@@ -22,7 +22,9 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Check Rust workspace
         run: cargo check --workspace
-      - name: Build and install native extension
-        run: maturin develop --release
+      - name: Build native wheel
+        run: maturin build --release --out dist
+      - name: Install native wheel
+        run: python -m pip install dist/*.whl
       - name: Run Python smoke tests
         run: python -m pytest -q
