@@ -842,10 +842,21 @@ class Webot:
             if len(recipients) >= 1000:
                 raise ValueError("send_bulk_message is limited to 1000 recipients per call")
             recipients.append(chat_id)
+        loop = asyncio.get_running_loop()
+        next_start = loop.time()
+        schedule_lock = asyncio.Lock()
+
         async def send(chat_id):
+            nonlocal next_start
             if delay_between:
-                await asyncio.sleep(delay_between)
+                async with schedule_lock:
+                    scheduled_start = max(loop.time(), next_start)
+                    next_start = scheduled_start + delay_between
+                wait = scheduled_start - loop.time()
+                if wait > 0:
+                    await asyncio.sleep(wait)
             return await self.send_message(chat_id, text, **options)
+
         return await self._bounded_map(recipients, send, concurrency)
 
     async def edit_bulk_message(self, chat_id: str, messages: dict[str, str], *, concurrency: int = 5) -> list[Any]:
