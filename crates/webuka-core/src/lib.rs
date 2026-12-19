@@ -926,6 +926,32 @@ fn match_handler_indices(
     }
     Ok(matched)
 }
+/// Native owner for the active Rubika polling offset.
+#[pyclass]
+struct NativePollingOffset {
+    offset_id: Option<String>,
+}
+
+#[pymethods]
+impl NativePollingOffset {
+    #[new]
+    fn new() -> Self {
+        Self { offset_id: None }
+    }
+
+    fn get(&self) -> Option<String> {
+        self.offset_id.clone()
+    }
+
+    fn set(&mut self, offset_id: Option<String>) {
+        self.offset_id = offset_id;
+    }
+
+    fn advance(&mut self, offset_id: String) {
+        self.offset_id = Some(offset_id);
+    }
+}
+
 /// Native bounded exponential-backoff policy for safe polling retries.
 #[pyclass]
 struct NativeRetryPolicy {
@@ -992,6 +1018,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<NativeUpdateQueue>()?;
     module.add_class::<NativeRegexFilter>()?;
     module.add_class::<NativeRetryPolicy>()?;
+    module.add_class::<NativePollingOffset>()?;
     module.add_function(wrap_pyfunction!(match_handler_indices, module)?)?;
     module.add_function(wrap_pyfunction!(evaluate_message_filter, module)?)?;
     module.add_function(wrap_pyfunction!(version, module)?)?;
