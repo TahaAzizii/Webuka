@@ -32,6 +32,52 @@ fn redirect_is_allowed(previous: &[Url], next: &Url) -> bool {
     next.scheme() == "http" && initial_local_http && is_loopback_host(next)
 }
 
+fn same_origin_redirect_is_allowed(previous: &[Url], next: &Url) -> bool {
+    if !next.username().is_empty() || next.password().is_some() {
+        return false;
+    }
+    previous.last().is_some_and(|current| {
+        current.scheme() == next.scheme()
+            && current.host_str() == next.host_str()
+            && current.port_or_known_default() == next.port_or_known_default()
+    })
+}
+
+fn build_http_client(
+    timeout_seconds: f64,
+    max_concurrent_requests: usize,
+    allow_cross_origin_https: bool,
+) -> PyResult<Client> {
+    Client::builder()
+        .redirect(reqwest::redirect::Policy::custom(move |attempt| {
+            if attempt.previous().len() >= 10 {
+                return attempt.stop();
+            }
+            let allowed = if allow_cross_origin_https {
+                redirect_is_allowed(attempt.previous(), attempt.url())
+            } else {
+                same_origin_redirect_is_allowed(attempt.previous(), attempt.url())
+            };
+            if allowed {
+                attempt.follow()
+            } else {
+                attempt.stop()
+            }
+        }))
+        .timeout(Duration::from_secs_f64(timeout_seconds))
+        .connect_timeout(Duration::from_secs_f64(timeout_seconds.min(10.0)))
+        .pool_idle_timeout(Duration::from_secs(90))
+        .pool_max_idle_per_host(max_concurrent_requests.min(32))
+        .tcp_nodelay(true)
+        .build()
+        .map_err(|err| {
+            PyRuntimeError::new_err(format!(
+                "HTTP client initialization failed: {}",
+                err.without_url()
+            ))
+        })
+}
+
 async fn wait_for_rate_slot(rate_gate: &Arc<Mutex<Instant>>, interval: Option<Duration>) {
     if let Some(interval) = interval {
         let scheduled_at = {
@@ -54,6 +100,7 @@ struct NativeClient {
     base_url: Url,
     token: String,
     client: Client,
+    download_client: Client,
     request_slots: Arc<Semaphore>,
     rate_limit_interval: Option<Duration>,
     rate_gate: Arc<Mutex<Instant>>,
@@ -136,29 +183,11 @@ impl NativeClient {
             base.set_path(&path);
         }
 
-        let client = Client::builder()
-            .redirect(reqwest::redirect::Policy::custom(|attempt| {
-                if attempt.previous().len() >= 10 {
-                    return attempt.stop();
-                }
-                if redirect_is_allowed(attempt.previous(), attempt.url()) {
-                    attempt.follow()
-                } else {
-                    attempt.stop()
-                }
-            }))
-            .timeout(Duration::from_secs_f64(timeout_seconds))
-            .connect_timeout(Duration::from_secs_f64(timeout_seconds.min(10.0)))
-            .pool_idle_timeout(Duration::from_secs(90))
-            .pool_max_idle_per_host(max_concurrent_requests.min(32))
-            .tcp_nodelay(true)
-            .build()
-            .map_err(|err| {
-                PyRuntimeError::new_err(format!(
-                    "HTTP client initialization failed: {}",
-                    err.without_url()
-                ))
-            })?;
+        // API and upload requests can carry credentials or private payloads.
+        // They may redirect only within the same origin.
+        let client = build_http_client(timeout_seconds, max_concurrent_requests, false)?;
+        // Downloads carry no API payload and may legitimately redirect to a CDN.
+        let download_client = build_http_client(timeout_seconds, max_concurrent_requests, true)?;
 
         let rate_limit_interval = if max_requests_per_second == 0.0 {
             None
@@ -170,6 +199,7 @@ impl NativeClient {
             base_url: base,
             token,
             client,
+            download_client,
             request_slots: Arc::new(Semaphore::new(max_concurrent_requests)),
             rate_limit_interval,
             rate_gate: Arc::new(Mutex::new(Instant::now())),
@@ -451,7 +481,7 @@ impl NativeClient {
                     "Webuka request capacity reached; retry after an active request completes",
                 )
             })?;
-        let client = self.client.clone();
+        let client = self.download_client.clone();
         let rate_gate = Arc::clone(&self.rate_gate);
         let rate_limit_interval = self.rate_limit_interval;
 
@@ -1706,11 +1736,45 @@ mod redirect_policy_tests {
     }
 
     #[test]
-    fn public_https_redirects_remain_allowed() {
+    fn download_client_allows_cross_origin_https_redirects() {
         let previous = [parse("https://rubika.ir/start")];
         assert!(redirect_is_allowed(
             &previous,
             &parse("https://cdn.rubika.ir/file")
+        ));
+    }
+
+    #[test]
+    fn api_and_upload_redirects_are_limited_to_the_same_origin() {
+        let previous = [parse("https://botapi.rubika.ir/v3/start")];
+        assert!(same_origin_redirect_is_allowed(
+            &previous,
+            &parse("https://botapi.rubika.ir/v3/next")
+        ));
+        assert!(!same_origin_redirect_is_allowed(
+            &previous,
+            &parse("https://attacker.example/collect")
+        ));
+        assert!(!same_origin_redirect_is_allowed(
+            &previous,
+            &parse("http://botapi.rubika.ir/v3/next")
+        ));
+        assert!(!same_origin_redirect_is_allowed(
+            &previous,
+            &parse("https://user:pass@botapi.rubika.ir/v3/next")
+        ));
+    }
+
+    #[test]
+    fn localhost_api_redirects_must_keep_the_same_origin() {
+        let previous = [parse("http://127.0.0.1:8080/start")];
+        assert!(same_origin_redirect_is_allowed(
+            &previous,
+            &parse("http://127.0.0.1:8080/next")
+        ));
+        assert!(!same_origin_redirect_is_allowed(
+            &previous,
+            &parse("http://localhost:8080/next")
         ));
     }
 
