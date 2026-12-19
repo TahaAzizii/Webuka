@@ -879,11 +879,32 @@ class Webot:
         return decorator
 
     on_callback_query = on_callback
+    callback_query_handler = on_callback
+    callback_query = on_callback
 
     def on_inline_query(self, button_id: str | None = None):
         """Register a handler for Rubika inline interaction updates."""
         def decorator(function):
             self._inline_query_handlers.append({"function": function, "button_id": button_id})
+            return function
+        return decorator
+
+    def on_inline_query_prefix(
+        self, prefix: str, button_id: str | None = None
+    ):
+        """Register an inline-query handler only when its text starts with prefix."""
+        if not isinstance(prefix, str) or not prefix.strip():
+            raise ValueError("prefix must be a non-empty string")
+        prefix = prefix.strip()
+        normalized_prefix = prefix if prefix.startswith("/") else f"/{prefix}"
+
+        def decorator(function):
+            async def dispatch(bot, inline_message):
+                if not inline_message.text.startswith(normalized_prefix):
+                    return
+                return await self._invoke(function, bot, inline_message)
+
+            self.on_inline_query(button_id)(dispatch)
             return function
         return decorator
 
@@ -1241,12 +1262,10 @@ class Webot:
         return self._client.available_request_slots()
 
 
-# Robot remains as a compatibility alias; Webot is the canonical public name.
-Robot = Webot
 from .sync import Bot, SyncScheduledTask
 
 __all__ = [
     "APIError", "Bot", "SyncScheduledTask", "ChatKeypadBuilder", "CapacityError", "HTTPError", "NativeClient",
-    "ProtocolError", "ResponseLimitError", "Robot", "TransportError", "TransferError", "TransferLimitError",
+    "ProtocolError", "ResponseLimitError", "TransportError", "TransferError", "TransferLimitError",
     "InlineBuilder", "InlineMessage", "JoinResult", "Message", "Webot", "WebukaError", "Router", "MiddlewareManager", "MiddlewarePriority", "Conversation", "ConversationManager", "WebhookApp", "PluginManager", "MemoryStateStore", "SQLiteStateStore", "StateCapacityError", "__version__", "filters", "version",
 ]

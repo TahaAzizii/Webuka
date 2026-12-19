@@ -8,7 +8,7 @@ This is a compatibility contract, not a claim that every Rubka 8.1.14 method has
 
 | Rubka-style name | Webuka name | Contract |
 |---|---|---|
-| `Robot` | `Robot` / `Webot` | Async client. `Robot is Webot` today. |
+| `Webot` | `Webot` | The sole public async client class. |
 | `Bot` | `Bot` | Separate synchronous facade. |
 | `Message` | `Message` | Message context model. |
 | `InlineMessage` | `InlineMessage` | Inline/callback context model. |
@@ -22,16 +22,16 @@ The expected user-facing shape is:
 
 ```python
 import asyncio
-from webuka import Robot, Message, filters
+from webuka import Webot, Message, filters
 
-bot = Robot(token="YOUR_TOKEN")
+bot = Webot(token="YOUR_TOKEN")
 
 @bot.on_message(commands=["start"])
-async def start(bot: Robot, message: Message):
+async def start(bot: Webot, message: Message):
     await message.reply("Welcome!")
 
 @bot.on_message(filters=filters.is_text)
-async def text(bot: Robot, message: Message):
+async def text(bot: Webot, message: Message):
     await message.reply(message.text or "")
 
 async def main():
@@ -58,6 +58,29 @@ finally:
 ```
 
 Sync handlers must be regular functions. They must not block the dedicated event-loop thread or invoke blocking Bot methods from inside an already-running asyncio loop.
+
+## Handler decorator parity
+
+The following Rubka-style callback and inline-query spellings are supported by both clients:
+
+- `on_callback()`
+- `on_callback_query()`
+- `callback_query_handler()`
+- `callback_query()`
+- `on_inline_query()`
+- `on_inline_query_prefix(prefix, button_id=None)`
+
+For example:
+
+```python
+@bot.on_inline_query_prefix("search")
+async def search(bot, message):
+    await message.reply("Search query received")
+```
+
+The prefix is normalized to begin with `/`, and the handler is called only when the inline message text starts with that prefix. The synchronous `Bot` exposes the same decorator shape with a regular `def` handler.
+
+`on_inline_query_prefix` is a convenience decorator; it does not add a new Rubika Bot API method. An empty or whitespace-only prefix is rejected; surrounding whitespace is trimmed before matching.
 
 ## Compatibility rules
 

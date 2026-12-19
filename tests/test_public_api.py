@@ -10,34 +10,33 @@ def test_package_exports_native_version():
     assert webuka.version() == webuka.__version__
 
 
-def test_robot_rejects_empty_token():
+def test_webot_rejects_empty_token():
     with pytest.raises(ValueError):
         webuka.Webot("")
 
 
-def test_robot_rejects_invalid_concurrency():
+def test_webot_rejects_invalid_concurrency():
     with pytest.raises(ValueError):
         webuka.Webot("test-token", max_concurrent_requests=0)
 
 
-def test_robot_rejects_invalid_timeout():
+def test_webot_rejects_invalid_timeout():
     with pytest.raises(ValueError):
         webuka.Webot("test-token", timeout=float("inf"))
 
 
-def test_robot_rejects_invalid_rate_limit():
+def test_webot_rejects_invalid_rate_limit():
     with pytest.raises(ValueError):
         webuka.Webot("test-token", max_requests_per_second=-1)
 
 
-def test_robot_rejects_zero_response_limit():
+def test_webot_rejects_zero_response_limit():
     with pytest.raises(ValueError):
         webuka.Webot("test-token", max_response_bytes=0)
 
 
-def test_bot_is_sync_and_robot_aliases_webot():
+def test_bot_is_sync_and_distinct_from_webot():
     assert webuka.Bot is not webuka.Webot
-    assert webuka.Robot is webuka.Webot
 
 
 def test_native_request_capacity_is_configured():
@@ -54,8 +53,9 @@ def test_invalid_api_method_is_rejected_before_network_io():
 
     asyncio.run(run())
 
-def test_webot_is_canonical_and_legacy_names_are_aliases():
-    assert webuka.Robot is webuka.Webot
+def test_webot_is_the_only_async_client_name():
+    assert webuka.Webot.__name__ == 'Webot'
+    assert not hasattr(webuka, 'Robot')
     assert webuka.Bot is not webuka.Webot
 
 
@@ -79,7 +79,7 @@ def test_transfer_errors_are_categorized():
     )
 
 
-def test_robot_rejects_timeout_above_one_year():
+def test_webot_rejects_timeout_above_one_year():
     with pytest.raises(ValueError, match="one year"):
         webuka.Webot("test-token", timeout=31_536_001)
 
@@ -112,8 +112,103 @@ def test_configuration_rejects_booleans_and_non_integer_limits():
             webuka.Webot("test-token", **options)
 
 
-def test_robot_run_is_awaitable_inside_async_application():
-    bot = webuka.Robot("test-token")
+def test_rubka_callback_decorator_aliases_are_available_on_both_clients():
+    from webuka import Bot, Webot
+
+    assert Webot.on_callback_query is Webot.on_callback
+    assert Webot.callback_query_handler is Webot.on_callback
+    assert Webot.callback_query is Webot.on_callback
+    assert Bot.on_callback_query is Bot.on_callback
+    assert Bot.callback_query_handler is Bot.on_callback
+    assert Bot.callback_query is Bot.on_callback
+
+
+def test_inline_query_prefix_handler_filters_and_normalizes_prefix():
+    bot = webuka.Webot("test-token")
+    seen = []
+
+    @bot.on_inline_query_prefix("search")
+    async def search_handler(instance, message):
+        seen.append(message.text)
+
+    async def run():
+        await bot._dispatch_update({
+            "type": "ReceiveQuery",
+            "inline_message": {"text": "/search cats", "chat_id": "chat-1"},
+        })
+        await bot._dispatch_update({
+            "type": "ReceiveQuery",
+            "inline_message": {"text": "/other cats", "chat_id": "chat-1"},
+        })
+
+    asyncio.run(run())
+    assert seen == ["/search cats"]
+
+
+
+
+def test_inline_query_prefix_normalizes_whitespace_and_respects_button_id():
+    bot = webuka.Webot("test-token")
+    seen = []
+
+    @bot.on_inline_query_prefix("  /search  ", button_id="search-button")
+    async def search_handler(instance, message):
+        seen.append(message.text)
+
+    async def dispatch(text, button_id):
+        await bot._dispatch_update({
+            "type": "ReceiveQuery",
+            "inline_message": {
+                "text": text,
+                "chat_id": "chat-1",
+                "aux_data": {"button_id": button_id},
+            },
+        })
+
+    async def run():
+        await dispatch("/search cats", "other-button")
+        await dispatch("/search cats", "search-button")
+        await dispatch("", "search-button")
+        await dispatch(None, "search-button")
+
+    asyncio.run(run())
+    assert seen == ["/search cats"]
+
+def test_inline_query_prefix_rejects_empty_prefix():
+    bot = webuka.Webot("test-token")
+    with pytest.raises(ValueError, match="non-empty"):
+        bot.on_inline_query_prefix("")
+
+
+def test_inline_query_prefix_rejects_whitespace_and_non_string_values():
+    bot = webuka.Webot("test-token")
+    for invalid_prefix in ("   ", "\t\n", None, 123):
+        with pytest.raises(ValueError, match="non-empty"):
+            bot.on_inline_query_prefix(invalid_prefix)
+
+    sync_bot = webuka.Bot("test-token")
+    for invalid_prefix in ("   ", "\t\n", None, 123):
+        with pytest.raises(ValueError, match="non-empty"):
+            sync_bot.on_inline_query_prefix(invalid_prefix)
+
+
+def test_sync_inline_query_prefix_uses_regular_handler():
+    bot = webuka.Bot("test-token")
+    seen = []
+
+    @bot.on_inline_query_prefix("search")
+    def search_handler(instance, message):
+        seen.append((instance, message.text))
+
+    asyncio.run(bot._webot._dispatch_update({
+        "type": "ReceiveQuery",
+        "inline_message": {"text": "/search cats", "chat_id": "chat-1"},
+    }))
+    assert seen == [(bot, "/search cats")]
+
+
+def test_webot_run_is_awaitable_inside_async_application():
+    bot = webuka.Webot("test-token")
     calls = []
 
     async def fake_start(**options):
