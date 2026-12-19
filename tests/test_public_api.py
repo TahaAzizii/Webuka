@@ -110,3 +110,27 @@ def test_configuration_rejects_booleans_and_non_integer_limits():
     ):
         with pytest.raises(ValueError):
             webuka.Webot("test-token", **options)
+
+
+def test_robot_run_is_awaitable_inside_async_application():
+    bot = webuka.Robot("test-token")
+    calls = []
+
+    async def fake_start(**options):
+        calls.append(options)
+        return "stopped"
+
+    bot.start = fake_start
+
+    async def main():
+        task = bot.run()
+        assert isinstance(task, asyncio.Task)
+        assert await task == "stopped"
+
+    asyncio.run(main())
+    assert calls == [{
+        "poll_interval": 1.0,
+        "update_limit": 100,
+        "retry_initial_delay": 0.5,
+        "retry_max_delay": 30.0,
+    }]
