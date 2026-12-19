@@ -67,6 +67,7 @@ class Webot:
         self._shutdown_handlers: list[Any] = []
         self._error_handlers: list[Any] = []
         self._running = False
+        self._offset_id: str | None = None
 
         self._client = NativeClient(
             token=token,
