@@ -334,8 +334,8 @@ class Webot:
         )
 
     async def send_sticker(self, chat_id: str, sticker_id: str, **params: Any) -> dict[str, Any]:
-        """Send an existing sticker file by its Rubika file ID."""
-        return await self.send_file(chat_id, sticker_id, type="Sticker", **params)
+        """Send a sticker by its sticker ID using the dedicated API method."""
+        return await self.api_call("sendSticker", chat_id=chat_id, sticker_id=sticker_id, **params)
 
     async def ban_chat_member(self, chat_id: str, user_id: str, **params: Any) -> dict[str, Any]:
         return await self.api_call(
