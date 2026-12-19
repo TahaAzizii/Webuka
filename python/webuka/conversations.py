@@ -163,19 +163,17 @@ class ConversationManager:
         return answer == yes_text
 
     def cancel_ask(self, chat_id, *, user_id=None):
-        chat = str(chat_id)
-        if user_id is None:
-            waiters = tuple(w for w in self._waiters.values() if w.chat_id == chat)
-        else:
-            waiters = tuple(
-                w for w in self._waiters.values()
-                if w.chat_id == chat and w.user_id == str(user_id)
-            )
-        for waiter in waiters:
-            self._remove(waiter)
-            if not waiter.future.done():
-                waiter.future.cancel()
-        return len(waiters)
+        removed_ids = self._native.remove_chat(
+            str(chat_id), None if user_id is None else str(user_id)
+        )
+        cancelled = 0
+        for waiter_id in removed_ids:
+            waiter = self._waiters.pop(waiter_id, None)
+            if waiter is not None:
+                cancelled += 1
+                if not waiter.future.done():
+                    waiter.future.cancel()
+        return cancelled
 
     def get_pending_asks(self):
         now = time.monotonic()
@@ -186,12 +184,15 @@ class ConversationManager:
         ]
 
     def clear_pending_asks(self):
-        waiters = list(self._waiters.values())
-        for waiter in waiters:
-            self._remove(waiter)
-            if not waiter.future.done():
-                waiter.future.cancel()
-        return len(waiters)
+        removed_ids = self._native.clear()
+        cleared = 0
+        for waiter_id in removed_ids:
+            waiter = self._waiters.pop(waiter_id, None)
+            if waiter is not None:
+                cleared += 1
+                if not waiter.future.done():
+                    waiter.future.cancel()
+        return cleared
 
     def conversation(self, chat_id, *, user_id=None, timeout=60):
         _validate_timeout(timeout)

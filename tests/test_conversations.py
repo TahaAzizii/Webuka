@@ -234,3 +234,64 @@ def test_native_registry_index_isolated_across_many_users_and_chats():
     assert len(registry) == 1003
     assert registry.remove(expected) is True
     assert registry.candidates("target-chat", "target-user", "message") == [generic]
+
+
+def test_native_remove_chat_only_removes_selected_user():
+    from webuka._native import NativeConversationRegistry
+
+    registry = NativeConversationRegistry(10)
+    a = registry.register("chat", "u1", "message")
+    b = registry.register("chat", "u2", "message")
+    c = registry.register("other-chat", "u1", "message")
+    removed = registry.remove_chat("chat", "u1")
+    assert removed == [a]
+    assert registry.candidates("chat", "u1", "message") == []
+    assert registry.candidates("chat", "u2", "message") == [b]
+    assert registry.candidates("other-chat", "u1", "message") == [c]
+    assert len(registry) == 2
+
+
+def test_native_remove_chat_without_user_clears_all_chat_waiters():
+    from webuka._native import NativeConversationRegistry
+
+    registry = NativeConversationRegistry(10)
+    ids = [
+        registry.register("chat", "u1", "message"),
+        registry.register("chat", "u2", "callback"),
+        registry.register("other-chat", "u1", "message"),
+    ]
+    assert registry.remove_chat("chat", None) == ids[:2]
+    assert len(registry) == 1
+    assert registry.candidates("other-chat", "u1", "message") == [ids[2]]
+
+
+def test_native_clear_returns_all_ids_and_resets_indexes():
+    from webuka._native import NativeConversationRegistry
+
+    registry = NativeConversationRegistry(10)
+    ids = [
+        registry.register("chat-a", "u1", "message"),
+        registry.register("chat-b", None, "callback"),
+    ]
+    assert set(registry.clear()) == set(ids)
+    assert len(registry) == 0
+    assert registry.candidates("chat-a", "u1", "message") == []
+    assert registry.remaining_capacity == 10
+
+
+def test_cancel_and_clear_use_native_bulk_removal():
+    bot = Webot("test-token")
+    async def run():
+        manager = bot.conversations
+        first = manager._add("chat", "u1", "message")
+        second = manager._add("chat", "u2", "message")
+        third = manager._add("other", "u1", "message")
+        assert manager.cancel_ask("chat", user_id="u1") == 1
+        assert first.future.cancelled()
+        assert not second.future.done()
+        assert manager._pending_count == 2
+        assert manager.clear_pending_asks() == 2
+        assert second.future.cancelled()
+        assert third.future.cancelled()
+        assert manager._pending_count == 0
+    asyncio.run(run())

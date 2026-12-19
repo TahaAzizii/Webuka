@@ -1228,6 +1228,7 @@ struct ConversationEntry {
 struct ConversationState {
     by_id: std::collections::HashMap<u64, ConversationEntry>,
     by_key: std::collections::HashMap<(String, Option<String>, String), Vec<u64>>,
+    by_chat: std::collections::HashMap<String, Vec<u64>>,
 }
 
 /// Native bounded waiter index. Python retains Futures and user predicates.
@@ -1278,6 +1279,7 @@ impl NativeConversationRegistry {
         })?;
         let key = (chat_id.clone(), user_id.clone(), kind.clone());
         state.by_key.entry(key).or_default().push(id);
+        state.by_chat.entry(chat_id.clone()).or_default().push(id);
         state.by_id.insert(id, ConversationEntry { chat_id, user_id, kind });
         Ok(id)
     }
@@ -1289,6 +1291,7 @@ impl NativeConversationRegistry {
         let Some(entry) = state.by_id.remove(&waiter_id) else {
             return Ok(false);
         };
+        let chat_id = entry.chat_id.clone();
         let key = (entry.chat_id, entry.user_id, entry.kind);
         let remove_bucket = if let Some(ids) = state.by_key.get_mut(&key) {
             if let Some(position) = ids.iter().position(|id| *id == waiter_id) {
@@ -1301,7 +1304,70 @@ impl NativeConversationRegistry {
         if remove_bucket {
             state.by_key.remove(&key);
         }
+        let remove_chat_bucket = if let Some(ids) = state.by_chat.get_mut(&chat_id) {
+            if let Some(position) = ids.iter().position(|id| *id == waiter_id) {
+                ids.remove(position);
+            }
+            ids.is_empty()
+        } else {
+            false
+        };
+        if remove_chat_bucket {
+            state.by_chat.remove(&chat_id);
+        }
         Ok(true)
+    }
+
+    /// Remove all waiters for a chat, optionally restricted to one user.
+    fn remove_chat(&self, chat_id: &str, user_id: Option<&str>) -> PyResult<Vec<u64>> {
+        let mut state = self.state.lock().map_err(|_| {
+            PyRuntimeError::new_err("conversation registry lock is poisoned")
+        })?;
+        let ids = state.by_chat.get(chat_id).cloned().unwrap_or_default();
+        let removed: Vec<u64> = ids.into_iter().filter(|id| {
+            state.by_id.get(id).is_some_and(|entry| {
+                user_id.map_or(true, |user| entry.user_id.as_deref() == Some(user))
+            })
+        }).collect();
+        for id in &removed {
+            if let Some(entry) = state.by_id.remove(id) {
+                let key = (entry.chat_id.clone(), entry.user_id.clone(), entry.kind.clone());
+                let remove_bucket = if let Some(bucket) = state.by_key.get_mut(&key) {
+                    if let Some(position) = bucket.iter().position(|candidate| candidate == id) {
+                        bucket.remove(position);
+                    }
+                    bucket.is_empty()
+                } else {
+                    false
+                };
+                if remove_bucket {
+                    state.by_key.remove(&key);
+                }
+            }
+        }
+        let removed_set: std::collections::HashSet<u64> = removed.iter().copied().collect();
+        let remove_chat_bucket = if let Some(chat_ids) = state.by_chat.get_mut(chat_id) {
+            chat_ids.retain(|id| !removed_set.contains(id));
+            chat_ids.is_empty()
+        } else {
+            false
+        };
+        if remove_chat_bucket {
+            state.by_chat.remove(chat_id);
+        }
+        Ok(removed)
+    }
+
+    /// Remove every waiter and return its identifier.
+    fn clear(&self) -> PyResult<Vec<u64>> {
+        let mut state = self.state.lock().map_err(|_| {
+            PyRuntimeError::new_err("conversation registry lock is poisoned")
+        })?;
+        let ids = state.by_id.keys().copied().collect();
+        state.by_id.clear();
+        state.by_key.clear();
+        state.by_chat.clear();
+        Ok(ids)
     }
 
     fn candidates(&self, chat_id: &str, user_id: Option<&str>, kind: &str) -> PyResult<Vec<u64>> {
