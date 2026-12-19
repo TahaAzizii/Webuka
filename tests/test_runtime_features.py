@@ -61,3 +61,41 @@ def test_private_message_property():
         "new_message": {"message_id": "m", "sender_id": "u", "text": "hi"},
     })
     assert message.is_private
+
+
+def test_bulk_helpers_reject_string_as_recipient_iterable_and_invalid_concurrency():
+    bot = Webot("test-token")
+
+    async def run():
+        for call in (
+            lambda: bot.send_bulk_message("single-chat", "hello"),
+            lambda: bot.delete_bulk_message("chat", "single-message"),
+            lambda: bot.send_bulk_message([], "hello", concurrency=True),
+            lambda: bot.edit_bulk_message("chat", {}, concurrency=1.5),
+        ):
+            try:
+                await call()
+            except (TypeError, ValueError):
+                pass
+            else:
+                raise AssertionError("invalid bulk arguments must be rejected")
+
+    asyncio.run(run())
+
+
+def test_bulk_helpers_reject_empty_or_non_string_identifiers():
+    bot = Webot("test-token")
+
+    async def run():
+        for call in (
+            lambda: bot.send_bulk_message(["ok", ""], "hello"),
+            lambda: bot.delete_bulk_message("chat", ["m1", None]),
+        ):
+            try:
+                await call()
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("invalid identifiers must be rejected")
+
+    asyncio.run(run())
