@@ -71,3 +71,40 @@ def test_keypad_helpers_delegate_to_existing_api_methods():
         ("chat", "chat-1", None),
         ("inline", "chat-1", "m-1", {"rows": []}),
     ]
+
+
+def test_chat_management_methods_delegate_to_dynamic_api_proxy():
+    bot = Webot("test-token")
+    calls = []
+
+    async def api_call(method, **params):
+        calls.append((method, params))
+        return {"method": method}
+
+    bot.api_call = api_call
+
+    async def run():
+        await bot.get_chat_info(chat_id="c")
+        await bot.get_chat_members(chat_id="c", start_id="m")
+        await bot.get_chat_admins(chat_id="c")
+        await bot.get_chat_member(chat_id="c", user_id="u")
+        await bot.set_chat_title(chat_id="c", title="New")
+        await bot.promote_chat_member(chat_id="c", user_id="u")
+        await bot.pin_chat_message(chat_id="c", message_id="m")
+        await bot.export_chat_invite_link(chat_id="c")
+        await bot.create_group(title="Group")
+        await bot.leave_chat(chat_id="c")
+
+    asyncio.run(run())
+    assert calls == [
+        ("getChatInfo", {"chat_id": "c"}),
+        ("getChatMembers", {"chat_id": "c", "start_id": "m"}),
+        ("getChatAdmins", {"chat_id": "c"}),
+        ("getChatMember", {"chat_id": "c", "user_id": "u"}),
+        ("setChatTitle", {"chat_id": "c", "title": "New"}),
+        ("promoteChatMember", {"chat_id": "c", "user_id": "u"}),
+        ("pinChatMessage", {"chat_id": "c", "message_id": "m"}),
+        ("exportChatInviteLink", {"chat_id": "c"}),
+        ("createGroup", {"title": "Group"}),
+        ("leaveChat", {"chat_id": "c"}),
+    ]
