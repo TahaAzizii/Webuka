@@ -688,6 +688,88 @@ impl NativeUpdateQueue {
     }
 }
 
+fn message_string_field(message: &Bound<'_, PyAny>, name: &str) -> Option<String> {
+    message
+        .getattr(name)
+        .ok()
+        .and_then(|value| value.extract::<String>().ok())
+}
+
+fn message_bool_field(message: &Bound<'_, PyAny>, name: &str) -> bool {
+    message
+        .getattr(name)
+        .ok()
+        .and_then(|value| value.extract::<bool>().ok())
+        .unwrap_or(false)
+}
+
+/// Evaluate one built-in message predicate without crossing back into Python logic.
+#[pyfunction]
+#[pyo3(signature = (message, kind, values = Vec::new(), case_sensitive = false))]
+fn evaluate_message_filter(
+    message: &Bound<'_, PyAny>,
+    kind: &str,
+    values: Vec<String>,
+    case_sensitive: bool,
+) -> PyResult<bool> {
+    let text = message_string_field(message, "text").unwrap_or_default();
+    let sender_id = message_string_field(message, "sender_id").unwrap_or_default();
+    let chat_id = message_string_field(message, "chat_id").unwrap_or_default();
+    let chat_type = message_string_field(message, "chat_type").unwrap_or_default();
+    let matches_any = |candidate: &str, choices: &[String], insensitive: bool| {
+        if choices.is_empty() {
+            return false;
+        }
+        choices.iter().any(|choice| {
+            if insensitive {
+                candidate.to_lowercase() == choice.to_lowercase()
+            } else {
+                candidate == choice
+            }
+        })
+    };
+
+    let result = match kind {
+        "is_text" => !text.is_empty(),
+        "is_command" => text.trim_start().starts_with('/'),
+        "command" => {
+            let command = text
+                .trim()
+                .strip_prefix('/')
+                .and_then(|value| value.split_whitespace().next())
+                .map(|value| value.split('@').next().unwrap_or(value));
+            match command {
+                Some(command) if values.is_empty() => true,
+                Some(command) => values.iter().any(|value| value.trim_start_matches('/') == command),
+                None => false,
+            }
+        }
+        "contains" => {
+            let haystack = if case_sensitive { text.clone() } else { text.to_lowercase() };
+            values.first().is_some_and(|needle| {
+                let needle = if case_sensitive { needle.clone() } else { needle.to_lowercase() };
+                haystack.contains(&needle)
+            })
+        }
+        "sender" => matches_any(&sender_id, &values, false),
+        "chat" => matches_any(&chat_id, &values, false),
+        "chat_type" => matches_any(&chat_type, &values, true),
+        "private" => message_bool_field(message, "is_private"),
+        "group" => message_bool_field(message, "is_group"),
+        "channel" => message_bool_field(message, "is_channel"),
+        "has_file" => message_bool_field(message, "has_file"),
+        "is_media" => message_bool_field(message, "is_media"),
+        "is_sticker" => message_bool_field(message, "is_sticker"),
+        "is_poll" => message_bool_field(message, "is_poll"),
+        "is_contact" => message_bool_field(message, "is_contact"),
+        "is_location" => message_bool_field(message, "is_location"),
+        "is_reply" => message_bool_field(message, "is_reply"),
+        "is_forwarded" => message_bool_field(message, "is_forwarded"),
+        _ => return Err(PyValueError::new_err(format!("unsupported native message filter '{kind}'"))),
+    };
+    Ok(result)
+}
+
 /// Select matching handler registrations using native update/command metadata.
 #[pyfunction]
 fn match_handler_indices(
@@ -817,6 +899,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<NativeClient>()?;
     module.add_class::<NativeUpdateQueue>()?;
     module.add_function(wrap_pyfunction!(match_handler_indices, module)?)?;
+    module.add_function(wrap_pyfunction!(evaluate_message_filter, module)?)?;
     module.add_function(wrap_pyfunction!(version, module)?)?;
     Ok(())
 }
