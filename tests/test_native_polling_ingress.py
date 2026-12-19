@@ -17,6 +17,10 @@ def test_polling_stages_updates_through_native_fifo_queue(monkeypatch):
             self.pushed.append(update)
             return self.inner.try_push(update)
 
+        def try_push_many(self, updates):
+            self.pushed.extend(updates)
+            return self.inner.try_push_many(updates)
+
         def try_pop(self):
             return self.inner.try_pop()
 
