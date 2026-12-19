@@ -62,7 +62,7 @@ async def text_handler(bot: Robot, message: Message):
         await message.reply(f"پیام شما: {message.text}")
 
 async def main():
-    await bot.start()
+    await bot.run()
 
 if __name__ == "__main__":
     asyncio.run(main())
@@ -90,23 +90,8 @@ if __name__ == "__main__":
 
 Do not mix blocking `Bot` calls into an active asyncio event loop. Use `Robot` there.
 
-Blocking syntax:
+The blocking `Bot` facade reuses one dedicated background event loop for all API and state calls. Sync handlers run outside that loop, and per-chat update order is preserved. Use `close()` or the context manager to shut the loop down cleanly. Use `Robot` in applications that already use asyncio.
 
-```python
-from webuka import Bot
-
-with Bot("YOUR_TOKEN") as bot:
-    @bot.on_message(commands=["start"])
-    def start_handler(bot, message):
-        message.reply("Hello from Webuka!")
-
-    bot.run()
-```
-
-The blocking `Bot` facade reuses one dedicated background event loop for all API and state calls. Sync handlers run outside that loop, and per-chat update order is preserved. Use `close()` or the context manager to shut the loop down cleanly. Use `Webot` in applications that already use asyncio.
-
-
-`Webot` is the canonical client name. `Robot` remains an alias for `Webot`; `Bot` is the separate blocking interface.
 
 ```python
 import asyncio
