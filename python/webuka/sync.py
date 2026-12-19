@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import inspect
 import threading
 from concurrent.futures import Future, TimeoutError as FutureTimeoutError
@@ -9,6 +10,11 @@ from typing import Any, Callable
 
 from .models import Message as AsyncMessage
 from .validation import finite_number
+
+
+_SYNC_HANDLER_ACTIVE: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "webuka_sync_handler_active", default=False
+)
 
 
 class SyncScheduledTask:
@@ -248,7 +254,11 @@ class Bot:
         return target
 
     async def _invoke_sync_handler(self, function: Callable[..., Any], *args: Any) -> Any:
-        result = await asyncio.to_thread(function, *args)
+        token = _SYNC_HANDLER_ACTIVE.set(True)
+        try:
+            result = await asyncio.to_thread(function, *args)
+        finally:
+            _SYNC_HANDLER_ACTIVE.reset(token)
         if inspect.isawaitable(result):
             if inspect.iscoroutine(result):
                 result.close()
@@ -467,6 +477,10 @@ class Bot:
 
     def close(self, timeout: float = 30.0) -> None:
         """Stop the bot, cancel remaining tasks and close its dedicated event loop."""
+        if _SYNC_HANDLER_ACTIVE.get():
+            raise RuntimeError(
+                "Bot.close() cannot be called from inside a synchronous handler; call Bot.stop() instead"
+            )
         timeout = finite_number(timeout, "timeout")
         if timeout <= 0:
             raise ValueError("timeout must be a finite number greater than zero")
