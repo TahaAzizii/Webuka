@@ -30,7 +30,7 @@ bot = Webot(
 
 The native transport rejects new calls immediately when all request slots are occupied. This avoids silently accumulating an unbounded queue of pending request futures.
 
-Polling automatically retries only safe, read-only `getUpdates` requests after transient transport failures and HTTP 408, 425, 429 or 5xx responses. Retry delay starts at 0.5 seconds and doubles up to 30 seconds by default. You can tune it:
+Polling automatically retries only safe, read-only `getUpdates` requests after transient transport failures and HTTP 408, 425, 429 or 5xx responses. Rust owns retry classification and capped exponential-backoff state; Python only waits interruptibly so shutdown remains responsive. Retry delay starts at 0.5 seconds and doubles up to 30 seconds by default. You can tune it:
 
 ```python
 await bot.start(
