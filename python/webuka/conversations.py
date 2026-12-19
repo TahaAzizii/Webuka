@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import asyncio
 import inspect
-import math
 import time
 import uuid
 from dataclasses import dataclass
@@ -11,17 +10,14 @@ from typing import Any, Callable
 
 from ._native import NativeConversationRegistry
 from .keyboards import InlineBuilder
+from .validation import finite_number
 
 
 def _validate_timeout(timeout: float | None) -> None:
     if timeout is None:
         return
-    if (
-        isinstance(timeout, bool)
-        or not isinstance(timeout, (int, float))
-        or not math.isfinite(timeout)
-        or timeout <= 0
-    ):
+    timeout = finite_number(timeout, "timeout")
+    if timeout <= 0:
         raise ValueError("timeout must be None or a finite number greater than zero")
 
 
