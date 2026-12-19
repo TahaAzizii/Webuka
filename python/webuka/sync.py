@@ -3,9 +3,51 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import math
+import threading
+from concurrent.futures import Future
 from typing import Any, Callable
 
 from .models import Message as AsyncMessage
+
+
+class SyncScheduledTask:
+    """Cancellable handle for a delayed operation scheduled by :class:`Bot`."""
+
+    __slots__ = ("_future", "_timer")
+
+    def __init__(self, delay: float, operation: Callable[[], Any]) -> None:
+        self._future: Future[Any] = Future()
+
+        def execute() -> None:
+            if not self._future.set_running_or_notify_cancel():
+                return
+            try:
+                self._future.set_result(operation())
+            except BaseException as exc:
+                self._future.set_exception(exc)
+
+        self._timer = threading.Timer(delay, execute)
+        self._timer.daemon = True
+        self._timer.start()
+
+    def cancel(self) -> bool:
+        cancelled = self._future.cancel()
+        if cancelled:
+            self._timer.cancel()
+        return cancelled
+
+    def cancelled(self) -> bool:
+        return self._future.cancelled()
+
+    def done(self) -> bool:
+        return self._future.done()
+
+    def result(self, timeout: float | None = None) -> Any:
+        return self._future.result(timeout)
+
+    def exception(self, timeout: float | None = None) -> BaseException | None:
+        return self._future.exception(timeout)
 
 
 class SyncMessage:
@@ -32,9 +74,7 @@ class SyncMessage:
     def edit(self, text: str, **options: Any) -> dict[str, Any]:
         if not self.chat_id or not self.message_id:
             raise ValueError("Cannot edit: message context is missing chat_id or message_id")
-        return self._bot.edit_message_text(
-            self.chat_id, self.message_id, text, **options
-        )
+        return self._bot.edit_message_text(self.chat_id, self.message_id, text, **options)
 
     def delete(self) -> dict[str, Any]:
         if not self.chat_id or not self.message_id:
@@ -55,8 +95,10 @@ class _SyncAPIProxy:
         target = getattr(self._bot._webot.api, name)
         if not callable(target):
             return target
+
         def blocking(**params: Any):
             return self._bot._run(target(**params))
+
         return blocking
 
 
@@ -123,12 +165,13 @@ class Bot:
         def decorator(function: Callable[..., Any]):
             if inspect.iscoroutinefunction(function):
                 raise TypeError("Bot handlers must be regular def functions; use Webot for async handlers")
+
             async def dispatch(_webot: Any, message: AsyncMessage) -> None:
                 await asyncio.to_thread(function, self, SyncMessage(self, message))
+
             self._webot.on_message(filters=filters, commands=commands)(dispatch)
             return function
         return decorator
-
 
     def _on_message_type(self, required, filters=None, commands=None):
         async def combined(message):
@@ -183,8 +226,10 @@ class Bot:
         def decorator(function: Callable[..., Any]):
             if inspect.iscoroutinefunction(function):
                 raise TypeError("Bot handlers must be regular def functions; use Webot for async handlers")
+
             async def dispatch(_webot: Any, message: AsyncMessage) -> None:
                 await asyncio.to_thread(function, self, SyncMessage(self, message))
+
             self._webot.on_edited_message(filters=filters, commands=commands)(dispatch)
             return function
         return decorator
@@ -193,8 +238,10 @@ class Bot:
         def decorator(function: Callable[..., Any]):
             if inspect.iscoroutinefunction(function):
                 raise TypeError("Bot handlers must be regular def functions; use Webot for async handlers")
+
             async def dispatch(_webot: Any, message: Any) -> None:
                 await asyncio.to_thread(function, self, SyncMessage(self, message))
+
             self._webot.on_callback(button_id)(dispatch)
             return function
         return decorator
@@ -205,8 +252,10 @@ class Bot:
         def decorator(function: Callable[..., Any]):
             if inspect.iscoroutinefunction(function):
                 raise TypeError("Bot handlers must be regular def functions; use Webot for async handlers")
+
             async def dispatch(_webot: Any, message: Any) -> None:
                 await asyncio.to_thread(function, self, SyncMessage(self, message))
+
             self._webot.on_inline_query(button_id)(dispatch)
             return function
         return decorator
@@ -215,8 +264,10 @@ class Bot:
         def decorator(function: Callable[..., Any]):
             if inspect.iscoroutinefunction(function):
                 raise TypeError("Bot handlers must be regular def functions; use Webot for async handlers")
+
             async def dispatch(_webot: Any, update: dict[str, Any]) -> None:
                 await asyncio.to_thread(function, self, update)
+
             self._webot.on_event(event_type)(dispatch)
             return function
         return decorator
@@ -228,8 +279,10 @@ class Bot:
         def decorator(function: Callable[..., Any]):
             if inspect.iscoroutinefunction(function):
                 raise TypeError("Bot lifecycle handlers must be regular def functions; use Webot for async handlers")
+
             async def dispatch() -> None:
                 await asyncio.to_thread(function)
+
             self._webot.on_startup()(dispatch)
             return function
         return decorator
@@ -238,8 +291,10 @@ class Bot:
         def decorator(function: Callable[..., Any]):
             if inspect.iscoroutinefunction(function):
                 raise TypeError("Bot lifecycle handlers must be regular def functions; use Webot for async handlers")
+
             async def dispatch() -> None:
                 await asyncio.to_thread(function)
+
             self._webot.on_shutdown()(dispatch)
             return function
         return decorator
@@ -248,11 +303,23 @@ class Bot:
         def decorator(function: Callable[..., Any]):
             if inspect.iscoroutinefunction(function):
                 raise TypeError("Bot error handlers must be regular def functions; use Webot for async handlers")
+
             async def dispatch(_webot: Any, error: BaseException) -> None:
                 await asyncio.to_thread(function, self, error)
+
             self._webot.on_error()(dispatch)
             return function
         return decorator
+
+    def send_scheduled_message(
+        self, chat_id: str, text: str, *, delay: float, **options: Any
+    ) -> SyncScheduledTask:
+        """Schedule a blocking send; return a cancellable, result-bearing handle."""
+        if not math.isfinite(delay) or delay < 0:
+            raise ValueError("delay must be a finite non-negative number")
+        return SyncScheduledTask(
+            delay, lambda: self.send_message(chat_id, text, **options)
+        )
 
     def run(self, *, poll_interval: float = 1.0, update_limit: int = 100) -> None:
         self._run(self._webot.start(
@@ -263,4 +330,3 @@ class Bot:
 
     def stop(self) -> None:
         self._webot._running = False
-
