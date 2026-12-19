@@ -1222,6 +1222,7 @@ struct ConversationEntry {
     chat_id: String,
     user_id: Option<String>,
     kind: String,
+    deadline: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -1231,12 +1232,53 @@ struct ConversationState {
     by_chat: std::collections::HashMap<String, Vec<u64>>,
 }
 
-/// Native bounded waiter index. Python retains Futures and user predicates.
 #[pyclass]
 struct NativeConversationRegistry {
     capacity: usize,
     next_id: std::sync::atomic::AtomicU64,
     state: std::sync::Mutex<ConversationState>,
+}
+
+impl NativeConversationRegistry {
+    fn deadline_from_seconds(seconds: f64) -> PyResult<Instant> {
+        if !seconds.is_finite() || seconds <= 0.0 {
+            return Err(PyValueError::new_err("timeout_seconds must be finite and greater than zero"));
+        }
+        let duration = Duration::try_from_secs_f64(seconds)
+            .map_err(|_| PyValueError::new_err("timeout_seconds is outside the supported range"))?;
+        Instant::now().checked_add(duration)
+            .ok_or_else(|| PyValueError::new_err("timeout_seconds exceeds the supported deadline range"))
+    }
+
+    fn remove_locked(state: &mut ConversationState, waiter_id: u64) -> bool {
+        let Some(entry) = state.by_id.remove(&waiter_id) else {
+            return false;
+        };
+        let key = (entry.chat_id.clone(), entry.user_id.clone(), entry.kind.clone());
+        let remove_key = if let Some(ids) = state.by_key.get_mut(&key) {
+            if let Some(position) = ids.iter().position(|id| *id == waiter_id) {
+                ids.remove(position);
+            }
+            ids.is_empty()
+        } else {
+            false
+        };
+        if remove_key {
+            state.by_key.remove(&key);
+        }
+        let remove_chat = if let Some(ids) = state.by_chat.get_mut(&entry.chat_id) {
+            if let Some(position) = ids.iter().position(|id| *id == waiter_id) {
+                ids.remove(position);
+            }
+            ids.is_empty()
+        } else {
+            false
+        };
+        if remove_chat {
+            state.by_chat.remove(&entry.chat_id);
+        }
+        true
+    }
 }
 
 #[pymethods]
@@ -1254,13 +1296,21 @@ impl NativeConversationRegistry {
         })
     }
 
-    fn register(&self, chat_id: String, user_id: Option<String>, kind: String) -> PyResult<u64> {
+    #[pyo3(signature = (chat_id, user_id, kind, timeout_seconds=None))]
+    fn register(
+        &self,
+        chat_id: String,
+        user_id: Option<String>,
+        kind: String,
+        timeout_seconds: Option<f64>,
+    ) -> PyResult<u64> {
         if chat_id.is_empty() {
             return Err(PyValueError::new_err("chat_id must not be empty"));
         }
         if !matches!(kind.as_str(), "message" | "callback") {
             return Err(PyValueError::new_err("conversation kind must be message or callback"));
         }
+        let deadline = timeout_seconds.map(Self::deadline_from_seconds).transpose()?;
         let mut state = self.state.lock().map_err(|_| {
             PyRuntimeError::new_err("conversation registry lock is poisoned")
         })?;
@@ -1274,51 +1324,62 @@ impl NativeConversationRegistry {
             Ordering::Relaxed,
             Ordering::Relaxed,
             |current| current.checked_add(1),
-        ).map_err(|_| {
-            PyRuntimeError::new_err("conversation waiter identifier space exhausted")
-        })?;
+        ).map_err(|_| PyRuntimeError::new_err("conversation waiter identifier space exhausted"))?;
         let key = (chat_id.clone(), user_id.clone(), kind.clone());
         state.by_key.entry(key).or_default().push(id);
         state.by_chat.entry(chat_id.clone()).or_default().push(id);
-        state.by_id.insert(id, ConversationEntry { chat_id, user_id, kind });
+        state.by_id.insert(id, ConversationEntry {
+            chat_id, user_id, kind,
+            deadline,
+        });
         Ok(id)
+    }
+
+    fn set_deadline(&self, waiter_id: u64, timeout_seconds: Option<f64>) -> PyResult<bool> {
+        let deadline = timeout_seconds.map(Self::deadline_from_seconds).transpose()?;
+        let mut state = self.state.lock().map_err(|_| {
+            PyRuntimeError::new_err("conversation registry lock is poisoned")
+        })?;
+        let Some(entry) = state.by_id.get_mut(&waiter_id) else {
+            return Ok(false);
+        };
+        entry.deadline = deadline;
+        Ok(true)
+    }
+
+    fn remaining_time(&self, waiter_id: u64) -> PyResult<Option<f64>> {
+        let state = self.state.lock().map_err(|_| {
+            PyRuntimeError::new_err("conversation registry lock is poisoned")
+        })?;
+        let Some(entry) = state.by_id.get(&waiter_id) else {
+            return Ok(None);
+        };
+        Ok(entry.deadline.map(|deadline| {
+            deadline.saturating_duration_since(Instant::now()).as_secs_f64()
+        }))
+    }
+
+    fn expire_due(&self) -> PyResult<Vec<u64>> {
+        let mut state = self.state.lock().map_err(|_| {
+            PyRuntimeError::new_err("conversation registry lock is poisoned")
+        })?;
+        let now = Instant::now();
+        let expired: Vec<u64> = state.by_id.iter()
+            .filter_map(|(id, entry)| entry.deadline.filter(|deadline| *deadline <= now).map(|_| *id))
+            .collect();
+        for id in &expired {
+            Self::remove_locked(&mut state, *id);
+        }
+        Ok(expired)
     }
 
     fn remove(&self, waiter_id: u64) -> PyResult<bool> {
         let mut state = self.state.lock().map_err(|_| {
             PyRuntimeError::new_err("conversation registry lock is poisoned")
         })?;
-        let Some(entry) = state.by_id.remove(&waiter_id) else {
-            return Ok(false);
-        };
-        let chat_id = entry.chat_id.clone();
-        let key = (entry.chat_id, entry.user_id, entry.kind);
-        let remove_bucket = if let Some(ids) = state.by_key.get_mut(&key) {
-            if let Some(position) = ids.iter().position(|id| *id == waiter_id) {
-                ids.remove(position);
-            }
-            ids.is_empty()
-        } else {
-            false
-        };
-        if remove_bucket {
-            state.by_key.remove(&key);
-        }
-        let remove_chat_bucket = if let Some(ids) = state.by_chat.get_mut(&chat_id) {
-            if let Some(position) = ids.iter().position(|id| *id == waiter_id) {
-                ids.remove(position);
-            }
-            ids.is_empty()
-        } else {
-            false
-        };
-        if remove_chat_bucket {
-            state.by_chat.remove(&chat_id);
-        }
-        Ok(true)
+        Ok(Self::remove_locked(&mut state, waiter_id))
     }
 
-    /// Remove all waiters for a chat, optionally restricted to one user.
     fn remove_chat(&self, chat_id: &str, user_id: Option<&str>) -> PyResult<Vec<u64>> {
         let mut state = self.state.lock().map_err(|_| {
             PyRuntimeError::new_err("conversation registry lock is poisoned")
@@ -1330,35 +1391,11 @@ impl NativeConversationRegistry {
             })
         }).collect();
         for id in &removed {
-            if let Some(entry) = state.by_id.remove(id) {
-                let key = (entry.chat_id.clone(), entry.user_id.clone(), entry.kind.clone());
-                let remove_bucket = if let Some(bucket) = state.by_key.get_mut(&key) {
-                    if let Some(position) = bucket.iter().position(|candidate| candidate == id) {
-                        bucket.remove(position);
-                    }
-                    bucket.is_empty()
-                } else {
-                    false
-                };
-                if remove_bucket {
-                    state.by_key.remove(&key);
-                }
-            }
-        }
-        let removed_set: std::collections::HashSet<u64> = removed.iter().copied().collect();
-        let remove_chat_bucket = if let Some(chat_ids) = state.by_chat.get_mut(chat_id) {
-            chat_ids.retain(|id| !removed_set.contains(id));
-            chat_ids.is_empty()
-        } else {
-            false
-        };
-        if remove_chat_bucket {
-            state.by_chat.remove(chat_id);
+            Self::remove_locked(&mut state, *id);
         }
         Ok(removed)
     }
 
-    /// Remove every waiter and return its identifier.
     fn clear(&self) -> PyResult<Vec<u64>> {
         let mut state = self.state.lock().map_err(|_| {
             PyRuntimeError::new_err("conversation registry lock is poisoned")
@@ -1377,11 +1414,19 @@ impl NativeConversationRegistry {
         let mut result = Vec::new();
         if let Some(user_id) = user_id {
             if let Some(ids) = state.by_key.get(&(chat_id.to_owned(), Some(user_id.to_owned()), kind.to_owned())) {
-                result.extend_from_slice(ids);
+                result.extend(ids.iter().filter(|id| {
+                    state.by_id.get(id).is_some_and(|entry| {
+                        entry.deadline.is_none_or(|deadline| deadline > Instant::now())
+                    })
+                }).copied());
             }
         }
         if let Some(ids) = state.by_key.get(&(chat_id.to_owned(), None, kind.to_owned())) {
-            result.extend_from_slice(ids);
+            result.extend(ids.iter().filter(|id| {
+                state.by_id.get(id).is_some_and(|entry| {
+                    entry.deadline.is_none_or(|deadline| deadline > Instant::now())
+                })
+            }).copied());
         }
         Ok(result)
     }

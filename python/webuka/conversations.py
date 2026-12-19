@@ -73,15 +73,27 @@ class ConversationManager:
     async def _wait(self, waiter, timeout):
         try:
             _validate_timeout(timeout)
+            self._native.set_deadline(
+                waiter.native_id, None if timeout is None else float(timeout)
+            )
             if timeout is None:
                 return await waiter.future
-            return await asyncio.wait_for(waiter.future, timeout)
+            remaining = self._native.remaining_time(waiter.native_id)
+            if remaining is None:
+                if waiter.future.cancelled():
+                    raise asyncio.CancelledError
+                raise asyncio.TimeoutError
+            return await asyncio.wait_for(waiter.future, remaining)
         finally:
             self._remove(waiter)
             if not waiter.future.done():
                 waiter.future.cancel()
 
     def _resolve(self, kind, chat_id, user_id, value):
+        for expired_id in self._native.expire_due():
+            expired = self._waiters.pop(expired_id, None)
+            if expired is not None and not expired.future.done():
+                expired.future.set_exception(asyncio.TimeoutError())
         candidate_ids = self._native.candidates(
             str(chat_id), None if user_id is None else str(user_id), kind
         )

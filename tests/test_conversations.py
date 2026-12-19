@@ -295,3 +295,66 @@ def test_cancel_and_clear_use_native_bulk_removal():
         assert third.future.cancelled()
         assert manager._pending_count == 0
     asyncio.run(run())
+
+
+def test_native_registry_deadline_expiration_removes_all_indexes():
+    import time
+    from webuka._native import NativeConversationRegistry
+
+    registry = NativeConversationRegistry(5)
+    waiter_id = registry.register("chat", "user", "message", 0.01)
+    assert registry.remaining_time(waiter_id) is not None
+    time.sleep(0.03)
+    assert registry.expire_due() == [waiter_id]
+    assert registry.remaining_time(waiter_id) is None
+    assert registry.candidates("chat", "user", "message") == []
+    assert len(registry) == 0
+    assert registry.remaining_capacity == 5
+
+
+def test_native_registry_deadline_can_be_set_and_cleared():
+    from webuka._native import NativeConversationRegistry
+
+    registry = NativeConversationRegistry(2)
+    waiter_id = registry.register("chat", None, "message")
+    assert registry.remaining_time(waiter_id) is None
+    assert registry.set_deadline(waiter_id, 10.0) is True
+    assert 0 < registry.remaining_time(waiter_id) <= 10.0
+    assert registry.set_deadline(waiter_id, None) is True
+    assert registry.remaining_time(waiter_id) is None
+
+
+def test_native_registry_rejects_invalid_deadlines():
+    from webuka._native import NativeConversationRegistry
+
+    registry = NativeConversationRegistry(2)
+    for invalid in (0, -1, float("nan"), float("inf")):
+        try:
+            registry.register("chat", None, "message", invalid)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("invalid native deadline should be rejected")
+    waiter_id = registry.register("chat", None, "message")
+    for invalid in (0, -1, float("nan"), float("inf")):
+        try:
+            registry.set_deadline(waiter_id, invalid)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("invalid native deadline update should be rejected")
+
+
+def test_wait_for_message_expires_and_cleans_native_waiter():
+    bot = Webot("test-token")
+    async def run():
+        manager = bot.conversations
+        try:
+            await manager.wait_for_message("chat", timeout=0.01)
+        except asyncio.TimeoutError:
+            pass
+        else:
+            raise AssertionError("conversation should time out")
+        assert manager._pending_count == 0
+        assert manager.get_pending_asks() == []
+    asyncio.run(run())
