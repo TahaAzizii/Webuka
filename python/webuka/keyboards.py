@@ -38,6 +38,10 @@ class InlineBuilder:
     def button_simple(id: str, text: str) -> dict[str, Any]:
         return _simple_button(id, text)
 
+    @staticmethod
+    def button_custom(button_type: str, id: str, text: str, **fields: Any) -> dict[str, Any]:
+        return _custom_button(button_type, id, text, **fields)
+
     def row(self, *buttons: dict[str, Any]) -> "InlineBuilder":
         if not buttons:
             raise ValueError("an inline keyboard row must contain at least one button")
@@ -64,6 +68,10 @@ class ChatKeypadBuilder:
     @staticmethod
     def button(id: str, text: str) -> dict[str, Any]:
         return _simple_button(id, text)
+
+    @staticmethod
+    def button_custom(button_type: str, id: str, text: str, **fields: Any) -> dict[str, Any]:
+        return _custom_button(button_type, id, text, **fields)
 
     def row(self, *buttons: dict[str, Any]) -> "ChatKeypadBuilder":
         if not buttons:

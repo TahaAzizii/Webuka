@@ -23,7 +23,8 @@ class _APIProxy:
 
 class Webot:
     def __init__(self, token: str, *, base_url: str = ..., timeout: float = ..., max_concurrent_requests: int = ..., max_requests_per_second: float = ..., max_response_bytes: int = ..., max_upload_bytes: int = ..., max_concurrent_handlers: int = ...) -> None: ...
-    api: _APIProxy\n    middleware: MiddlewareManager
+    api: _APIProxy
+    middleware: MiddlewareManager
     conversations: ConversationManager
     async def wait_for_message(self, chat_id: str, **options: Any) -> Message: ...
     async def ask(self, chat_id: str, text: str, **options: Any) -> Message: ...
