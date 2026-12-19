@@ -315,3 +315,15 @@ def test_webhook_deduplicates_official_inline_messages():
     assert first[0] == 200 and second[0] == 200
     assert b'"duplicate":true' in second[1]
     assert len(seen) == 1
+
+
+
+def test_webhook_rejects_empty_update_type():
+    bot = Webot("test-token")
+    app = bot.webhook_app()
+
+    async def run():
+        return await call_asgi(app, body=b'{"update":{"type":""}}')
+
+    response, _ = asyncio.run(run())
+    assert response == 400
