@@ -628,9 +628,9 @@ class Webot:
         ):
             old_size = len(registry)
             if registry and isinstance(registry[0], dict):
-                registry[:] = [entry for entry in registry if entry.get("function") is not function]
+                registry[:] = [entry for entry in registry if entry.get("function") != function]
             else:
-                registry[:] = [entry for entry in registry if entry is not function]
+                registry[:] = [entry for entry in registry if entry != function]
             removed = removed or len(registry) != old_size
         return removed
 
