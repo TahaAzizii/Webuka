@@ -27,6 +27,9 @@ def test_polling_stages_updates_through_native_fifo_queue(monkeypatch):
         def drain(self, max_items=None):
             return self.inner.drain(max_items)
 
+        def drain_grouped(self):
+            return self.inner.drain_grouped()
+
     monkeypatch.setattr(webuka, "NativeUpdateQueue", ObservedQueue)
     bot = webuka.Webot("test-token")
     received = []
