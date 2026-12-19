@@ -1,0 +1,85 @@
+"""Explicit, lifecycle-managed plugin registration for Webot."""
+from __future__ import annotations
+
+import importlib
+import inspect
+from typing import Any
+
+
+class PluginManager:
+    __slots__ = ("bot", "_plugins", "_active")
+
+    def __init__(self, bot: Any) -> None:
+        self.bot = bot
+        self._plugins: dict[str, Any] = {}
+        self._active: set[str] = set()
+
+    @staticmethod
+    def _plugin_name(plugin: Any) -> str:
+        name = getattr(plugin, "name", None) or getattr(plugin, "__name__", None)
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("plugin must expose a non-empty name or module __name__")
+        return name
+
+    async def load(self, plugin: Any, *, name: str | None = None) -> str:
+        if isinstance(plugin, str):
+            # Importing a plugin executes its module code; only load trusted modules.
+            plugin = importlib.import_module(plugin)
+        plugin_name = name or self._plugin_name(plugin)
+        if plugin_name in self._plugins:
+            raise ValueError(f"plugin '{plugin_name}' is already loaded")
+        setup = getattr(plugin, "setup", None)
+        if setup is not None and not callable(setup):
+            raise TypeError(f"plugin '{plugin_name}' setup attribute must be callable")
+        self._plugins[plugin_name] = plugin
+        if self.bot.is_running:
+            try:
+                if setup is not None:
+                    await self.bot._invoke(setup, self.bot)
+                self._active.add(plugin_name)
+            except Exception:
+                self._plugins.pop(plugin_name, None)
+                raise
+        return plugin_name
+
+    async def unload(self, name: str) -> bool:
+        plugin = self._plugins.get(name)
+        if plugin is None:
+            return False
+        if name in self._active:
+            shutdown = getattr(plugin, "shutdown", None)
+            if shutdown is not None:
+                if not callable(shutdown):
+                    raise TypeError(f"plugin '{name}' shutdown attribute must be callable")
+                await self.bot._invoke(shutdown, self.bot)
+            self._active.discard(name)
+        self._plugins.pop(name, None)
+        return True
+
+    async def setup_all(self) -> None:
+        for name, plugin in tuple(self._plugins.items()):
+            if name in self._active:
+                continue
+            setup = getattr(plugin, "setup", None)
+            if setup is not None:
+                if not callable(setup):
+                    raise TypeError(f"plugin '{name}' setup attribute must be callable")
+                await self.bot._invoke(setup, self.bot)
+            self._active.add(name)
+
+    async def shutdown_all(self) -> None:
+        for name, plugin in reversed(tuple(self._plugins.items())):
+            if name not in self._active:
+                continue
+            shutdown = getattr(plugin, "shutdown", None)
+            if shutdown is not None:
+                if not callable(shutdown):
+                    raise TypeError(f"plugin '{name}' shutdown attribute must be callable")
+                await self.bot._invoke(shutdown, self.bot)
+            self._active.discard(name)
+
+    def list_plugins(self) -> list[str]:
+        return list(self._plugins)
+
+    def is_active(self, name: str) -> bool:
+        return name in self._active

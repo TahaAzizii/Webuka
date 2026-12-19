@@ -1,0 +1,42 @@
+import asyncio
+
+from webuka import Webot
+
+
+def test_plugin_setup_and_shutdown_lifecycle():
+    bot = Webot("test-token")
+    calls = []
+    class ExamplePlugin:
+        name = "example"
+        async def setup(self, instance):
+            calls.append(("setup", instance is bot))
+        async def shutdown(self, instance):
+            calls.append(("shutdown", instance is bot))
+
+    async def run():
+        assert await bot.load_plugin(ExamplePlugin()) == "example"
+        assert bot.get_plugins() == ["example"]
+        assert not bot.plugins.is_active("example")
+        await bot.plugins.setup_all()
+        assert bot.plugins.is_active("example")
+        await bot.plugins.shutdown_all()
+        assert not bot.plugins.is_active("example")
+        assert await bot.unload_plugin("example")
+        assert not await bot.unload_plugin("example")
+    asyncio.run(run())
+    assert calls == [("setup", True), ("shutdown", True)]
+
+
+def test_duplicate_plugin_names_are_rejected():
+    bot = Webot("test-token")
+    class Plugin:
+        name = "same"
+    async def run():
+        await bot.load_plugin(Plugin())
+        try:
+            await bot.load_plugin(Plugin())
+        except ValueError as exc:
+            assert "already loaded" in str(exc)
+        else:
+            raise AssertionError("duplicate plugin should be rejected")
+    asyncio.run(run())

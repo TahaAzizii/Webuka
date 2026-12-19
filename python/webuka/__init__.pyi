@@ -7,6 +7,7 @@ from .router import Router
 from .middleware import MiddlewareManager, MiddlewarePriority
 from .conversations import Conversation, ConversationManager
 from .webhook import WebhookApp
+from .plugins import PluginManager
 from .sync import Bot as Bot
 from . import filters
 
@@ -25,6 +26,10 @@ class _APIProxy:
 class Webot:
     def __init__(self, token: str, *, base_url: str = ..., timeout: float = ..., max_concurrent_requests: int = ..., max_requests_per_second: float = ..., max_response_bytes: int = ..., max_upload_bytes: int = ..., max_concurrent_handlers: int = ...) -> None: ...
     api: _APIProxy
+    plugins: PluginManager
+    async def load_plugin(self, plugin: Any, *, name: str | None = ...) -> str: ...
+    async def unload_plugin(self, name: str) -> bool: ...
+    def get_plugins(self) -> list[str]: ...
     def webhook_app(self, *, path: str = ..., secret_token: str | None = ..., max_body_bytes: int = ..., max_concurrent_updates: int = ..., deduplicate_updates: int = ...) -> WebhookApp: ...
     middleware: MiddlewareManager
     conversations: ConversationManager

@@ -20,6 +20,7 @@ from .router import Router
 from .middleware import MiddlewareManager, MiddlewarePriority
 from .conversations import Conversation, ConversationManager
 from .webhook import WebhookApp
+from .plugins import PluginManager
 from . import filters
 from .errors import (
     APIError,
@@ -109,6 +110,7 @@ class Webot:
         self.middleware = MiddlewareManager()
         self._routers: list[Router] = []
         self.conversations = ConversationManager(self)
+        self.plugins = PluginManager(self)
         self._running = False
         self._created_at = time.monotonic()
         self._started_at: float | None = None
@@ -598,6 +600,15 @@ class Webot:
     def on_update(self, event_type: Any = None):
         return self.on_event(event_type)
 
+    async def load_plugin(self, plugin: Any, *, name: str | None = None) -> str:
+        return await self.plugins.load(plugin, name=name)
+
+    async def unload_plugin(self, name: str) -> bool:
+        return await self.plugins.unload(name)
+
+    def get_plugins(self) -> list[str]:
+        return self.plugins.list_plugins()
+
     def webhook_app(
         self, *, path: str = "/webhook", secret_token: str | None = None,
         max_body_bytes: int = 1024 * 1024, max_concurrent_updates: int = 32,
@@ -738,6 +749,7 @@ class Webot:
         self._running = True
         self._started_at = time.monotonic()
         try:
+            await self.plugins.setup_all()
             for handler in tuple(self._startup_handlers):
                 await self._invoke(handler)
             self._ready_event.set()
@@ -768,6 +780,7 @@ class Webot:
                 await asyncio.gather(*pending_tasks, return_exceptions=True)
             for handler in tuple(self._shutdown_handlers):
                 await self._invoke(handler)
+            await self.plugins.shutdown_all()
 
     async def stop(self) -> None:
         """Request a graceful stop after the current update batch finishes."""
@@ -802,5 +815,5 @@ from .sync import Bot
 __all__ = [
     "APIError", "Bot", "ChatKeypadBuilder", "CapacityError", "HTTPError", "NativeClient",
     "ProtocolError", "ResponseLimitError", "Robot", "TransportError",
-    "InlineBuilder", "InlineMessage", "Message", "Webot", "WebukaError", "Router", "MiddlewareManager", "MiddlewarePriority", "Conversation", "ConversationManager", "WebhookApp", "__version__", "filters", "version",
+    "InlineBuilder", "InlineMessage", "Message", "Webot", "WebukaError", "Router", "MiddlewareManager", "MiddlewarePriority", "Conversation", "ConversationManager", "WebhookApp", "PluginManager", "__version__", "filters", "version",
 ]

@@ -149,6 +149,15 @@ async def filtered(bot, message):
 
 Filter composition supports both regular and async predicates.
 
+## Plugins
+
+```python
+await bot.load_plugin("my_project.plugins.analytics")
+print(bot.get_plugins())
+```
+
+Plugins are loaded only when explicitly requested. Importing a plugin executes its Python module, so only load code you trust. Webuka runs plugin setup on startup and shutdown in reverse load order.
+
 ## Webhooks (ASGI)
 
 ```python
