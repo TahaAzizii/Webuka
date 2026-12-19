@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import math
+import mimetypes
 from typing import Any
 
 from ._native import NativeClient, version
@@ -44,6 +45,7 @@ class Webot:
         max_concurrent_requests: int = 16,
         max_requests_per_second: float = 0,
         max_response_bytes: int = 4 * 1024 * 1024,
+        max_upload_bytes: int = 50 * 1024 * 1024,
         max_concurrent_handlers: int = 32,
     ) -> None:
         if not math.isfinite(timeout) or timeout <= 0:
@@ -59,6 +61,8 @@ class Webot:
             raise ValueError(
                 "max_requests_per_second must be zero or between 1/day and 1,000,000/second"
             )
+        if max_upload_bytes < 1:
+            raise ValueError("max_upload_bytes must be at least one")
         if max_response_bytes < 1:
             raise ValueError("max_response_bytes must be at least one")
         if max_concurrent_handlers < 1 or max_concurrent_handlers > 4096:
@@ -86,6 +90,7 @@ class Webot:
             max_concurrent_requests=max_concurrent_requests,
             max_requests_per_second=max_requests_per_second,
             max_response_bytes=max_response_bytes,
+            max_upload_bytes=max_upload_bytes,
         )
 
     async def api_call(self, method: str, **params: Any) -> dict[str, Any]:
@@ -189,6 +194,85 @@ class Webot:
         return await self.api_call(
             "editChatKeypad", chat_id=chat_id, chat_keypad=chat_keypad
         )
+
+    async def request_send_file(self, media_type: str = "File") -> dict[str, Any]:
+        allowed = {"File", "Image", "Voice", "Music", "Gif", "Video"}
+        if media_type not in allowed:
+            raise ValueError(f"media_type must be one of: {', '.join(sorted(allowed))}")
+        return await self.api_call("requestSendFile", type=media_type)
+
+    async def upload_media_file(
+        self, upload_url: str, path: str, *, file_name: str | None = None,
+        content_type: str | None = None,
+    ) -> dict[str, Any]:
+        mime = content_type or mimetypes.guess_type(str(path))[0] or "application/octet-stream"
+        try:
+            return await self._client.upload_file(upload_url, str(path), file_name, mime)
+        except RuntimeError as exc:
+            raise translate_native_error(exc) from exc
+
+    async def send_media(
+        self, chat_id: str, path: str, *, media_type: str = "File",
+        text: str | None = None, file_name: str | None = None,
+        content_type: str | None = None, **options: Any,
+    ) -> dict[str, Any]:
+        requested = await self.request_send_file(media_type)
+        data = requested.get("data", requested)
+        upload_url = data.get("upload_url") if isinstance(data, dict) else None
+        if not isinstance(upload_url, str) or not upload_url:
+            raise ProtocolError("requestSendFile response did not contain data.upload_url")
+        uploaded = await self.upload_media_file(
+            upload_url, path, file_name=file_name, content_type=content_type
+        )
+        uploaded_data = uploaded.get("data", uploaded)
+        file_id = uploaded_data.get("file_id") if isinstance(uploaded_data, dict) else None
+        if not isinstance(file_id, str) or not file_id:
+            raise ProtocolError("Upload response did not contain file_id")
+        if text is not None:
+            options["text"] = text
+        return await self.send_file(chat_id, file_id, type=media_type, **options)
+
+    async def send_image(self, chat_id: str, path: str, **options: Any) -> dict[str, Any]:
+        return await self.send_media(chat_id, path, media_type="Image", **options)
+
+    async def send_photo(self, chat_id: str, path: str, **options: Any) -> dict[str, Any]:
+        return await self.send_image(chat_id, path, **options)
+
+    async def send_video(self, chat_id: str, path: str, **options: Any) -> dict[str, Any]:
+        return await self.send_media(chat_id, path, media_type="Video", **options)
+
+    async def send_document(self, chat_id: str, path: str, **options: Any) -> dict[str, Any]:
+        return await self.send_media(chat_id, path, media_type="File", **options)
+
+    async def send_music(self, chat_id: str, path: str, **options: Any) -> dict[str, Any]:
+        return await self.send_media(chat_id, path, media_type="Music", **options)
+
+    async def send_voice(self, chat_id: str, path: str, **options: Any) -> dict[str, Any]:
+        return await self.send_media(chat_id, path, media_type="Voice", **options)
+
+    async def send_gif(self, chat_id: str, path: str, **options: Any) -> dict[str, Any]:
+        return await self.send_media(chat_id, path, media_type="Gif", **options)
+
+    async def download(self, file_id: str, save_as: str, *, max_bytes: int | None = None) -> str:
+        result = await self.get_file(file_id)
+        data = result.get("data", result)
+        file_info = data.get("file", {}) if isinstance(data, dict) else {}
+        download_url = (data.get("download_url") or file_info.get("download_url")) if isinstance(data, dict) else None
+        if not isinstance(download_url, str) or not download_url:
+            raise ProtocolError("getFile response did not contain a download_url")
+        try:
+            return await self._client.download_file(download_url, str(save_as), max_bytes)
+        except RuntimeError as exc:
+            raise translate_native_error(exc) from exc
+
+    async def get_url_file(self, file_id: str) -> str:
+        result = await self.get_file(file_id)
+        data = result.get("data", result)
+        file_info = data.get("file", {}) if isinstance(data, dict) else {}
+        url = (data.get("download_url") or file_info.get("download_url")) if isinstance(data, dict) else None
+        if not isinstance(url, str) or not url:
+            raise ProtocolError("getFile response did not contain a download_url")
+        return url
 
     async def get_file(self, file_id: str) -> dict[str, Any]:
         return await self.api_call("getFile", file_id=file_id)

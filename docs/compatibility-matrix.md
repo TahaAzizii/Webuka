@@ -50,11 +50,11 @@ This is the migration checklist. Status: [x] implemented with focused tests; [~]
 
 ## Files and media
 
-- [ ] requestSendFile upload handshake
-- [ ] Upload streaming without reading whole files into RAM
+- [~] requestSendFile upload handshake and file_id extraction
+- [~] Rust multipart upload streaming with bounded file-size admission
 - [ ] sendFile and media-specific convenience methods
 - [ ] File IDs and getFile/download URL helpers
-- [ ] Images, videos, documents, audio, voice, music, GIF and stickers
+- [~] Image, video, document, audio, voice, music and GIF convenience methods; stickers remain
 - [ ] File metadata, size limits and MIME validation
 - [ ] Async file I/O and bounded upload concurrency
 
