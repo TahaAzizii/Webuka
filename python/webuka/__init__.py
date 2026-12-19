@@ -509,26 +509,28 @@ class Webot:
     async def send_gif(self, chat_id: str, path: str, **options: Any) -> dict[str, Any]:
         return await self.send_media(chat_id, path, media_type="Gif", **options)
 
-    async def download(self, file_id: str, save_as: str, *, max_bytes: int | None = None) -> str:
-        result = await self.get_file(file_id)
-        data = result.get("data", result)
-        file_info = data.get("file", {}) if isinstance(data, dict) else {}
-        download_url = (data.get("download_url") or file_info.get("download_url")) if isinstance(data, dict) else None
-        if not isinstance(download_url, str) or not download_url:
+    @staticmethod
+    def _extract_download_url(result: Any) -> str:
+        data = result.get("data", result) if isinstance(result, dict) else None
+        if not isinstance(data, dict):
+            raise ProtocolError("getFile response data must be an object")
+        file_info = data.get("file") or {}
+        if not isinstance(file_info, dict):
+            raise ProtocolError("getFile response data.file must be an object")
+        url = data.get("download_url") or file_info.get("download_url")
+        if not isinstance(url, str) or not url:
             raise ProtocolError("getFile response did not contain a download_url")
+        return url
+
+    async def download(self, file_id: str, save_as: str, *, max_bytes: int | None = None) -> str:
+        download_url = self._extract_download_url(await self.get_file(file_id))
         try:
             return await self._client.download_file(download_url, str(save_as), max_bytes)
         except RuntimeError as exc:
             raise translate_native_error(exc) from exc
 
     async def get_url_file(self, file_id: str) -> str:
-        result = await self.get_file(file_id)
-        data = result.get("data", result)
-        file_info = data.get("file", {}) if isinstance(data, dict) else {}
-        url = (data.get("download_url") or file_info.get("download_url")) if isinstance(data, dict) else None
-        if not isinstance(url, str) or not url:
-            raise ProtocolError("getFile response did not contain a download_url")
-        return url
+        return self._extract_download_url(await self.get_file(file_id))
 
     async def get_file(self, file_id: str) -> dict[str, Any]:
         return await self.api_call("getFile", file_id=file_id)
