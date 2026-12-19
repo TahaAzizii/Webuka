@@ -85,7 +85,7 @@ class ConversationManager:
                     if not waiter.future.done():
                         waiter.future.set_exception(exc)
                     self._remove(waiter)
-                    return False
+                    continue
                 if matched:
                     if not waiter.future.done():
                         waiter.future.set_result(value)
