@@ -46,6 +46,8 @@ class InlineBuilder:
     def button_open_chat(
         id: str, text: str, object_guid: str, object_type: str = "User"
     ) -> dict[str, Any]:
+        if not isinstance(object_guid, str) or not object_guid.strip():
+            raise ValueError("object_guid must be a non-empty string")
         return _custom_button(
             "Link", id, text,
             button_link={
@@ -61,14 +63,15 @@ class InlineBuilder:
     def button_join_channel(
         id: str, text: str, username: str, ask_join: bool = False
     ) -> dict[str, Any]:
-        if not isinstance(username, str) or not username.strip("@"):
+        username = username.strip().lstrip("@") if isinstance(username, str) else ""
+        if not username:
             raise ValueError("username must be a non-empty channel username")
         return _custom_button(
             "Link", id, text,
             button_link={
                 "type": "joinchannel",
                 "joinchannel_data": {
-                    "username": username.lstrip("@"),
+                    "username": username,
                     "ask_join": bool(ask_join),
                 },
             },
