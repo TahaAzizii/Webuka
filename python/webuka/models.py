@@ -186,7 +186,7 @@ class Message:
 
     @property
     def has_link(self) -> bool:
-        return bool(re.search(r"(?:https?://|www\\.)\\S+", self.text, flags=re.IGNORECASE))
+        return bool(re.search(r"(?:https?://|www\.)\S+", self.text, flags=re.IGNORECASE))
 
     @property
     def is_formatted(self) -> bool:
