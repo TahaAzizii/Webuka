@@ -999,16 +999,24 @@ class Webot:
                 await self._report_handler_error(exc)
         await self._dispatch_routers(update)
 
-    async def start(self, *, poll_interval: float = 1.0, update_limit: int = 100) -> None:
-        """Run bounded polling until stop() is called."""
+    async def start(
+        self, *, poll_interval: float = 1.0, update_limit: int = 100,
+        retry_initial_delay: float = 0.5, retry_max_delay: float = 30.0,
+    ) -> None:
+        """Poll updates with bounded exponential retry for transient network failures."""
         if not math.isfinite(poll_interval) or poll_interval <= 0:
             raise ValueError("poll_interval must be a finite number greater than zero")
         if not 1 <= update_limit <= 100:
             raise ValueError("update_limit must be between 1 and 100")
+        if not math.isfinite(retry_initial_delay) or retry_initial_delay <= 0:
+            raise ValueError("retry_initial_delay must be a finite number greater than zero")
+        if not math.isfinite(retry_max_delay) or retry_max_delay < retry_initial_delay:
+            raise ValueError("retry_max_delay must be finite and at least retry_initial_delay")
         if self._running:
             raise RuntimeError("This Webot instance is already running")
         self._running = True
         self._started_at = time.monotonic()
+        retry_delay = retry_initial_delay
         try:
             if self.persist_offset and self._offset_id is None:
                 await self.load_offset_id()
@@ -1018,7 +1026,20 @@ class Webot:
             self._ready_event.set()
             semaphore = asyncio.Semaphore(self.max_concurrent_handlers)
             while self._running:
-                response = await self.get_updates(offset_id=self._offset_id, limit=update_limit)
+                try:
+                    response = await self.get_updates(offset_id=self._offset_id, limit=update_limit)
+                except (TransportError, HTTPError) as exc:
+                    retryable = isinstance(exc, TransportError) or (
+                        isinstance(exc, HTTPError)
+                        and exc.status_code is not None
+                        and (exc.status_code in {408, 425, 429} or exc.status_code >= 500)
+                    )
+                    if not retryable:
+                        raise
+                    await asyncio.sleep(retry_delay)
+                    retry_delay = min(retry_delay * 2, retry_max_delay)
+                    continue
+                retry_delay = retry_initial_delay
                 data = response.get("data", response)
                 updates = data.get("updates", []) if isinstance(data, dict) else []
                 if not isinstance(updates, list):
