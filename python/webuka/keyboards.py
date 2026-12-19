@@ -42,6 +42,95 @@ class InlineBuilder:
     def button_custom(button_type: str, button_id: str, text: str, **fields: Any) -> dict[str, Any]:
         return _custom_button(button_type, button_id, text, **fields)
 
+
+    @staticmethod
+    def button_open_chat(id: str, text: str, **fields: Any) -> dict[str, Any]:
+        return _custom_button("OpenChat", id, text, **fields)
+
+    @staticmethod
+    def button_join_channel(id: str, text: str, **fields: Any) -> dict[str, Any]:
+        return _custom_button("JoinChannel", id, text, **fields)
+
+    @staticmethod
+    def button_url_link(id: str, text: str, **fields: Any) -> dict[str, Any]:
+        return _custom_button("Link", id, text, **fields)
+
+    button_link = button_url_link
+
+    @staticmethod
+    def button_payment(id: str, text: str, **fields: Any) -> dict[str, Any]:
+        return _custom_button("Payment", id, text, **fields)
+
+    @staticmethod
+    def button_calendar(id: str, text: str, **fields: Any) -> dict[str, Any]:
+        return _custom_button("Calendar", id, text, **fields)
+
+    @staticmethod
+    def button_number_picker(id: str, text: str, **fields: Any) -> dict[str, Any]:
+        return _custom_button("NumberPicker", id, text, **fields)
+
+    @staticmethod
+    def button_string_picker(id: str, text: str, **fields: Any) -> dict[str, Any]:
+        return _custom_button("StringPicker", id, text, **fields)
+
+    @staticmethod
+    def button_selection(id: str, text: str, **fields: Any) -> dict[str, Any]:
+        return _custom_button("Selection", id, text, **fields)
+
+    button_selection_items = button_selection
+
+    @staticmethod
+    def button_location(id: str, text: str, **fields: Any) -> dict[str, Any]:
+        return _custom_button("Location", id, text, **fields)
+
+    @staticmethod
+    def button_textbox(id: str, text: str, **fields: Any) -> dict[str, Any]:
+        return _custom_button("Textbox", id, text, **fields)
+
+    @staticmethod
+    def button_camera_image(id: str, text: str, **fields: Any) -> dict[str, Any]:
+        return _custom_button("CameraImage", id, text, **fields)
+
+    @staticmethod
+    def button_camera_video(id: str, text: str, **fields: Any) -> dict[str, Any]:
+        return _custom_button("CameraVideo", id, text, **fields)
+
+    @staticmethod
+    def button_gallery_image(id: str, text: str, **fields: Any) -> dict[str, Any]:
+        return _custom_button("GalleryImage", id, text, **fields)
+
+    @staticmethod
+    def button_gallery_video(id: str, text: str, **fields: Any) -> dict[str, Any]:
+        return _custom_button("GalleryVideo", id, text, **fields)
+
+    @staticmethod
+    def button_file(id: str, text: str, **fields: Any) -> dict[str, Any]:
+        return _custom_button("File", id, text, **fields)
+
+    @staticmethod
+    def button_audio(id: str, text: str, **fields: Any) -> dict[str, Any]:
+        return _custom_button("Audio", id, text, **fields)
+
+    @staticmethod
+    def button_record_audio(id: str, text: str, **fields: Any) -> dict[str, Any]:
+        return _custom_button("RecordAudio", id, text, **fields)
+
+    @staticmethod
+    def button_my_phone_number(id: str, text: str, **fields: Any) -> dict[str, Any]:
+        return _custom_button("MyPhoneNumber", id, text, **fields)
+
+    button_ask_my_phone_number = button_my_phone_number
+
+    @staticmethod
+    def button_my_location(id: str, text: str, **fields: Any) -> dict[str, Any]:
+        return _custom_button("MyLocation", id, text, **fields)
+
+    button_ask_location = button_my_location
+
+    @staticmethod
+    def button_barcode(id: str, text: str, **fields: Any) -> dict[str, Any]:
+        return _custom_button("Barcode", id, text, **fields)
+
     def row(self, *buttons: dict[str, Any]) -> "InlineBuilder":
         if not buttons:
             raise ValueError("an inline keyboard row must contain at least one button")
