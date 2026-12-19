@@ -16,6 +16,7 @@ from .models import InlineMessage, Message
 from .keyboards import ChatKeypadBuilder, InlineBuilder
 from .router import Router
 from .middleware import MiddlewareManager, MiddlewarePriority
+from .conversations import Conversation, ConversationManager
 from . import filters
 from .errors import (
     APIError,
@@ -74,6 +75,7 @@ class Webot:
         self._event_handlers: list[dict[str, Any]] = []
         self.middleware = MiddlewareManager()
         self._routers: list[Router] = []
+        self.conversations = ConversationManager(self)
         self._running = False
         self._offset_id: str | None = None
 
@@ -295,6 +297,33 @@ class Webot:
         for router in tuple(self._routers):
             await router.dispatch(self, update)
 
+    async def wait_for_message(self, chat_id: str, **options: Any):
+        return await self.conversations.wait_for_message(chat_id, **options)
+
+    async def ask(self, chat_id: str, text: str, **options: Any):
+        return await self.conversations.ask(chat_id, text, **options)
+
+    async def ask_choice(self, chat_id: str, text: str, choices: list[str], **options: Any):
+        return await self.conversations.ask_choice(chat_id, text, choices, **options)
+
+    async def ask_confirm(self, chat_id: str, text: str, **options: Any):
+        return await self.conversations.ask_confirm(chat_id, text, **options)
+
+    async def wait_for_callback(self, chat_id: str, **options: Any):
+        return await self.conversations.wait_for_callback(chat_id, **options)
+
+    def cancel_ask(self, chat_id: str, **options: Any) -> int:
+        return self.conversations.cancel_ask(chat_id, **options)
+
+    def get_pending_asks(self) -> list[dict[str, Any]]:
+        return self.conversations.get_pending_asks()
+
+    def clear_pending_asks(self) -> int:
+        return self.conversations.clear_pending_asks()
+
+    def conversation(self, chat_id: str, **options: Any) -> Conversation:
+        return self.conversations.conversation(chat_id, **options)
+
     async def _report_handler_error(self, error: BaseException) -> None:
         if not self._error_handlers:
             raise error
@@ -322,6 +351,7 @@ class Webot:
                         await self._run_registered_handler(entry["function"], inline_message, self, inline_message)
                     except Exception as exc:
                         await self._report_handler_error(exc)
+            self.conversations.resolve_callback(inline_message)
             await self._dispatch_routers(update)
             return
         if update_type not in {"NewMessage", "UpdatedMessage"}:
@@ -343,6 +373,9 @@ class Webot:
             handlers = self._edited_message_handlers
         else:
             return
+
+        if update_type == "NewMessage":
+            self.conversations.resolve_message(message)
 
         for entry in tuple(handlers):
             if entry["commands"] is not None:
