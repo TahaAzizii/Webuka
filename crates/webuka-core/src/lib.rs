@@ -1070,6 +1070,16 @@ fn parse_poll_response<'py>(
             "getUpdates returned an update that is not an object",
         ));
     }
+    if updates.iter().any(|update| {
+        update
+            .get("type")
+            .and_then(Value::as_str)
+            .is_none_or(|update_type| update_type.trim().is_empty())
+    }) {
+        return Err(PyValueError::new_err(
+            "getUpdates returned an update without a non-empty type",
+        ));
+    }
     let next_offset = match payload.get("next_offset_id") {
         None | Some(Value::Null) => None,
         Some(Value::String(value)) => Some(value.clone()),
