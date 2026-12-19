@@ -165,3 +165,66 @@ def test_private_chat_type_includes_rubika_bot_chat_enum():
         "new_message": {"message_id": "m", "sender_id": "u", "text": "hello"},
     })
     assert message.is_private
+
+
+
+def test_membership_helpers_reject_non_string_identifiers():
+    message = Message(None, {
+        "type": "NewMessage",
+        "chat_id": "chat",
+        "new_message": {"message_id": "m", "sender_id": "user", "text": "hi"},
+    })
+
+    async def run():
+        for call in (
+            lambda: message.is_member(chat_id=123),
+            lambda: message.is_member(user_id=123),
+            lambda: message.is_admin(chat_id=123),
+            lambda: message.is_creator(user_id=123),
+        ):
+            try:
+                await call()
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("membership helpers must reject non-string identifiers")
+
+    asyncio.run(run())
+
+
+def test_membership_batch_cancels_sibling_requests_on_failure():
+    message = Message(None, {
+        "type": "NewMessage",
+        "chat_id": "chat",
+        "new_message": {"message_id": "m", "sender_id": "user", "text": "hi"},
+    })
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    class Bot:
+        max_concurrent_requests = 2
+
+        async def get_chat_member(self, *, chat_id, user_id):
+            if chat_id == "bad":
+                await asyncio.sleep(0)
+                raise RuntimeError("membership request failed")
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                cancelled.set()
+                raise
+
+    message.bot = Bot()
+
+    async def run():
+        try:
+            await message.is_member(["bad", "slow"])
+        except RuntimeError as error:
+            assert "membership request failed" in str(error)
+        else:
+            raise AssertionError("membership failure must propagate")
+        assert started.is_set()
+        assert cancelled.is_set()
+
+    asyncio.run(run())
