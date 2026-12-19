@@ -52,6 +52,14 @@ class Router:
     def event(self, event_type=None):
         return self._register("event", event_types=event_type)
 
+    def remove_handler(self, function) -> bool:
+        """Remove a handler registered directly on this router."""
+        original_size = len(self._handlers)
+        self._handlers[:] = [
+            entry for entry in self._handlers if entry["function"] != function
+        ]
+        return len(self._handlers) != original_size
+
     def include_router(self, router: "Router") -> "Router":
         if not isinstance(router, Router):
             raise TypeError("include_router expects a Router instance")
