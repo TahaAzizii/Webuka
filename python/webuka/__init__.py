@@ -981,9 +981,7 @@ class Webot:
 
     def on_event(self, event_type: Any = None):
         """Register a handler for non-message update events."""
-        allowed = None if event_type is None else (
-            {event_type} if isinstance(event_type, str) else set(event_type)
-        )
+        allowed = _normalize_event_types(event_type)
         def decorator(function):
             self._event_handlers.append({"function": function, "event_types": allowed})
             return function
