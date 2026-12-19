@@ -939,10 +939,14 @@ impl NativeRetryPolicy {
     #[new]
     fn new(initial_delay: f64, max_delay: f64) -> PyResult<Self> {
         if !initial_delay.is_finite() || initial_delay <= 0.0 {
-            return Err(PyValueError::new_err("initial_delay must be finite and greater than zero"));
+            return Err(PyValueError::new_err(
+                "initial_delay must be finite and greater than zero",
+            ));
         }
         if !max_delay.is_finite() || max_delay < initial_delay {
-            return Err(PyValueError::new_err("max_delay must be finite and at least initial_delay"));
+            return Err(PyValueError::new_err(
+                "max_delay must be finite and at least initial_delay",
+            ));
         }
         Ok(Self {
             initial_delay,
@@ -965,9 +969,10 @@ impl NativeRetryPolicy {
 
     /// Decide whether a failed read-only polling request is safe to retry.
     fn should_retry(&self, transport_error: bool, status_code: Option<u16>) -> bool {
-        transport_error || status_code.is_some_and(|status| {
-            status == 408 || status == 425 || status == 429 || status >= 500
-        })
+        transport_error
+            || status_code.is_some_and(|status| {
+                status == 408 || status == 425 || status == 429 || status >= 500
+            })
     }
 
     #[getter]
