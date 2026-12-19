@@ -24,6 +24,51 @@ def test_message_command_handler_dispatches_with_args():
     assert seen == [(bot, "/start hello world", ["hello", "world"], "user-1")]
 
 
+def test_command_matching_accepts_leading_whitespace():
+    bot = Webot("test-token")
+    seen = []
+
+    @bot.on_message(commands=["start"])
+    async def handler(instance, message):
+        seen.append(message.args)
+
+    asyncio.run(bot._dispatch_update({
+        "type": "NewMessage",
+        "chat_id": "chat-1",
+        "new_message": {
+            "message_id": "m-1",
+            "sender_id": "user-1",
+            "text": "   /start hello",
+        },
+    }))
+
+    assert seen == [["hello"]]
+
+
+def test_filter_exception_uses_error_handlers_and_keeps_dispatch_alive():
+    bot = Webot("test-token")
+    errors = []
+    seen = []
+    bot.on_error()(lambda instance, error: errors.append(str(error)))
+
+    @bot.on_message(filters=lambda message: (_ for _ in ()).throw(ValueError("bad filter")))
+    async def broken(instance, message):
+        raise AssertionError("handler must not run when its filter fails")
+
+    @bot.on_message()
+    async def healthy(instance, message):
+        seen.append(message.text)
+
+    asyncio.run(bot._dispatch_update({
+        "type": "NewMessage",
+        "chat_id": "chat-1",
+        "new_message": {"message_id": "m-1", "sender_id": "user-1", "text": "hello"},
+    }))
+
+    assert errors == ["bad filter"]
+    assert seen == ["hello"]
+
+
 def test_message_filter_composition():
     bot = Webot("test-token")
     seen = []
