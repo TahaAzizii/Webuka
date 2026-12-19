@@ -67,15 +67,23 @@ class PluginManager:
             self._active.add(name)
 
     async def shutdown_all(self) -> None:
+        first_error: BaseException | None = None
         for name, plugin in reversed(tuple(self._plugins.items())):
             if name not in self._active:
                 continue
-            shutdown = getattr(plugin, "shutdown", None)
-            if shutdown is not None:
-                if not callable(shutdown):
-                    raise TypeError(f"plugin '{name}' shutdown attribute must be callable")
-                await self.bot._invoke(shutdown, self.bot)
-            self._active.discard(name)
+            try:
+                shutdown = getattr(plugin, "shutdown", None)
+                if shutdown is not None:
+                    if not callable(shutdown):
+                        raise TypeError(f"plugin '{name}' shutdown attribute must be callable")
+                    await self.bot._invoke(shutdown, self.bot)
+            except BaseException as exc:
+                if first_error is None:
+                    first_error = exc
+            finally:
+                self._active.discard(name)
+        if first_error is not None:
+            raise first_error
 
     def list_plugins(self) -> list[str]:
         return list(self._plugins)
