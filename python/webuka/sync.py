@@ -195,7 +195,10 @@ class Bot:
             ready = self._loop_ready
         if not ready.wait(timeout=10):
             raise RuntimeError("Webuka Sync event loop did not start within 10 seconds")
-        loop = self._loop
+        with self._loop_lock:
+            if self._closed:
+                raise RuntimeError("Webuka Bot has been closed")
+            loop = self._loop
         if loop is None or loop.is_closed():
             raise RuntimeError("Webuka Sync event loop failed to initialize")
         return loop
