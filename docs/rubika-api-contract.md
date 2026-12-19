@@ -46,3 +46,10 @@ The bot token is embedded in the request path. Therefore:
 ## Source of truth
 
 The official Rubika Bot API reference is the authority for endpoint methods and schemas. The Rubka library documentation and implementation are compatibility references, not authority to assume that every convenience method maps to a supported API method.
+
+
+## Verified webhook envelope and endpoint enum notes
+
+The official receive-update webhook envelope wraps the update object in `{"update": {...}}`. The inline-message endpoint delivers `{"inline_message": {...}}`; Webuka normalizes that envelope to its internal callback dispatch shape. The internal `ReceiveQuery` marker is not an `UpdateEndpointTypeEnum` value.
+
+The documented endpoint types accepted by `updateBotEndpoints` are `ReceiveUpdate`, `ReceiveInlineMessage`, `GetSelectionItem`, and `SearchSelectionItems`. The webhook `secret_token` option is a Webuka/reverse-proxy convention, not a documented Rubika request header.
