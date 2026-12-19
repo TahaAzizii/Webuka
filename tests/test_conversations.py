@@ -77,3 +77,21 @@ def test_conversation_capacity_counter_stays_consistent():
         assert manager._pending_count == 0
         assert manager.get_pending_asks() == []
     asyncio.run(run())
+
+
+def test_predicate_failure_does_not_block_other_conversation_waiters():
+    bot = Webot("test-token")
+    async def run():
+        manager = bot.conversations
+        broken = manager._add("chat", "u", "message", lambda value: 1 / 0)
+        valid = manager._add("chat", None, "message")
+        assert manager._resolve("message", "chat", "u", "answer")
+        try:
+            await broken.future
+        except ZeroDivisionError:
+            pass
+        else:
+            raise AssertionError("broken predicate error must reach its waiter")
+        assert await valid.future == "answer"
+        assert manager._pending_count == 0
+    asyncio.run(run())
