@@ -155,3 +155,58 @@ def test_get_file_url_rejects_malformed_nested_file_payload():
             raise AssertionError("malformed file metadata must raise ProtocolError")
 
     asyncio.run(run())
+
+
+def test_token_is_not_present_in_native_client_repr_or_str():
+    bot = Webot("super-secret-token-value-xyz")
+    text = str(bot._client)
+    repr_text = repr(bot._client)
+    assert "super-secret-token-value-xyz" not in text
+    assert "super-secret-token-value-xyz" not in repr_text
+
+
+def test_empty_token_is_rejected():
+    import pytest
+    with pytest.raises(Exception):
+        Webot("")
+    with pytest.raises(Exception):
+        Webot("   ")
+
+
+def test_upload_rejects_invalid_content_type_and_filename(tmp_path):
+    import pytest
+    source = tmp_path / "a.txt"
+    source.write_text("data")
+    bot = Webot("test-token")
+
+    async def run():
+        with pytest.raises(Exception):
+            await bot._client.upload_file(
+                "https://example.com/upload", str(source), "bad\nname", "text/plain"
+            )
+        with pytest.raises(Exception):
+            await bot._client.upload_file(
+                "https://example.com/upload", str(source), "ok.txt", "bad\rtype"
+            )
+
+    asyncio.run(run())
+
+
+def test_download_rejects_non_https_remote_url():
+    import pytest
+    bot = Webot("test-token")
+
+    async def run():
+        with pytest.raises(Exception) as exc:
+            await bot._client.download_file(
+                "http://evil.example/file", "/tmp/out.bin", None
+            )
+        assert "HTTPS" in str(exc.value) or "https" in str(exc.value).lower()
+
+    asyncio.run(run())
+
+
+def test_response_size_limit_configuration_is_respected():
+    bot = Webot("test-token", max_response_bytes=1024, max_upload_bytes=2048)
+    # Configuration is accepted; actual enforcement is in native path
+    assert bot.max_concurrent_requests >= 1

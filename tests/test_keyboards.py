@@ -155,3 +155,92 @@ def test_link_button_helpers_reject_blank_destinations():
         InlineBuilder.button_open_chat("open", "Open", " ")
     with pytest.raises(ValueError, match="channel username"):
         InlineBuilder.button_join_channel("join", "Join", " @ ")
+
+
+def test_inline_keyboard_multi_row_contract_structure():
+    keyboard = (
+        InlineBuilder()
+        .row(
+            InlineBuilder.button_simple("a", "A"),
+            InlineBuilder.button_simple("b", "B"),
+        )
+        .row(InlineBuilder.button_url_link("web", "Site", "https://example.com"))
+        .build()
+    )
+    assert list(keyboard.keys()) == ["rows"]
+    assert len(keyboard["rows"]) == 2
+    assert len(keyboard["rows"][0]["buttons"]) == 2
+    assert keyboard["rows"][1]["buttons"][0]["type"] == "Link"
+    assert "button_link" in keyboard["rows"][1]["buttons"][0]
+
+
+def test_chat_keypad_rejects_empty_and_invalid_buttons():
+    with pytest.raises(ValueError, match="empty chat keypad"):
+        ChatKeypadBuilder().build()
+    with pytest.raises(ValueError, match="at least one button"):
+        ChatKeypadBuilder().row()
+    with pytest.raises(ValueError, match="valid button dictionary"):
+        ChatKeypadBuilder().row({"id": "x"})  # missing type/button_text
+
+
+def test_button_text_and_id_reject_whitespace_only():
+    with pytest.raises(ValueError, match="button id"):
+        InlineBuilder.button_simple("   ", "ok")
+    with pytest.raises(ValueError, match="button text"):
+        InlineBuilder.button_simple("ok", "   ")
+    with pytest.raises(ValueError, match="button type"):
+        InlineBuilder.button_custom("  ", "id", "text")
+
+
+def test_reserved_keys_cannot_be_overridden_via_custom():
+    with pytest.raises(ValueError, match="reserved keys"):
+        InlineBuilder.button_custom("Simple", "id", "text", id="hijack")
+    with pytest.raises(ValueError, match="reserved keys"):
+        InlineBuilder.button_custom("Simple", "id", "text", type="Other")
+    with pytest.raises(ValueError, match="reserved keys"):
+        InlineBuilder.button_custom("Simple", "id", "text", button_text="Other")
+
+
+def test_payment_amount_rejects_bool_and_float_like():
+    with pytest.raises(ValueError, match="non-negative integer"):
+        InlineBuilder.button_payment("pay", "Pay", True)
+    with pytest.raises(ValueError, match="non-negative integer"):
+        InlineBuilder.button_payment("pay", "Pay", 1.5)  # type: ignore[arg-type]
+
+
+def test_builders_are_immutable_after_build():
+    builder = InlineBuilder().row(InlineBuilder.button_simple("x", "X"))
+    keyboard = builder.build()
+    keyboard["rows"][0]["buttons"][0]["id"] = "mutated"
+    # Building again should not see the mutation of the returned dict
+    keyboard2 = builder.build()
+    assert keyboard2["rows"][0]["buttons"][0]["id"] == "x"
+
+
+def test_full_button_family_roundtrip_json_serializable():
+    import json
+
+    buttons = [
+        InlineBuilder.button_simple("s", "Simple"),
+        InlineBuilder.button_payment("p", "Pay", 100, "desc"),
+        InlineBuilder.button_calendar("c", "Cal", "DatePersian"),
+        InlineBuilder.button_number_picker("n", "Num", "0", "10"),
+        InlineBuilder.button_string_picker("str", "Str", ["a", "b"]),
+        InlineBuilder.button_location("loc", "Picker", "https://img.example/map.png", title="Loc"),
+        InlineBuilder.button_textbox("tb", "Name", "SingleLine", "String"),
+        InlineBuilder.button_camera_image("ci", "Cam"),
+        InlineBuilder.button_file("f", "File"),
+        InlineBuilder.button_url_link("u", "URL", "https://example.com"),
+        InlineBuilder.button_join_channel("j", "Join", "@channel"),
+        InlineBuilder.button_open_chat("o", "Open", "guid-1"),
+        InlineBuilder.button_custom("Future", "fut", "Future", meta=1),
+    ]
+    kb = InlineBuilder()
+    for b in buttons:
+        kb = kb.row(b)
+    payload = kb.build()
+    # Must be JSON-serializable for the Bot API
+    encoded = json.dumps(payload, ensure_ascii=False)
+    decoded = json.loads(encoded)
+    assert decoded["rows"][0]["buttons"][0]["type"] == "Simple"
+    assert len(decoded["rows"]) == len(buttons)
