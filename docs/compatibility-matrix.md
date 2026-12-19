@@ -1,95 +1,102 @@
 # Rubka → Webuka Compatibility Inventory
 
-This is the migration checklist. Status: [x] implemented with focused tests; [~] initial API/runtime exists but contract coverage or edge cases remain; [ ] not implemented. Every item must be checked against current Rubika docs and the Rubika Bot API contract before being called compatible.
+This inventory describes the current branch, not a release guarantee. Status:
+- [x] Implemented in Webuka with focused local/unit tests.
+- [~] Public surface exists, but protocol coverage, edge cases, or external API verification remain.
+- [ ] Not implemented yet.
+
+A method name alone is not proof of compatibility. Before marking a feature complete, verify the live Rubika Bot API request/response contract and failure behavior.
 
 ## Developer API and runtime
 
-- [x] `Webot` / `Bot` construction and configuration
-- [x] Sync facade (without maintaining a second networking implementation)
-- [x] Async facade
-- [~] `run()`, graceful shutdown and cancellation (polling stop tested; reconnect/cancellation edge cases remain)
-- [~] `on_message` and command handlers; callback handlers are not implemented
-- [~] `on_inline_query` registration for `ReceiveQuery`; full inline query contract remains
-- [~] Nested Router and handler groups; stop/propagation controls remain
-- [x] Filters and filter composition
-- [~] Ordered before/after/error middleware with short-circuit and error consumption
-- [ ] Context and dependency injection
-- [~] Global bounded handler concurrency and backpressure
+- [x] `Webot` Async client and `Bot` Sync facade
+- [x] Familiar `@bot.on_message(...)` and message-type decorators
+- [x] Callback and inline-interaction handler registration
+- [~] Full InlineMessage/ReceiveQuery schema and all callback variants
+- [x] Startup, shutdown, stop, readiness and runtime statistics
+- [~] Sync scheduled-task handle with cancel/result/exception; Sync still creates an event loop per blocking call
+- [ ] Full Sync conversation context manager and persistent background-loop runtime
+- [x] Nested Router inclusion, cycle rejection and error isolation
+- [~] Router stop/propagation controls
+- [x] Before/after/error middleware manager
+- [x] Explicit plugin load/unload lifecycle
+- [ ] Context/dependency injection and automatic trusted plugin discovery
 
-## Updates and delivery
+## Updates, polling and webhook
 
-- [~] `getMe` convenience method (needs API contract tests)
-- [~] `getUpdates` and offset handling (ordering/persistence need more work)
-- [~] Polling lifecycle; retry policy and reconnect behavior remain
-- [~] `updateBotEndpoints` API wrapper; receiver and verification remain
-- [~] Framework-independent ASGI webhook receiver with body cap, secret header, bounded concurrency and bounded duplicate cache
-- [~] `NewMessage` and `UpdatedMessage`; other documented update types remain
-- [ ] Edited/deleted message and callback update coverage where exposed by API
+- [x] `getMe`, `getUpdates` and bounded polling
+- [x] Per-chat FIFO dispatch with parallelism across unrelated chats
+- [x] Optional offset persistence through the configured state backend
+- [~] Offset persistence is durable only when the supplied backend is durable (for example SQLite)
+- [~] Framework-independent ASGI webhook receiver with secret header, body cap, bounded concurrency and duplicate suppression
+- [~] `updateBotEndpoints` wrapper; full webhook lifecycle and server-side verification remain
+- [ ] Automatic retry/backoff and reconnect policy
+- [ ] Persistent delivery checkpoints with crash/replay guarantees
+- [ ] Complete typed models for every documented Update type
 
 ## Messages and interactions
 
-- [~] `sendMessage` and `Message.reply`
-- [~] `editMessageText` and `deleteMessage`
-- [~] `forwardMessage`
-- [~] `sendPoll`
-- [~] `sendLocation`
-- [~] `sendContact`
-- [~] `setCommands`
-- [x] Basic `Message` properties and raw payload access
-- [~] `InlineMessage` and callback context; broader API contract tests remain
-- [~] Reply-to-message support
-- [ ] Markdown, HTML and metadata formatting
+- [x] `sendMessage`, reply, edit, delete and forward
+- [x] Poll, location and contact convenience methods
+- [x] Message reply helpers for media, polls, keyboards and stickers
+- [~] `sendSticker` convenience wrapper; external API contract still needs live verification
+- [x] Basic Message/InlineMessage context and raw payload access
+- [~] Message type detection; complete media, author, metadata and link properties remain
+- [x] Handler removal, event registration/removal and event dispatch
+- [~] `setCommands` wrapper; server-side behavior needs integration tests
+- [ ] Dedicated Markdown/HTML/metadata formatting helpers and safe escaping
+- [ ] Copy-message and complete InlineMessage response methods
 
 ## Keyboards
 
-- [~] ChatKeypad builder and simple-button serialization
-- [~] InlineBuilder and simple-button serialization
-- [ ] All documented button types
-- [ ] editChatKeypad / remove keypad
-- [ ] editMessageKeypad and callback routing
+- [x] ChatKeypad builder and row serialization
+- [x] InlineBuilder simple buttons and generic custom-button escape hatch
+- [~] Named builders for documented inline button families; optional API-specific fields are passed through, not schema-validated
+- [ ] Contract tests for every button payload and interactive response
+- [~] `editChatKeypad` and `editMessageKeypad` API methods
+- [ ] Dedicated remove/disable keypad helpers
 
 ## Files and media
 
-- [~] requestSendFile upload handshake and file_id extraction
-- [~] Rust multipart upload streaming with bounded file-size admission
-- [ ] sendFile and media-specific convenience methods
-- [ ] File IDs and getFile/download URL helpers
-- [~] Image, video, document, audio, voice, music and GIF convenience methods; stickers remain
-- [ ] File metadata, size limits and MIME validation
-- [ ] Async file I/O and bounded upload concurrency
+- [x] `requestSendFile` upload negotiation and file_id extraction
+- [x] Rust multipart streaming upload and bounded streaming download
+- [x] `getFile`, download URL and local download helpers
+- [x] Image, photo, video, document, file, music, voice and GIF convenience methods
+- [~] Sticker send/reply convenience methods; live API contract test remains
+- [ ] Mini-GIF, resend and avatar helpers
+- [~] Upload size cap and MIME inference; full MIME/path/content validation remains
+- [ ] Transfer progress callbacks and bounded parallel transfer queue
 
 ## Chats, groups and channels
 
-- [ ] getChat, getChatAdmins, getChatMembers and getChatInfo
-- [ ] getChatMember and member count
-- [ ] addChatMembers, banChatMember, unbanChatMember
-- [ ] restrict/promote/demote member operations where API supports them
-- [ ] edit title, description and photo
-- [ ] pin/unpin messages
-- [ ] invite link export/revoke
-- [ ] create group/channel and leave chat
-- [ ] check_join helper, with documented limitations
+- [~] Generic dynamic API proxy can call future chat/member/admin methods without editing Webuka
+- [x] Ban/unban member convenience methods
+- [ ] Dedicated typed wrappers for chat info/type, names/usernames, member/admin lists and counts
+- [ ] Membership/admin/creator checks and multi-chat JoinResult
+- [ ] Add/restrict/promote/demote member operations
+- [ ] Chat title/description/photo management
+- [ ] Pin/unpin messages and invite-link export/revoke
+- [ ] Create group/channel and leave chat
 
-## Utilities and optional integrations
+## State, operations and extensibility
 
-- [ ] Bulk send/edit/delete with bounded concurrency
-- [ ] Scheduled messages and lightweight job scheduler
-- [ ] Structured logging and redaction
-- [x] Typed API errors; retry classification remains
-- [ ] Configuration via environment variables
-- [ ] Optional Markdown/HTML helpers
-- [ ] Optional Rubino/TV or other non-core modules only after their API and legal status are verified
+- [x] Bounded MemoryStateStore and SQLiteStateStore with TTL
+- [x] Bulk send/edit/delete with bounded concurrency
+- [x] Async scheduled send, delayed edit/delete and Sync scheduled task handle
+- [x] Typed API/HTTP/transport/capacity/protocol/transfer errors
+- [~] Error strings and secret redaction; structured logging/trace context remain
+- [ ] Retry classification and idempotency policy
+- [ ] Metrics/tracing hooks and performance benchmark suite
+- [ ] Rust-native update dispatcher and bounded queue
+- [ ] Redis adapter and multi-process shared state
+- [ ] Multi-bot runtime isolation
+- [ ] Complete OS/architecture wheel matrix and release pipeline
 
-## New Webuka-only capabilities (after compatibility)
+## Performance and compatibility gates
 
-- [~] Bounded update dispatch using an asyncio semaphore; native Rust dispatcher remains planned
-- [ ] Low-memory streaming media pipeline
-- [ ] Pluggable storage for update offsets
-- [ ] Metrics and tracing hooks
-- [ ] Rate-limit policy per bot and method
-- [ ] Multi-bot runtime with isolation
-- [ ] Plugin/extension API
-- [ ] Benchmark suite and performance regression gates
-- [ ] Small-host profile with conservative resource defaults
-
-Do not mark an item complete because a method exists. It is complete only after contract tests, failure-path tests, docs and examples exist.
+- Native Rust owns HTTP transport, connection pooling, admission control, rate limiting, serialization and streaming transfers.
+- Python owns ergonomic decorators, routing, middleware, conversations, plugins and user-facing models.
+- Same-chat update order is preserved; unrelated chats remain concurrent.
+- Do not retry non-idempotent sends blindly.
+- Do not claim a speed advantage without reproducible benchmarks on identical workloads.
+- Do not claim full Rubka parity until protocol tests, failure-path tests, docs and examples exist.
