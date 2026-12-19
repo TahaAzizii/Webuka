@@ -1,123 +1,110 @@
 # Rubka feature migration map
 
-Reference scope: the public Rubka package documentation and PyPI release metadata visible during the Webuka planning pass (Rubka 8.1.14). This is a feature inventory, not a claim that Webuka already implements these features. Re-check the live reference before each compatibility milestone.
+Reference scope: public Rubka 8.1.14 package documentation and its published feature inventory. Documentation metadata can lag the package release; verify each protocol detail against the current Rubika Bot API before declaring compatibility.
 
-Webuka is an independent implementation. Do not copy Rubka source files, implementation details, or proprietary assets. Reproduce documented public behavior and API contracts with original code.
+Webuka is an independent implementation. Do not copy Rubka source code, implementation details, or proprietary assets. Reproduce documented public behavior with original code.
+
+This file is a roadmap; the detailed branch status is maintained in [compatibility-matrix.md](compatibility-matrix.md).
+
+## Current architecture
+
+- Rust: HTTP transport, connection pooling, bounded request admission, rate limiting, serialization, streaming uploads/downloads.
+- Python: ergonomic API, decorators, message models, filters, routers, middleware, conversations, plugins, state adapters and Sync facade.
+- API extensibility: `bot.api.some_future_method(...)` maps snake_case to the Bot API method; `bot.api.call("methodName", ...)` is the explicit escape hatch.
+- Dispatch: bounded handler concurrency, FIFO within each chat, parallel execution across different chats.
+- State: bounded in-memory and SQLite adapters; polling offset persistence can use the configured backend.
+- Compatibility: typed errors, request/response bounds and explicit non-idempotent retry policy.
 
 ## 1. Developer experience and runtime
 
-- [x] Robot construction and configuration
-- [x] Familiar `@bot.on_message(...)` decorator
-- [x] Sync and Async user-facing modes
-- [x] Start, stop, startup and shutdown lifecycle
-- [ ] Graceful cancellation and cleanup
-- [ ] Multiple bots in one process with isolation
-- [ ] Environment-based configuration and safe token handling
+- [x] Async `Webot` and Sync `Bot`
+- [x] Decorator-based message, callback, event and lifecycle handlers
+- [x] Runtime state, uptime and statistics
+- [x] Nested Router, middleware and explicit plugin lifecycle
+- [x] Async and Sync delayed message scheduling
+- [~] Sync per-call event-loop overhead; a persistent-loop runtime is a future optimization
+- [ ] Complete Sync conversation API and lifecycle resource close
 
-## 2. Updates and handlers
+## 2. Updates and delivery
 
-- [x] Polling
-- [ ] Webhook delivery
-- [x] Message handlers and command matching
-- [x] Callback handlers
-- [~] Inline interaction handlers and InlineMessage response API; full inline query contract remains
-- [~] Event handler registration and dispatch; removal API remains
-- [ ] Update normalization and typed update models
-- [ ] Handler groups, ordering and propagation/stop rules
-- [x] Error handlers and structured error context
+- [x] Polling, bounded dispatch and per-chat FIFO
+- [x] Optional state-backed offset save/load
+- [~] ASGI webhook receiver with secret validation, body limit, bounded concurrency and deduplication
+- [ ] Retry/backoff, reconnect and complete webhook lifecycle
+- [ ] Durable exactly-once/at-least-once delivery semantics
+- [ ] Complete typed Update model coverage
 
-## 3. Filters and routing
+## 3. Message model and responses
 
-- [x] Text, command, regex and message-type filters
-- [ ] Sender/chat filters
-- [ ] Callback data filters
-- [ ] Filter composition (AND, OR, NOT)
-- [ ] Router objects and nested routers
-- [ ] Middleware lifecycle and context injection
-- [ ] Plugin loader with explicit trust boundaries
+- [x] Message context, reply/edit/delete and command arguments
+- [x] Poll, location, contact and media reply helpers
+- [x] Sticker send/reply helper
+- [~] Complete Message media metadata, sender information and all documented type predicates
+- [ ] Copy/forward context helpers and complete InlineMessage response surface
+- [ ] Markdown/HTML formatting helpers with safe escaping
 
-## 4. Message model and responses
+## 4. Keyboards and callbacks
 
-- [x] Basic Message model
-- [ ] InlineMessage and complete Update models
-- [x] Reply and reply-to support
-- [ ] Text, metadata, Markdown and HTML helpers
-- [x] Edit and delete operations
-- [ ] Forward operations
-- [ ] Poll, location and contact helpers
-- [ ] Raw payload access for forward compatibility
-- [ ] Convenience getters such as chat name and username
+- [x] ChatKeypad and InlineBuilder row-based APIs
+- [x] Generic custom-button escape hatch
+- [~] Named builders for documented inline button families; optional API fields are passed through
+- [ ] Validate every button payload against live API schemas
+- [ ] Dedicated remove/disable keypad helpers and callback integration tests
 
-## 5. Keyboards and callbacks
+## 5. Media and files
 
-- [~] ChatKeypadBuilder (simple buttons and row serialization)
-- [~] InlineBuilder (simple buttons and row serialization)
-- [ ] Row and button builder ergonomics
-- [ ] Simple, link, payment, calendar, location and picker buttons
-- [ ] Camera, gallery, file, audio and recording buttons
-- [ ] Phone-number and location request buttons
-- [ ] Textbox, barcode and selection controls
-- [ ] Edit/remove keypad operations
-- [ ] Callback parsing and callback handler routing
+- [x] Upload URL negotiation, Rust multipart streaming and file ID extraction
+- [x] File metadata lookup, streaming download and size boundaries
+- [x] Image, video, document, file, music, voice, GIF and sticker helpers
+- [ ] Mini-GIF, resend and bot-avatar helpers
+- [ ] Transfer progress, richer MIME validation and bounded parallel transfer scheduling
 
-## 6. Media and files
+## 6. Conversations and state
 
-- [ ] File, image, video, music, voice, GIF and sticker helpers
-- [ ] Upload URL negotiation and file upload
-- [ ] Download URL and file download
-- [ ] File ID reuse
-- [ ] Streaming uploads/downloads (no whole-file buffering by default)
-- [ ] MIME, size and path validation
-- [ ] Bounded parallel media transfers
+- [x] Ask, wait-for-message, choice, confirmation and callback waits
+- [x] Bounded pending conversation capacity
+- [x] Memory and SQLite state adapters with TTL
+- [x] Optional polling-offset persistence through the state interface
+- [ ] Redis/multi-process state adapter
+- [ ] Complete Sync conversation context manager and restart semantics
 
-## 7. Conversations and state
+## 7. Group, channel and membership tools
 
-- [ ] Ask/wait-for-message
-- [ ] Choice and confirmation prompts
-- [ ] Wait-for-callback
-- [ ] Cancel pending conversation
-- [ ] Inspect and clear pending conversations
-- [ ] Per-chat/user state storage interface
-- [ ] Optional persistence adapters (memory, SQLite, Redis)
-- [ ] Timeouts, cancellation and restart semantics
+- [~] Generic API proxy for methods not yet wrapped
+- [x] Ban/unban member convenience methods
+- [ ] Typed chat/member/admin information helpers
+- [ ] Membership, admin and creator checks
+- [ ] Supported member moderation and permission operations
+- [ ] Chat metadata, pinning and invite-link helpers
+- [ ] Group/channel creation and leave-chat helpers
 
-## 8. Group, channel and membership tools
+## 8. Operations and performance
 
-- [ ] Chat information
-- [ ] Member/admin lists and counts where API supports them
-- [ ] Membership checks and force-join helper
-- [ ] Ban/unban and supported moderation operations
-- [ ] Channel/group metadata and invite links where API supports them
-- [ ] Permission-aware errors and capability checks
+- [x] Bounded bulk send/edit/delete
+- [x] Async delayed send/edit/delete
+- [x] Cancellable Sync scheduled-send handle with result and exception retrieval
+- [x] Request concurrency and rate controls in Rust
+- [ ] Retry classification and idempotency-aware policy
+- [ ] Structured logging, redaction, metrics and tracing
+- [ ] Reproducible benchmarks and performance regression gates
+- [ ] Rust-native bounded update dispatcher
+- [ ] Complete wheel build/test matrix for supported OS and architectures
 
-## 9. Operations and advanced tooling
-
-- [ ] Bulk messaging with strict concurrency and rate controls
-- [ ] Scheduling and job lifecycle
-- [ ] Runtime statistics and uptime
-- [ ] Structured logging with secret redaction
-- [ ] Metrics and tracing hooks
-- [ ] Configurable rate limits per bot/method
-- [ ] Retry classification; never blindly retry non-idempotent sends
-- [ ] Bounded queues, backpressure and overload behavior
-- [ ] Health checks and graceful shutdown
-- [ ] Plugin API and optional integrations
-
-## Compatibility policy
+## Compatibility gates
 
 A feature is not complete merely because a method with the expected name exists. It must have:
-1. Verified request and response schema against Rubika's current Bot API.
+1. Verified request and response schema against the current Bot API.
 2. Tests for valid input, invalid input, API errors, transport errors and cancellation.
 3. Documentation and a runnable example.
 4. Defined concurrency, memory and retry behavior.
-5. A compatibility note if the underlying Bot API cannot support the behavior.
+5. A compatibility note when the underlying API cannot support the behavior.
 
-## Webuka implementation priorities
+## Execution order
 
-1. Stabilize the Rust transport, API error model, bounded request admission and test pipeline.
-2. Build the typed Rubika API client and method catalog.
-3. Build the Update engine and Rust dispatcher with bounded queues.
-4. Add the familiar Python decorator/Message API as a thin adapter.
-5. Add keyboards, media streaming, conversations, group/channel helpers.
-6. Add sync facade, plugin system, metrics and persistence adapters.
-7. Benchmark and publish platform-specific wheels.
+1. Debug and stabilize the current Python/Rust boundary and CI.
+2. Complete protocol-level tests for current message, keyboard and media APIs.
+3. Add typed group/channel/member helpers and membership checks.
+4. Add retry/backoff only for operations proven safe to retry.
+5. Complete offset durability, webhook lifecycle and reconnect semantics.
+6. Optimize Sync runtime and add performance benchmarks.
+7. Validate all target wheels before considering a public package release.
