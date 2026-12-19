@@ -6,7 +6,7 @@ Webuka is an independently implemented, Rust-first Python SDK for the Rubika Bot
 
 ## Runtime layers
 
-1. **Python API** — `Webot` (async), `Bot` (blocking facade), `Robot` (async compatibility alias), message contexts, filters, decorators, routers, middleware, conversations, keyboards, plugins and state adapters.
+1. **Python API** — `Webot` (async), `Bot` (blocking facade), message contexts, filters, decorators, routers, middleware, conversations, keyboards, plugins and state adapters.
 2. **PyO3 boundary** — small typed calls. Avoid repeated conversion of large payloads and avoid holding the GIL during I/O or CPU-heavy work.
 3. **Rust core** — shared HTTP client and connection pool, Tokio-backed transport, bounded request admission, rate gate, JSON conversion, response limits and streamed media transfers.
 4. **Rubika adapter** — API v3 method names, JSON request/response envelope, convenience wrappers and a dynamic API proxy for methods added later.
