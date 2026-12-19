@@ -61,3 +61,19 @@ def test_ask_registers_before_sending_and_returns_response():
         assert result.text == "answer"
         assert sent == [("chat", "Question?")]
     asyncio.run(run())
+
+
+def test_conversation_capacity_counter_stays_consistent():
+    bot = Webot("test-token")
+    async def run():
+        manager = bot.conversations
+        first = manager._add("chat", "u1", "message")
+        second = manager._add("chat", "u2", "message")
+        assert manager._pending_count == 2
+        manager._remove(first)
+        manager._remove(first)
+        assert manager._pending_count == 1
+        manager._remove(second)
+        assert manager._pending_count == 0
+        assert manager.get_pending_asks() == []
+    asyncio.run(run())
