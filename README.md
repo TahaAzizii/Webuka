@@ -2,20 +2,35 @@
 
 **A Rust-powered Python SDK for the Rubika Bot API.**
 
-Webuka keeps bot development simple while moving networking, serialization and high-volume runtime work into a native Rust core.
+Webuka aims to keep bot development extremely simple while placing network I/O, JSON processing, request admission and memory-sensitive work in a native Rust core.
 
-> Early development: the native transport foundation is being built first. The full Rubka-compatible handler, router, media and group-management surface is tracked in docs/compatibility-matrix.md.
+> Early development. The transport foundation and migration architecture are in progress. This repository does not yet claim full Rubka feature compatibility.
 
-## Design
+## Design goals
 
-- Python for the developer-facing API: readable handlers, decorators, filters and middleware.
-- Rust for the native core: pooled networking, serialization, bounded concurrency and memory-aware processing.
-- PyO3 + Maturin for native Python wheels and installation through pip.
-- Small-host friendly: bounded queues, connection reuse, streaming uploads and configurable concurrency are core design requirements.
+- **Simple Python API:** readable method names and a small number of concepts.
+- **Rust-first runtime:** shared HTTP client, async transport, bounded concurrency and streaming response parsing.
+- **Controlled resource use:** configurable in-flight requests, optional request rate cap, request timeout and response-size limit.
+- **Easy API growth:** call a newly documented Rubika API method through `api_call()` immediately; add a Python convenience wrapper later without writing a new HTTP implementation.
+- **Small-host friendly:** no unbounded request queue, no blind retries for message-sending operations, and no default whole-response buffering without a size cap.
 
-## Planned quick-start API
+## Current native transport controls
 
-The following is the target API shape; handler registration and the complete runtime are still under development:
+```python
+from webuka import Robot
+
+bot = Robot(
+    token="YOUR_RUBIKA_BOT_TOKEN",
+    timeout=20,
+    max_concurrent_requests=8,
+    max_requests_per_second=3,  # 0 disables the optional client-side cap
+    max_response_bytes=2 * 1024 * 1024,
+)
+```
+
+The native transport rejects new calls immediately when all request slots are occupied. This avoids silently accumulating an unbounded queue of pending request futures.
+
+## Current Python API
 
 ```python
 import asyncio
@@ -27,25 +42,38 @@ async def main():
     me = await bot.get_me()
     print(me)
 
+    # Generic API access: newly added Rubika methods need no Rust changes.
+    result = await bot.api_call("someNewMethod", option="value")
+    print(result)
+
 asyncio.run(main())
 ```
 
+Implemented convenience methods are an initial subset and are being expanded against the current Rubika Bot API contract. See [the compatibility map](docs/rubka-feature-map.md).
+
+## Architecture
+
+- `crates/webuka-core` — Rust/PyO3 extension and native HTTP transport.
+- `python/webuka` — thin public Python API and type declarations.
+- `docs/architecture.md` — architecture and performance rules.
+- `docs/compatibility-matrix.md` — detailed feature checklist.
+- `docs/rubka-feature-map.md` — Rubka feature-family migration map.
+- `docs/adding-api-method.md` — how to add a convenience method without touching Rust.
+
 ## Development build
 
-Requirements: a supported Python version, Rust toolchain and Maturin.
+Requirements: Python 3.10+, Rust stable toolchain and Maturin.
 
 ```bash
 python -m pip install maturin
 maturin develop
+python -m pytest -q
 ```
 
-## Project map
+## Performance policy
 
-- crates/webuka-core — Rust extension and native runtime.
-- python/webuka — public Python package.
-- docs/architecture.md — architecture and performance rules.
-- docs/compatibility-matrix.md — feature-by-feature migration checklist.
+Performance claims require repeatable benchmarks. Webuka will track throughput, p50/p95/p99 latency, resident memory, idle memory, CPU, queue depth and behavior under overload. Correctness and predictable resource limits take priority over misleading peak-throughput numbers.
 
-## License
+## License and compatibility
 
-MIT. Webuka is an independent implementation. It does not include copied Rubka source code.
+Webuka is independently implemented under the repository's MIT license. It does not include copied Rubka source code. Rubka's current PyPI metadata declares its own exclusive license; Webuka uses public behavior and API contracts as compatibility references only.
