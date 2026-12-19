@@ -25,9 +25,23 @@ def _validate_key(key: str, namespace: str) -> tuple[str, str]:
     return namespace, key
 
 
+def _validate_ttl(ttl: float | None) -> float | None:
+    if ttl is None:
+        return None
+    if isinstance(ttl, bool) or not isinstance(ttl, (int, float)):
+        raise ValueError("ttl must be a finite number greater than zero")
+    try:
+        normalized = float(ttl)
+    except (OverflowError, ValueError):
+        raise ValueError("ttl must be a finite number greater than zero") from None
+    if not math.isfinite(normalized) or normalized <= 0:
+        raise ValueError("ttl must be a finite number greater than zero")
+    return normalized
+
+
 def _encode(value: Any) -> str:
     try:
-        return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+        return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
     except (TypeError, ValueError) as exc:
         raise ValueError(f"state value must be JSON serializable: {exc}") from exc
 
@@ -67,9 +81,10 @@ class MemoryStateStore:
     async def set(self, key: str, value: Any, *, namespace: str = "default", ttl: float | None = None) -> None:
         identity = _validate_key(key, namespace)
         payload = _encode(value)
-        if ttl is not None and (not math.isfinite(ttl) or ttl <= 0):
-            raise ValueError("ttl must be a finite number greater than zero")
+        ttl = _validate_ttl(ttl)
         expires_at = None if ttl is None else time.monotonic() + ttl
+        if expires_at is not None and not math.isfinite(expires_at):
+            raise ValueError("ttl is too large to represent an expiration time")
         with self._lock:
             self._purge_expired(time.monotonic())
             if identity not in self._data and len(self._data) >= self.max_entries:
@@ -181,9 +196,10 @@ class SQLiteStateStore:
     async def set(self, key: str, value: Any, *, namespace: str = "default", ttl: float | None = None) -> None:
         namespace, key = _validate_key(key, namespace)
         payload = _encode(value)
-        if ttl is not None and (not math.isfinite(ttl) or ttl <= 0):
-            raise ValueError("ttl must be a finite number greater than zero")
+        ttl = _validate_ttl(ttl)
         expires_at = None if ttl is None else time.time() + ttl
+        if expires_at is not None and not math.isfinite(expires_at):
+            raise ValueError("ttl is too large to represent an expiration time")
         def operation():
             with self._connection() as connection:
                 connection.execute(
