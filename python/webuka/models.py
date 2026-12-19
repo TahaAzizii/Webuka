@@ -1,7 +1,31 @@
 """Typed, lightweight message context objects."""
 from __future__ import annotations
 
+import asyncio
+from dataclasses import dataclass
 from typing import Any
+
+
+@dataclass(slots=True)
+class JoinResult:
+    """Partial result for a membership check across multiple chats."""
+
+    joined: list[str]
+    not_joined: list[str]
+
+    @property
+    def all_joined(self) -> bool:
+        return not self.not_joined
+
+
+def _member_payload(response: Any) -> dict[str, Any] | None:
+    if not isinstance(response, dict):
+        return None
+    data = response.get("data", response)
+    if not isinstance(data, dict):
+        return None
+    member = data.get("chat_member") or data.get("member")
+    return member if isinstance(member, dict) and member else None
 
 
 class Message:
@@ -146,6 +170,123 @@ class Message:
 
     async def reply_inline(self, text: str, inline_keypad: dict[str, Any], **params: Any) -> dict[str, Any]:
         return await self.reply(text, inline_keypad=inline_keypad, **params)
+
+    async def is_member(
+        self, chat_id: str | list[str] | None = None, user_id: str | None = None
+    ) -> bool | JoinResult:
+        """Check membership in one chat or a bounded list of chats."""
+        target_chats = [self.chat_id] if chat_id is None else (
+            [chat_id] if isinstance(chat_id, str) else list(chat_id)
+        )
+        target_user = user_id or self.sender_id
+        if not target_chats or any(not isinstance(item, str) or not item for item in target_chats):
+            raise ValueError("chat_id must be a non-empty string or list of chat IDs")
+        if len(target_chats) > 64:
+            raise ValueError("membership checks are limited to 64 chats per call")
+        if not target_user:
+            raise ValueError("user_id is required when the message has no sender_id")
+
+        joined: list[str] = []
+        not_joined: list[str] = []
+        concurrency = min(16, max(1, int(getattr(self.bot, "max_concurrent_requests", 16))))
+        for start in range(0, len(target_chats), concurrency):
+            batch = target_chats[start:start + concurrency]
+            responses = await asyncio.gather(*(
+                self.bot.get_chat_member(chat_id=target_chat, user_id=target_user)
+                for target_chat in batch
+            ))
+            for target_chat, response in zip(batch, responses):
+                (joined if _member_payload(response) else not_joined).append(target_chat)
+
+        if not not_joined:
+            return True
+        if not joined:
+            return False
+        return JoinResult(joined=joined, not_joined=not_joined)
+
+    async def is_admin(
+        self, chat_id: str | None = None, user_id: str | None = None
+    ) -> bool:
+        member = await self.bot.get_chat_member(
+            chat_id=chat_id or self.chat_id,
+            user_id=user_id or self.sender_id,
+        )
+        payload = _member_payload(member)
+        status = str(payload.get("status", "")).casefold() if payload else ""
+        return status in {"admin", "administrator", "creator", "owner"}
+
+    async def is_creator(
+        self, chat_id: str | None = None, user_id: str | None = None
+    ) -> bool:
+        member = await self.bot.get_chat_member(
+            chat_id=chat_id or self.chat_id,
+            user_id=user_id or self.sender_id,
+        )
+        payload = _member_payload(member)
+        status = str(payload.get("status", "")).casefold() if payload else ""
+        return status in {"creator", "owner"}
+
+    async def is_join(
+        self, chat_id: str | list[str] | None = None, user_id: str | None = None
+    ) -> bool | JoinResult:
+        return await self.is_member(chat_id=chat_id, user_id=user_id)
+
+    async def check_join(
+        self, chat_id: str | list[str] | None = None, user_id: str | None = None
+    ) -> bool | JoinResult:
+        return await self.is_member(chat_id=chat_id, user_id=user_id)
+
+    @property
+    async def author_info(self) -> dict[str, Any]:
+        if not self.sender_id:
+            return {}
+        return await self.bot.get_chat(self.sender_id)
+
+    @property
+    async def author_name(self) -> str:
+        if not self.sender_id:
+            return ""
+        result = await self.bot.get_name(chat_id=self.sender_id)
+        data = result.get("data", result) if isinstance(result, dict) else result
+        if isinstance(data, str):
+            return data
+        if not isinstance(data, dict):
+            return ""
+        full_name = " ".join(
+            part for part in (str(data.get("first_name") or "").strip(),
+                              str(data.get("last_name") or "").strip()) if part
+        )
+        return full_name or str(data.get("name") or data.get("title") or "")
+
+    @property
+    async def name(self) -> str:
+        return await self.author_name
+
+    @property
+    async def username(self) -> str:
+        if not self.sender_id:
+            return ""
+        result = await self.bot.get_username(chat_id=self.sender_id)
+        data = result.get("data", result) if isinstance(result, dict) else result
+        if isinstance(data, str):
+            return data
+        if isinstance(data, dict):
+            return str(data.get("username") or "")
+        return ""
+
+    async def copy_message(
+        self, to_chat_id: str, message_id: str | None = None, **params: Any
+    ) -> dict[str, Any]:
+        if not self.chat_id or not (message_id or self.message_id):
+            raise ValueError("Cannot copy: source chat_id or message_id is missing")
+        return await self.bot.api.copy_message(
+            from_chat_id=self.chat_id,
+            message_id=message_id or self.message_id,
+            to_chat_id=to_chat_id,
+            **params,
+        )
+
+    copy = copy_message
 
     async def edit(self, text: str, **options: Any) -> dict[str, Any]:
         if not self.chat_id or not self.message_id:
