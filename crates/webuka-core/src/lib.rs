@@ -1,7 +1,7 @@
 use futures_util::StreamExt;
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::PyDict;
+use pyo3::types::{PyDict, PyList};
 use reqwest::multipart::{Form, Part};
 use reqwest::{Body, Client, Url};
 use serde_json::Value;
@@ -570,6 +570,26 @@ impl NativeUpdateQueue {
             pythonize::pythonize(py, &item)
                 .map_err(|err| PyRuntimeError::new_err(format!("Could not decode queued update: {err}")))
         }).transpose()
+    }
+
+    /// Drain up to max_items updates in FIFO order in one Python boundary crossing.
+    #[pyo3(signature = (max_items = None))]
+    fn drain<'py>(&self, py: Python<'py>, max_items: Option<usize>) -> PyResult<Bound<'py, PyList>> {
+        let values = {
+            let mut items = self.items.lock().map_err(|_| {
+                PyRuntimeError::new_err("native update queue lock was poisoned")
+            })?;
+            let count = max_items.unwrap_or(items.len()).min(items.len());
+            items.drain(..count).collect::<Vec<_>>()
+        };
+        let result = PyList::empty(py);
+        for value in values {
+            let item = pythonize::pythonize(py, &value).map_err(|err| {
+                PyRuntimeError::new_err(format!("Could not decode queued update: {err}"))
+            })?;
+            result.append(item)?;
+        }
+        Ok(result)
     }
 
     /// Stop accepting new updates. Already queued updates remain readable.
