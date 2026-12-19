@@ -1071,6 +1071,8 @@ class Webot:
         if not isinstance(update, dict):
             raise ProtocolError("getUpdates returned an update that is not an object")
         update_type = update.get("type")
+        if not isinstance(update_type, str) or not update_type.strip():
+            raise ProtocolError("update is missing a non-empty type field")
         if update_type == "ReceiveQuery":
             inline_message = InlineMessage(self, update.get("inline_message") or {})
             self.conversations.resolve_callback(inline_message)
