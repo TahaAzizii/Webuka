@@ -107,3 +107,51 @@ def test_polling_retries_rate_limit_but_not_permanent_http_errors():
         assert exc.status_code == 400
     else:
         raise AssertionError("permanent HTTP errors must not be retried")
+
+
+def test_polling_preserves_fifo_for_nested_new_and_edited_messages():
+    bot = Webot("test-token")
+    seen = []
+
+    async def fake_get_updates(*, offset_id=None, limit=None):
+        return {
+            "data": {
+                "updates": [
+                    {
+                        "type": "NewMessage",
+                        "new_message": {
+                            "chat_id": "same-chat",
+                            "message_id": "m1",
+                            "sender_id": "u",
+                            "text": "first",
+                        },
+                    },
+                    {
+                        "type": "UpdatedMessage",
+                        "updated_message": {
+                            "chat_id": "same-chat",
+                            "message_id": "m1",
+                            "sender_id": "u",
+                            "text": "edited",
+                        },
+                    },
+                ],
+                "next_offset_id": "offset-fifo",
+            }
+        }
+
+    bot.get_updates = fake_get_updates
+
+    @bot.on_message()
+    async def on_new(instance, message):
+        await asyncio.sleep(0.01)
+        seen.append(("new", message.text))
+
+    @bot.on_edited_message()
+    async def on_edited(instance, message):
+        seen.append(("edited", message.text))
+        await instance.stop()
+
+    asyncio.run(bot.start())
+    assert seen == [("new", "first"), ("edited", "edited")]
+    assert bot._offset_id == "offset-fifo"
