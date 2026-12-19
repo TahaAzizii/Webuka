@@ -190,7 +190,7 @@ app = bot.webhook_app(
 )
 ```
 
-Mount the returned ASGI application in an ASGI server. It validates the HTTP method and path, caps request size, optionally checks a secret header, bounds concurrent updates, and deduplicates recent update IDs when supplied by the platform.
+Mount the returned ASGI application in an ASGI server. It validates the HTTP method and path, caps request size, optionally checks a secret header, bounds concurrent updates, and deduplicates stable message/callback payloads. The optional `secret_token` is checked through the `X-Webhook-Secret` header; Rubika does not document sending that header itself, so configure a trusted reverse proxy to inject it before enabling this check.
 
 ## Routers and middleware
 
@@ -228,7 +228,7 @@ No Rust or SDK source changes are needed for a new endpoint. Use the generic cus
 
 ```python
 button = InlineBuilder.button_custom(
-    "Link", "website", "Open website", url="https://example.com"
+    "Simple", "custom-id", "Custom label"
 )
 ```
 
