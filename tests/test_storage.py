@@ -63,7 +63,7 @@ def test_state_stores_reject_invalid_ttl_values(tmp_path):
         MemoryStateStore(),
         SQLiteStateStore(str(tmp_path / "invalid-ttl.sqlite3")),
     ]
-    invalid_values = (True, False, "1", 0, -1, float("nan"), float("inf"), float("-inf"))
+    invalid_values = (True, False, "1", 0, -1, 10**1000, float("nan"), float("inf"), float("-inf"))
     async def run():
         for store in stores:
             for ttl in invalid_values:
@@ -91,5 +91,35 @@ def test_state_stores_reject_non_json_nan_values(tmp_path):
                     pass
                 else:
                     raise AssertionError(f"non-standard JSON value {value!r} should be rejected")
+
+    asyncio.run(run())
+
+
+
+def test_sqlite_timeout_rejects_non_numeric_and_overflowing_values(tmp_path):
+    for timeout in ("1", True, 10**1000, 0, -1, float("nan"), float("inf")):
+        try:
+            SQLiteStateStore(str(tmp_path / "bad-timeout.sqlite3"), timeout=timeout)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"invalid SQLite timeout {timeout!r} must be rejected")
+
+
+def test_state_clear_validates_namespace_for_both_backends(tmp_path):
+    stores = [
+        MemoryStateStore(),
+        SQLiteStateStore(str(tmp_path / "clear-namespace.sqlite3")),
+    ]
+
+    async def run():
+        for store in stores:
+            for namespace in ("", None if False else 1):
+                try:
+                    await store.clear(namespace=namespace)
+                except ValueError:
+                    pass
+                else:
+                    raise AssertionError("invalid namespace must be rejected")
 
     asyncio.run(run())
