@@ -132,7 +132,7 @@ class _SyncStateProxy:
 class Bot:
     """Synchronous counterpart to Webot; use Webot inside asyncio applications."""
 
-    __slots__ = ("_webot", "_loop", "_loop_thread", "_loop_ready", "_loop_lock")
+    __slots__ = ("_webot", "_loop", "_loop_thread", "_loop_ready", "_loop_lock", "_closed")
 
     def __init__(self, token: str, **options: Any) -> None:
         from . import Webot
@@ -141,6 +141,7 @@ class Bot:
         self._loop_thread: threading.Thread | None = None
         self._loop_ready = threading.Event()
         self._loop_lock = threading.Lock()
+        self._closed = False
 
     @property
     def api(self) -> _SyncAPIProxy:
@@ -169,6 +170,8 @@ class Bot:
 
     def _ensure_loop(self) -> asyncio.AbstractEventLoop:
         with self._loop_lock:
+            if self._closed:
+                raise RuntimeError("Webuka Bot has been closed")
             thread = self._loop_thread
             if thread is None or not thread.is_alive():
                 self._loop_ready = threading.Event()
@@ -203,9 +206,14 @@ class Bot:
             if inspect.iscoroutine(awaitable):
                 awaitable.close()
             raise RuntimeError("Cannot block the Webuka Sync event-loop thread")
-        loop = self._ensure_loop()
         if not inspect.isawaitable(awaitable):
             raise TypeError("Bot._run expected an awaitable")
+        try:
+            loop = self._ensure_loop()
+        except BaseException:
+            if inspect.iscoroutine(awaitable):
+                awaitable.close()
+            raise
         async def wait_for_result():
             return await awaitable
         return asyncio.run_coroutine_threadsafe(wait_for_result(), loop).result()
@@ -398,7 +406,10 @@ class Bot:
             raise ValueError("timeout must be a finite number greater than zero")
         thread = self._loop_thread
         loop = self._loop
+        if self._closed:
+            return
         if thread is None or loop is None or not thread.is_alive():
+            self._closed = True
             self._loop_thread = None
             self._loop = None
             return
@@ -416,11 +427,14 @@ class Bot:
         except TimeoutError:
             loop.call_soon_threadsafe(loop.stop)
             thread.join(timeout=timeout)
+            self._closed = True
             raise TimeoutError("Webuka Bot did not stop before the close timeout")
         loop.call_soon_threadsafe(loop.stop)
         thread.join(timeout=timeout)
         if thread.is_alive():
+            self._closed = True
             raise TimeoutError("Webuka Sync event loop did not close before the timeout")
+        self._closed = True
         self._loop_thread = None
         self._loop = None
 
