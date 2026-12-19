@@ -173,6 +173,7 @@ def test_add_task_accepts_existing_future():
         assert scheduled is future
         future.set_result("done")
         assert await scheduled == "done"
-        assert bot.get_stats()["background_tasks"] == 1
+        await asyncio.sleep(0)
+        assert bot.get_stats()["background_tasks"] == 0
 
     asyncio.run(run())
