@@ -1,0 +1,32 @@
+[build-system]
+requires = ["maturin>=1.7,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "webuka"
+version = "0.1.0"
+description = "A fast Rust-powered Python SDK for the Rubika Bot API"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { file = "LICENSE" }
+authors = [{ name = "Taha Azizi" }]
+keywords = ["rubika", "bot", "sdk", "rust", "async", "webuka"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Rust",
+  "Framework :: AsyncIO",
+  "Topic :: Communications :: Chat",
+]
+
+[project.urls]
+Homepage = "https://github.com/TahaAzizii/Webuka"
+Repository = "https://github.com/TahaAzizii/Webuka"
+Issues = "https://github.com/TahaAzizii/Webuka/issues"
+
+[tool.maturin]
+manifest-path = "crates/webuka-core/Cargo.toml"
+python-source = "python"
+module-name = "webuka._native"
+features = ["pyo3/extension-module"]
