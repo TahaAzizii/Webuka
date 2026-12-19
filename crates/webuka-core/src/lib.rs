@@ -31,11 +31,11 @@ struct NativeClient {
 #[pymethods]
 impl NativeClient {
     #[new]
-    #[pyo3(signature = (token, base_url = "https://botapi.rubika.ir/v3", timeout_seconds = 30, max_concurrent_requests = 16, max_requests_per_second = 0.0, max_response_bytes = 4194304, max_upload_bytes = 52428800))]
+    #[pyo3(signature = (token, base_url = "https://botapi.rubika.ir/v3", timeout_seconds = 30.0, max_concurrent_requests = 16, max_requests_per_second = 0.0, max_response_bytes = 4194304, max_upload_bytes = 52428800))]
     fn new(
         token: String,
         base_url: &str,
-        timeout_seconds: u64,
+        timeout_seconds: f64,
         max_concurrent_requests: usize,
         max_requests_per_second: f64,
         max_response_bytes: usize,
@@ -49,9 +49,9 @@ impl NativeClient {
                 "token contains invalid URL characters",
             ));
         }
-        if timeout_seconds == 0 {
+        if !timeout_seconds.is_finite() || timeout_seconds <= 0.0 || timeout_seconds > 31_536_000.0 {
             return Err(PyValueError::new_err(
-                "timeout_seconds must be greater than zero",
+                "timeout_seconds must be finite and between zero and one year",
             ));
         }
         if max_concurrent_requests == 0 {
@@ -100,8 +100,8 @@ impl NativeClient {
         }
 
         let client = Client::builder()
-            .timeout(Duration::from_secs(timeout_seconds))
-            .connect_timeout(Duration::from_secs(timeout_seconds.min(10)))
+            .timeout(Duration::from_secs_f64(timeout_seconds))
+            .connect_timeout(Duration::from_secs_f64(timeout_seconds.min(10.0)))
             .pool_idle_timeout(Duration::from_secs(90))
             .pool_max_idle_per_host(max_concurrent_requests.min(32))
             .tcp_nodelay(true)
