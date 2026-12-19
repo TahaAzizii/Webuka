@@ -982,9 +982,7 @@ impl NativeHandlerTable {
         let probe = PyDict::new(py);
         probe.set_item("type", "NewMessage")?;
         let snapshot: Vec<Value> = pythonize::depythonize(handlers).map_err(|err| {
-            PyValueError::new_err(format!(
-                "handler metadata must be JSON-compatible: {err}"
-            ))
+            PyValueError::new_err(format!("handler metadata must be JSON-compatible: {err}"))
         })?;
         match_handler_indices(&probe, handlers)?;
         let copied = PyList::empty(py);
