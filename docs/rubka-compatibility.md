@@ -31,7 +31,7 @@ async def start(bot: Webot, message: Message):
     await message.reply("Welcome!")
 
 @bot.on_message(filters=filters.is_text)
-async def text(bot: Robot, message: Message):
+async def text(bot: Webot, message: Message):
     await message.reply(message.text or "")
 
 async def main():
