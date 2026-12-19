@@ -1136,6 +1136,64 @@ impl NativeRetryPolicy {
     }
 }
 
+/// Native stable ordering table for before/after/error middleware phases.
+#[pyclass]
+struct NativeMiddlewareTable {
+    entries: Vec<(String, u8, u64)>,
+}
+
+#[pymethods]
+impl NativeMiddlewareTable {
+    #[new]
+    fn new(registrations: &Bound<'_, PyList>) -> PyResult<Self> {
+        let mut entries = Vec::with_capacity(registrations.len());
+        for (index, item) in registrations.iter().enumerate() {
+            let registration = item.downcast::<PyDict>().map_err(|_| {
+                PyValueError::new_err(format!("middleware registration {index} must be an object"))
+            })?;
+            let phase: String = registration
+                .get_item("phase")?
+                .ok_or_else(|| PyValueError::new_err("middleware registration requires phase"))?
+                .extract()?;
+            if !matches!(phase.as_str(), "before" | "after" | "error") {
+                return Err(PyValueError::new_err("middleware phase must be before, after, or error"));
+            }
+            let priority: u8 = registration
+                .get_item("priority")?
+                .ok_or_else(|| PyValueError::new_err("middleware registration requires priority"))?
+                .extract()?;
+            if priority > 4 {
+                return Err(PyValueError::new_err("middleware priority must be between 0 and 4"));
+            }
+            let sequence: u64 = registration
+                .get_item("sequence")?
+                .ok_or_else(|| PyValueError::new_err("middleware registration requires sequence"))?
+                .extract()?;
+            if sequence == 0 {
+                return Err(PyValueError::new_err("middleware sequence must be greater than zero"));
+            }
+            entries.push((phase, priority, sequence));
+        }
+        Ok(Self { entries })
+    }
+
+    /// Return registration indices ordered by priority then insertion sequence.
+    fn ordered_indices(&self, phase: &str) -> PyResult<Vec<usize>> {
+        if !matches!(phase, "before" | "after" | "error") {
+            return Err(PyValueError::new_err("middleware phase must be before, after, or error"));
+        }
+        let mut indices: Vec<usize> = self.entries.iter().enumerate()
+            .filter_map(|(index, entry)| (entry.0 == phase).then_some(index))
+            .collect();
+        indices.sort_by_key(|&index| (self.entries[index].1, self.entries[index].2, index));
+        Ok(indices)
+    }
+
+    fn __len__(&self) -> usize {
+        self.entries.len()
+    }
+}
+
 #[pyfunction]
 fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")
@@ -1150,6 +1208,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<NativePollingOffset>()?;
     module.add_class::<NativePollScheduler>()?;
     module.add_class::<NativeHandlerTable>()?;
+    module.add_class::<NativeMiddlewareTable>()?;
     module.add_function(wrap_pyfunction!(parse_poll_response, module)?)?;
     module.add_function(wrap_pyfunction!(match_handler_indices, module)?)?;
     module.add_function(wrap_pyfunction!(evaluate_message_filter, module)?)?;

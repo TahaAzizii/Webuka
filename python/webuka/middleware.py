@@ -5,6 +5,8 @@ import inspect
 from enum import IntEnum
 from typing import Any, Callable
 
+from ._native import NativeMiddlewareTable
+
 
 class MiddlewarePriority(IntEnum):
     HIGHEST = 0
@@ -24,15 +26,16 @@ async def _call(function: Callable[..., Any], *args: Any) -> Any:
 class MiddlewareManager:
     """Ordered before/after/error middleware with shared per-handler context."""
 
-    __slots__ = ("_before", "_after", "_error", "_sequence")
+    __slots__ = ("_before", "_after", "_error", "_sequence", "_native_tables")
 
     def __init__(self) -> None:
         self._before: list[tuple[int, int, Callable[..., Any]]] = []
         self._after: list[tuple[int, int, Callable[..., Any]]] = []
         self._error: list[tuple[int, int, Callable[..., Any]]] = []
         self._sequence = 0
+        self._native_tables: dict[str, tuple[tuple[tuple[int, int], ...], NativeMiddlewareTable]] = {}
 
-    def _add(self, bucket, function, priority):
+    def _add(self, phase, bucket, function, priority):
         if not callable(function):
             raise TypeError("middleware must be callable")
         try:
@@ -41,17 +44,17 @@ class MiddlewareManager:
             raise ValueError("priority must be between HIGHEST and LOWEST") from exc
         self._sequence += 1
         bucket.append((level, self._sequence, function))
-        bucket.sort(key=lambda item: (item[0], item[1]))
+        self._native_tables.pop(phase, None)
         return function
 
     def add_before_middleware(self, function, priority=MiddlewarePriority.NORMAL):
-        return self._add(self._before, function, priority)
+        return self._add("before", self._before, function, priority)
 
     def add_after_middleware(self, function, priority=MiddlewarePriority.NORMAL):
-        return self._add(self._after, function, priority)
+        return self._add("after", self._after, function, priority)
 
     def add_error_middleware(self, function, priority=MiddlewarePriority.NORMAL):
-        return self._add(self._error, function, priority)
+        return self._add("error", self._error, function, priority)
 
     def before_middleware(self, priority=MiddlewarePriority.NORMAL):
         return lambda function: self.add_before_middleware(function, priority)
@@ -64,26 +67,43 @@ class MiddlewareManager:
 
     def remove(self, function) -> bool:
         removed = False
-        for bucket in (self._before, self._after, self._error):
+        for phase, bucket in (("before", self._before), ("after", self._after), ("error", self._error)):
             old_size = len(bucket)
             bucket[:] = [item for item in bucket if item[2] != function]
-            removed = removed or len(bucket) != old_size
+            if len(bucket) != old_size:
+                self._native_tables.pop(phase, None)
+                removed = True
         return removed
+
+    def _ordered(self, phase: str, bucket):
+        snapshot = tuple(bucket)
+        signature = tuple((priority, sequence) for priority, sequence, _ in snapshot)
+        cached = self._native_tables.get(phase)
+        if cached is None or cached[0] != signature:
+            registrations = [
+                {"phase": phase, "priority": priority, "sequence": sequence}
+                for priority, sequence, _ in snapshot
+            ]
+            table = NativeMiddlewareTable(registrations)
+            self._native_tables[phase] = (signature, table)
+        else:
+            table = cached[1]
+        return tuple(snapshot[index][2] for index in table.ordered_indices(phase))
 
     async def run(self, bot, message, handler, *handler_args):
         context: dict[str, Any] = {}
         try:
-            for _, _, middleware in tuple(self._before):
+            for middleware in self._ordered("before", self._before):
                 allowed = await _call(middleware, bot, message, context)
                 if allowed is False:
                     return None
             result = await _call(handler, *handler_args)
-            for _, _, middleware in tuple(self._after):
+            for middleware in self._ordered("after", self._after):
                 await _call(middleware, bot, message, context, result)
             return result
         except Exception as error:
             handled = False
-            for _, _, middleware in tuple(self._error):
+            for middleware in self._ordered("error", self._error):
                 handled = bool(await _call(middleware, bot, message, context, error)) or handled
             if not handled:
                 raise
