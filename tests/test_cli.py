@@ -10,6 +10,7 @@ def test_project_template_contains_no_real_token():
     assert "WEBUKA_TOKEN=replace_with_your_bot_token" in files[".env.example"]
     assert "WEBUKA_TOKEN" in files["bot.py"]
     assert "YOUR_TOKEN" not in files["bot.py"]
+    assert "await bot.stop()" in files["bot.py"]
 
 
 def test_init_creates_safe_starter_project(tmp_path: Path):
