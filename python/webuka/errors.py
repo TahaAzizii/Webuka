@@ -90,7 +90,7 @@ def translate_native_error(exc: RuntimeError) -> WebukaError:
     if message.startswith("Rubika API error"):
         return APIError(message, hint="Check the method name, parameters, bot permissions, and Rubika API response.")
     if "HTTP error:" in message:
-        match = re.search(r"HTTP error:\\s*(\\d{3})", message)
+        match = re.search(r"HTTP error:\s*(\d{3})", message)
         status_code = int(match.group(1)) if match else None
         return HTTPError(
             message,
