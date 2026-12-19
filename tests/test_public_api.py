@@ -166,7 +166,7 @@ def test_sync_inline_query_prefix_uses_regular_handler():
     assert seen == [(bot, "/search cats")]
 
 
-def test_robot_run_is_awaitable_inside_async_application():
+def test_webot_run_is_awaitable_inside_async_application():
     bot = webuka.Webot("test-token")
     calls = []
 
