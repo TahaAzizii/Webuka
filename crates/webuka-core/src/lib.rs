@@ -715,13 +715,48 @@ fn match_handler_indices(
 
     let mut matched = Vec::new();
     for (index, registration) in registrations.iter().enumerate() {
-        let kind = registration.get("kind").and_then(Value::as_str).unwrap_or("");
+        if !registration.is_object() {
+            return Err(PyValueError::new_err(format!(
+                "handler registration {index} must be a JSON object"
+            )));
+        }
+        let kind = registration.get("kind").and_then(Value::as_str).ok_or_else(|| {
+            PyValueError::new_err(format!(
+                "handler registration {index} requires a string 'kind'"
+            ))
+        })?;
+        if !matches!(kind, "message" | "edited_message" | "callback" | "inline_query" | "event") {
+            return Err(PyValueError::new_err(format!(
+                "handler registration {index} has unsupported kind '{kind}'"
+            )));
+        }
+
+        for field in ["commands", "event_types"] {
+            match registration.get(field) {
+                None | Some(Value::Null) => {}
+                Some(Value::Array(values)) if values.iter().all(Value::is_string) => {}
+                Some(_) => {
+                    return Err(PyValueError::new_err(format!(
+                        "handler registration {index} field '{field}' must be an array of strings or null"
+                    )));
+                }
+            }
+        }
+        match registration.get("button_id") {
+            None | Some(Value::Null) | Some(Value::String(_)) => {}
+            Some(_) => {
+                return Err(PyValueError::new_err(format!(
+                    "handler registration {index} field 'button_id' must be a string or null"
+                )));
+            }
+        }
+
         let kind_matches = match kind {
             "message" => update_type == "NewMessage",
             "edited_message" => update_type == "UpdatedMessage",
             "callback" | "inline_query" => update_type == "ReceiveQuery",
             "event" => !matches!(update_type, "NewMessage" | "UpdatedMessage" | "ReceiveQuery"),
-            _ => false,
+            _ => unreachable!("kind was validated above"),
         };
         if !kind_matches {
             continue;
