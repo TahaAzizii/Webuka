@@ -867,7 +867,7 @@ fn evaluate_message_filter(
                 .and_then(|value| value.split_whitespace().next())
                 .map(|value| value.split('@').next().unwrap_or(value));
             match command {
-                Some(command) if values.is_empty() => true,
+                Some(_) if values.is_empty() => true,
                 Some(command) => values
                     .iter()
                     .any(|value| value.trim_start_matches('/') == command),
@@ -1278,7 +1278,7 @@ impl NativeMiddlewareTable {
         let mut after = Vec::new();
         let mut error = Vec::new();
         for (index, item) in registrations.iter().enumerate() {
-            let registration = item.downcast::<PyDict>().map_err(|_| {
+            let registration = item.cast::<PyDict>().map_err(|_| {
                 PyValueError::new_err(format!("middleware registration {index} must be an object"))
             })?;
             let phase: String = registration
@@ -1522,14 +1522,24 @@ impl NativeConversationRegistry {
                 self.capacity
             )));
         }
-        let id = self
-            .next_id
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
-                current.checked_add(1)
-            })
-            .map_err(|_| {
+        let id = loop {
+            let current = self.next_id.load(Ordering::Relaxed);
+            let next = current.checked_add(1).ok_or_else(|| {
                 PyRuntimeError::new_err("conversation waiter identifier space exhausted")
             })?;
+            if self
+                .next_id
+                .compare_exchange_weak(
+                    current,
+                    next,
+                    Ordering::Relaxed,
+                    Ordering::Relaxed,
+                )
+                .is_ok()
+            {
+                break current;
+            }
+        };
         let key = (chat_id.clone(), user_id.clone(), kind.clone());
         state.by_key.entry(key).or_default().push(id);
         state.by_chat.entry(chat_id.clone()).or_default().push(id);
