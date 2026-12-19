@@ -200,6 +200,29 @@ class Webot:
             "sendPoll", chat_id=chat_id, question=question, options=options, **params
         )
 
+    async def send_quiz(
+        self, chat_id: str, question: str, options: list[str],
+        correct_option_index: int, hint: str | None = None, **params: Any
+    ) -> dict[str, Any]:
+        if isinstance(correct_option_index, bool) or not isinstance(correct_option_index, int):
+            raise ValueError("correct_option_index must be an integer")
+        if not 0 <= correct_option_index < len(options):
+            raise ValueError("correct_option_index is outside the options list")
+        if hint is not None:
+            params["hint"] = hint
+        return await self.send_poll(
+            chat_id, question, options, type="Quiz",
+            correct_option_index=correct_option_index, **params
+        )
+
+    async def close_poll(self, chat_id: str, message_id: str) -> dict[str, Any]:
+        return await self.api_call(
+            "closePoll", chat_id=chat_id, message_id=message_id
+        )
+
+    async def translate_message(self, **params: Any) -> dict[str, Any]:
+        return await self.api.translate_message(**params)
+
     async def send_location(self, chat_id: str, latitude: float, longitude: float, **params: Any) -> dict[str, Any]:
         return await self.api_call(
             "sendLocation", chat_id=chat_id, latitude=latitude, longitude=longitude, **params
