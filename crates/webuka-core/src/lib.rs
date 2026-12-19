@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{Mutex, Semaphore};
 use tokio::time::Instant;
 use tokio_util::io::ReaderStream;
@@ -390,7 +390,7 @@ impl NativeClient {
                     "Upload file is {size} bytes; configured maximum is {limit} bytes"
                 )));
             }
-            let body = Body::wrap_stream(ReaderStream::new(file));
+            let body = Body::wrap_stream(ReaderStream::new(file.take(size)));
             let part = Part::stream_with_length(body, size)
                 .file_name(name)
                 .mime_str(&content_type)
