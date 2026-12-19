@@ -935,18 +935,18 @@ fn parse_poll_response<'py>(
     let value: Value = pythonize::depythonize(response).map_err(|err| {
         PyValueError::new_err(format!("getUpdates response must be JSON-compatible: {err}"))
     })?;
-    let root = value.as_object().ok_or_else(|| {
-        PyValueError::new_err("getUpdates response must be a JSON object")
-    })?;
+    let root = value
+        .as_object()
+        .ok_or_else(|| PyValueError::new_err("getUpdates response must be a JSON object"))?;
     let data = root.get("data").unwrap_or(&value);
-    let payload = data.as_object().ok_or_else(|| {
-        PyValueError::new_err("getUpdates response data must be a JSON object")
-    })?;
+    let payload = data
+        .as_object()
+        .ok_or_else(|| PyValueError::new_err("getUpdates response data must be a JSON object"))?;
     let empty_updates = Value::Array(Vec::new());
     let updates_value = payload.get("updates").unwrap_or(&empty_updates);
-    let updates = updates_value.as_array().ok_or_else(|| {
-        PyValueError::new_err("getUpdates returned a non-list 'updates' field")
-    })?;
+    let updates = updates_value
+        .as_array()
+        .ok_or_else(|| PyValueError::new_err("getUpdates returned a non-list 'updates' field"))?;
     if updates.iter().any(|update| !update.is_object()) {
         return Err(PyValueError::new_err(
             "getUpdates returned an update that is not an object",
