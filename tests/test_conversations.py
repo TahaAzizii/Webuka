@@ -23,7 +23,7 @@ def test_waiter_timeout_is_cleaned_up():
     async def run():
         try:
             await bot.wait_for_message("chat", timeout=0.01)
-        except TimeoutError:
+        except asyncio.TimeoutError:
             pass
         assert bot.get_pending_asks() == []
     asyncio.run(run())
