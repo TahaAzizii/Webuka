@@ -54,8 +54,8 @@ def test_keypad_helpers_delegate_to_existing_api_methods():
     bot = Webot("test-token")
     calls = []
 
-    async def edit_chat_keypad(chat_id, keypad):
-        calls.append(("chat", chat_id, keypad))
+    async def edit_chat_keypad(chat_id, keypad=None, *, chat_keypad_type=None):
+        calls.append(("chat", chat_id, keypad, chat_keypad_type))
         return {"ok": True}
 
     async def edit_message_keypad(chat_id, message_id, keypad):
@@ -68,7 +68,7 @@ def test_keypad_helpers_delegate_to_existing_api_methods():
     assert asyncio.run(bot.remove_keypad("chat-1")) == {"ok": True}
     assert asyncio.run(bot.edit_inline_keypad("chat-1", "m-1", {"rows": []})) == {"ok": True}
     assert calls == [
-        ("chat", "chat-1", None),
+        ("chat", "chat-1", None, "Remove"),
         ("inline", "chat-1", "m-1", {"rows": []}),
     ]
 
@@ -252,3 +252,93 @@ def test_webot_membership_helpers_reject_inactive_and_unknown_statuses():
 
     asyncio.run(run())
 
+
+
+
+def test_set_commands_uses_official_bot_commands_parameter():
+    bot = Webot("test-token")
+    calls = []
+
+    async def api_call(method, **params):
+        calls.append((method, params))
+        return {"ok": True}
+
+    bot.api_call = api_call
+    commands = [{"command": "start", "description": "Start"}]
+    assert asyncio.run(bot.set_commands(commands)) == {"ok": True}
+    assert calls == [("setCommands", {"bot_commands": commands})]
+
+
+def test_edit_chat_keypad_uses_official_new_and_remove_enum():
+    bot = Webot("test-token")
+    calls = []
+
+    async def api_call(method, **params):
+        calls.append((method, params))
+        return {"ok": True}
+
+    bot.api_call = api_call
+    keypad = {"rows": [{"buttons": []}]}
+
+    async def run():
+        await bot.edit_chat_keypad("chat-1", keypad)
+        await bot.remove_keypad("chat-1")
+
+    asyncio.run(run())
+    assert calls == [
+        ("editChatKeypad", {
+            "chat_id": "chat-1",
+            "chat_keypad_type": "New",
+            "chat_keypad": keypad,
+        }),
+        ("editChatKeypad", {
+            "chat_id": "chat-1",
+            "chat_keypad_type": "Remove",
+        }),
+    ]
+
+
+def test_edit_chat_keypad_rejects_invalid_enum_and_payload_combinations():
+    bot = Webot("test-token")
+    keypad = {"rows": []}
+
+    async def run():
+        for args, kwargs in (
+            (("chat-1", None), {"chat_keypad_type": "New"}),
+            (("chat-1", keypad), {"chat_keypad_type": "Remove"}),
+            (("chat-1", keypad), {"chat_keypad_type": "Invalid"}),
+        ):
+            try:
+                await bot.edit_chat_keypad(*args, **kwargs)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("invalid keypad contract must be rejected")
+
+    asyncio.run(run())
+
+
+def test_send_media_does_not_send_upload_type_to_send_file():
+    bot = Webot("test-token")
+    calls = []
+
+    async def request_send_file(media_type):
+        assert media_type == "Image"
+        return {"data": {"upload_url": "https://upload.example/file"}}
+
+    async def upload_media_file(*args, **kwargs):
+        return {"data": {"file_id": "file-1"}}
+
+    async def send_file(chat_id, file_id, **params):
+        calls.append((chat_id, file_id, params))
+        return {"ok": True}
+
+    bot.request_send_file = request_send_file
+    bot.upload_media_file = upload_media_file
+    bot.send_file = send_file
+
+    result = asyncio.run(bot.send_media(
+        "chat-1", "image.png", media_type="Image", text="caption"
+    ))
+    assert result == {"ok": True}
+    assert calls == [("chat-1", "file-1", {"text": "caption"})]
