@@ -54,13 +54,13 @@ A method name alone is not proof of compatibility. Before marking a feature comp
 - [~] Named builders for documented inline button families; optional API-specific fields are passed through, not schema-validated
 - [ ] Contract tests for every button payload and interactive response
 - [~] `editChatKeypad` and `editMessageKeypad` API methods
-- [ ] Dedicated remove/disable keypad helpers
+- [~] `remove_keypad` and `edit_inline_keypad` helpers; API-level removal behavior still needs integration testing
 
 ## Files and media
 
 - [x] `requestSendFile` upload negotiation and file_id extraction
 - [x] Rust multipart streaming upload and bounded streaming download
-- [x] `getFile`, download URL and local download helpers
+- [x] `get_upload_url`, `getFile`, download URL and local download helpers
 - [x] Image, photo, video, document, file, music, voice and GIF convenience methods
 - [~] Sticker send/reply convenience methods; live API contract test remains
 - [ ] Mini-GIF, resend and avatar helpers
