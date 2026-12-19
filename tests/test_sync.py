@@ -187,3 +187,15 @@ def test_sync_message_handler_rejects_returned_coroutine():
 
     asyncio.run(run())
     bot.close()
+
+
+
+def test_sync_scheduled_task_timeout_uses_builtin_timeout_error():
+    from webuka import SyncScheduledTask
+
+    task = SyncScheduledTask(10, lambda: "done")
+    with pytest.raises(TimeoutError, match="scheduled task"):
+        task.result(timeout=0.001)
+    with pytest.raises(TimeoutError, match="scheduled task"):
+        task.exception(timeout=0.001)
+    assert task.cancel()
