@@ -1,6 +1,6 @@
 import asyncio
 
-from webuka import MemoryStateStore, SQLiteStateStore, Webot
+from webuka import MemoryStateStore, SQLiteStateStore, StateCapacityError, Webot
 
 
 def test_memory_state_store_namespace_ttl_and_capacity():
@@ -13,8 +13,14 @@ def test_memory_state_store_namespace_ttl_and_capacity():
         await asyncio.sleep(0.02)
         assert await store.get("temp") is None
         await store.set("other", 2)
-        await store.set("third", 3)
+        try:
+            await store.set("third", 3)
+        except StateCapacityError:
+            pass
+        else:
+            raise AssertionError("state capacity must be enforced")
         assert await store.delete("other")
+        await store.set("third", 3)
         assert await store.clear(namespace="flow") == 1
     asyncio.run(run())
 
