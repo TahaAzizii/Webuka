@@ -128,7 +128,7 @@ class SQLiteStateStore:
 
     def _connect(self):
         connection = sqlite3.connect(self.path, timeout=self.timeout)
-        connection.execute("PRAGMA busy_timeout=5000")
+        connection.execute(f"PRAGMA busy_timeout={int(self.timeout * 1000)}")
         return connection
 
     @contextmanager
