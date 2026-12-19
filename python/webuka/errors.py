@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 
 
@@ -37,8 +38,13 @@ class APIError(WebukaError):
 
 class HTTPError(WebukaError):
     """The HTTP server returned a non-success status."""
+
     code = "HTTP_ERROR"
     color = "\033[31m"
+
+    def __init__(self, message: str, *, status_code: int | None = None, hint: str | None = None) -> None:
+        super().__init__(message, hint=hint)
+        self.status_code = status_code
 
 
 class TransportError(WebukaError):
@@ -84,7 +90,13 @@ def translate_native_error(exc: RuntimeError) -> WebukaError:
     if message.startswith("Rubika API error"):
         return APIError(message, hint="Check the method name, parameters, bot permissions, and Rubika API response.")
     if "HTTP error:" in message:
-        return HTTPError(message, hint="Check the endpoint, request parameters, and the remote service status.")
+        match = re.search(r"HTTP error:\\s*(\\d{3})", message)
+        status_code = int(match.group(1)) if match else None
+        return HTTPError(
+            message,
+            status_code=status_code,
+            hint="Check the endpoint, request parameters, and the remote service status.",
+        )
     if "configured maximum" in message or "configured limit of" in message:
         return TransferLimitError(message, hint="Increase max_upload_bytes or pass a smaller file when appropriate.")
     if "upload" in message.lower() or "download" in message.lower():
