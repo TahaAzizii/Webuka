@@ -82,7 +82,7 @@ def test_sync_scheduled_message_can_be_cancelled(monkeypatch):
 
 def test_sync_scheduled_message_validates_delay():
     bot = Bot("test-token")
-    with pytest.raises(ValueError, match="finite non-negative"):
+    with pytest.raises(ValueError, match="finite number"):
         bot.send_scheduled_message("chat", "hello", delay=float("nan"))
 
 
