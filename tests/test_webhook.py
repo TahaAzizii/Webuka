@@ -93,3 +93,64 @@ def test_webhook_rejects_overload_before_reading_second_body():
     status, sent = asyncio.run(run())
     assert status == 503
     assert sent[0]["status"] == 200
+
+
+def test_webhook_rejects_duplicate_update_while_first_is_processing():
+    bot = Webot("test-token")
+    app = bot.webhook_app(max_concurrent_updates=2)
+    async def run():
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        async def slow_dispatch(update):
+            entered.set()
+            await release.wait()
+        bot._dispatch_update = slow_dispatch
+        body = b'{"type":"StartedBot","update_id":"same-inflight"}'
+        first_sent = []
+        async def receive():
+            return {"type":"http.request", "body": body, "more_body": False}
+        async def send(message):
+            first_sent.append(message)
+        first = asyncio.create_task(app(
+            {"type":"http", "method":"POST", "path":"/webhook", "headers":[]},
+            receive, send,
+        ))
+        await entered.wait()
+        second_status, _ = await call_asgi(app, body=body)
+        release.set()
+        await first
+        return second_status, first_sent
+    status, sent = asyncio.run(run())
+    assert status == 503
+    assert sent[0]["status"] == 200
+
+
+def test_webhook_capacity_check_does_not_queue_waiting_requests():
+    bot = Webot("test-token")
+    app = bot.webhook_app(max_concurrent_updates=1)
+    async def run():
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        async def slow_dispatch(update):
+            entered.set()
+            await release.wait()
+        bot._dispatch_update = slow_dispatch
+        body = b'{"type":"StartedBot"}'
+        first_sent = []
+        async def receive():
+            return {"type":"http.request", "body": body, "more_body": False}
+        async def send(message):
+            first_sent.append(message)
+        first = asyncio.create_task(app(
+            {"type":"http", "method":"POST", "path":"/webhook", "headers":[]},
+            receive, send,
+        ))
+        await entered.wait()
+        statuses = []
+        for _ in range(10):
+            status, _ = await call_asgi(app, body=body)
+            statuses.append(status)
+        release.set()
+        await first
+        return statuses
+    assert asyncio.run(run()) == [503] * 10
