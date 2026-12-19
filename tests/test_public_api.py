@@ -97,3 +97,16 @@ def test_response_limit_error_is_not_misclassified_as_transfer_limit():
         RuntimeError("Upload file is 100 bytes; configured maximum is 10 bytes")
     )
     assert isinstance(upload_error, TransferLimitError)
+
+
+def test_configuration_rejects_booleans_and_non_integer_limits():
+    for options in (
+        {"timeout": True},
+        {"max_concurrent_requests": 1.5},
+        {"max_response_bytes": True},
+        {"max_upload_bytes": 1.5},
+        {"max_concurrent_handlers": False},
+        {"max_requests_per_second": True},
+    ):
+        with pytest.raises(ValueError):
+            webuka.Webot("test-token", **options)
