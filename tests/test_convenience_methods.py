@@ -1,6 +1,6 @@
 import asyncio
 
-from webuka import Webot
+from webuka import Bot, Webot
 
 
 def test_send_sticker_uses_dedicated_api_endpoint():
@@ -264,3 +264,40 @@ def test_singular_webhook_alias_rejects_missing_endpoint_type():
         assert "endpoint_type" in str(exc)
     else:
         raise AssertionError("endpoint type must be explicit for update_bot_endpoint")
+
+
+def test_sync_bot_preserves_corrected_api_payloads():
+    bot = Bot("test-token")
+    calls = []
+
+    async def api_call(method, **params):
+        calls.append((method, params))
+        return {"status": "OK"}
+
+    bot._webot.api_call = api_call
+    commands = [{"command": "start", "description": "Start"}]
+    keypad = {"rows": []}
+    try:
+        assert bot.set_commands(commands) == {"status": "OK"}
+        assert bot.update_webhook("https://example.test/hook") == {"status": "OK"}
+        assert bot.edit_chat_keypad("chat-1", keypad) == {"status": "OK"}
+        assert bot.remove_keypad("chat-1") == {"status": "OK"}
+    finally:
+        bot.close()
+
+    assert calls == [
+        ("setCommands", {"bot_commands": commands}),
+        ("updateBotEndpoints", {
+            "url": "https://example.test/hook",
+            "type": "ReceiveUpdate",
+        }),
+        ("editChatKeypad", {
+            "chat_id": "chat-1",
+            "chat_keypad_type": "New",
+            "chat_keypad": keypad,
+        }),
+        ("editChatKeypad", {
+            "chat_id": "chat-1",
+            "chat_keypad_type": "Remove",
+        }),
+    ]
