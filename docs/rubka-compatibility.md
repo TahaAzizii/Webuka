@@ -35,7 +35,7 @@ async def text(bot: Robot, message: Message):
     await message.reply(message.text or "")
 
 async def main():
-    await bot.start()
+    await bot.run()
 
 asyncio.run(main())
 ```
