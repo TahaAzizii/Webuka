@@ -684,6 +684,65 @@ impl NativeUpdateQueue {
     }
 }
 
+/// Select matching handler registrations using native update/command metadata.
+#[pyfunction]
+fn match_handler_indices(
+    update: &Bound<'_, PyDict>,
+    handlers: &Bound<'_, PyList>,
+) -> PyResult<Vec<usize>> {
+    let update_value: Value = pythonize::depythonize(update).map_err(|err| {
+        PyValueError::new_err(format!("update must be JSON-compatible: {err}"))
+    })?;
+    let registrations: Vec<Value> = pythonize::depythonize(handlers).map_err(|err| {
+        PyValueError::new_err(format!("handler metadata must be JSON-compatible: {err}"))
+    })?;
+    let update_type = update_value.get("type").and_then(Value::as_str).unwrap_or("");
+    let inline = update_value.get("inline_message").unwrap_or(&Value::Null);
+    let message = update_value.get("new_message")
+        .or_else(|| update_value.get("updated_message"))
+        .unwrap_or(&update_value);
+    let text = message.get("text").and_then(Value::as_str).unwrap_or("");
+    let command = text.trim_start().strip_prefix('/')
+        .and_then(|value| value.split_whitespace().next())
+        .map(|value| value.split('@').next().unwrap_or(value));
+
+    let button_id = inline.get("button_id").and_then(Value::as_str)
+        .or_else(|| inline.get("aux_data").and_then(|v| v.get("button_id")).and_then(Value::as_str));
+
+    let mut matched = Vec::new();
+    for (index, registration) in registrations.iter().enumerate() {
+        let kind = registration.get("kind").and_then(Value::as_str).unwrap_or("");
+        let kind_matches = match kind {
+            "message" => update_type == "NewMessage",
+            "edited_message" => update_type == "UpdatedMessage",
+            "callback" | "inline_query" => update_type == "ReceiveQuery",
+            "event" => !matches!(update_type, "NewMessage" | "UpdatedMessage" | "ReceiveQuery"),
+            _ => false,
+        };
+        if !kind_matches {
+            continue;
+        }
+
+        if let Some(commands) = registration.get("commands").and_then(Value::as_array) {
+            if !commands.iter().any(|item| item.as_str() == command) {
+                continue;
+            }
+        }
+        if let Some(expected_button) = registration.get("button_id").and_then(Value::as_str) {
+            if Some(expected_button) != button_id {
+                continue;
+            }
+        }
+        if let Some(event_types) = registration.get("event_types").and_then(Value::as_array) {
+            if !event_types.iter().any(|item| item.as_str() == Some(update_type)) {
+                continue;
+            }
+        }
+        matched.push(index);
+    }
+    Ok(matched)
+}
+
 #[pyfunction]
 fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")
@@ -693,6 +752,7 @@ fn version() -> &'static str {
 fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<NativeClient>()?;
     module.add_class::<NativeUpdateQueue>()?;
+    module.add_function(wrap_pyfunction!(match_handler_indices, module)?)?;
     module.add_function(wrap_pyfunction!(version, module)?)?;
     Ok(())
 }
