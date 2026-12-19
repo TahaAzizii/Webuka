@@ -39,6 +39,7 @@ class Router:
                 "commands": normalized_commands, "button_id": button_id,
                 "event_types": normalized_events,
             })
+            self._native_table = None
             return function
         return decorator
 
@@ -60,7 +61,10 @@ class Router:
         self._handlers[:] = [
             entry for entry in self._handlers if entry["function"] != function
         ]
-        return len(self._handlers) != original_size
+        changed = len(self._handlers) != original_size
+        if changed:
+            self._native_table = None
+        return changed
 
     def include_router(self, router: "Router") -> "Router":
         if not isinstance(router, Router):
@@ -103,7 +107,7 @@ class Router:
         invoked = 0
         for router in self._walk():
             entries = tuple(router._handlers)
-            if self._native_table is None or len(self._native_table) != len(entries):
+            if router._native_table is None or len(router._native_table) != len(entries):
                 registrations = [
                     {
                         "kind": entry["kind"],
@@ -113,8 +117,8 @@ class Router:
                     }
                     for entry in entries
                 ]
-                self._native_table = NativeHandlerTable(registrations)
-            for index in self._native_table.match_indices(update):
+                router._native_table = NativeHandlerTable(registrations)
+            for index in router._native_table.match_indices(update):
                 entry = entries[index]
                 try:
                     if entry["commands"] is not None:
