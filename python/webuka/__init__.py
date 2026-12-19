@@ -264,7 +264,8 @@ class Webot:
             if entry["commands"] is not None:
                 if not message.text.startswith("/"):
                     continue
-                command = message.text[1:].split(maxsplit=1)[0].split("@", 1)[0]
+                parts = message.text[1:].split(maxsplit=1)
+                command = parts[0].split("@", 1)[0] if parts else ""
                 if command not in entry["commands"]:
                     continue
                 message.args = message.text.split()[1:]
@@ -345,7 +346,7 @@ class Webot:
 
 # Robot remains as a compatibility alias; Webot is the canonical public name.
 Robot = Webot
-Bot = Webot
+from .sync import Bot
 
 __all__ = [
     "APIError", "Bot", "CapacityError", "HTTPError", "NativeClient",
