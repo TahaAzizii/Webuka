@@ -151,15 +151,19 @@ def test_inline_query_prefix_rejects_empty_prefix():
         bot.on_inline_query_prefix("")
 
 
-
-
-
 def test_inline_query_prefix_rejects_whitespace_and_non_string_values():
     bot = webuka.Webot("test-token")
     for invalid_prefix in ("   ", "\t\n", None, 123):
         with pytest.raises(ValueError, match="non-empty"):
             bot.on_inline_query_prefix(invalid_prefix)
-\n\ndef test_sync_inline_query_prefix_uses_regular_handler():
+
+    sync_bot = webuka.Bot("test-token")
+    for invalid_prefix in ("   ", "\t\n", None, 123):
+        with pytest.raises(ValueError, match="non-empty"):
+            sync_bot.on_inline_query_prefix(invalid_prefix)
+
+
+def test_sync_inline_query_prefix_uses_regular_handler():
     bot = webuka.Bot("test-token")
     seen = []
 
