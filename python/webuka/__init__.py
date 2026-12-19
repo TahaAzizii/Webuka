@@ -1054,7 +1054,12 @@ class Webot:
                     groups: dict[tuple[str, str], list[Any]] = {}
                     for index, update in enumerate(updates):
                         if isinstance(update, dict):
-                            nested = update.get("inline_message") or update.get("new_message") or {}
+                            nested = (
+                                update.get("inline_message")
+                                or update.get("new_message")
+                                or update.get("updated_message")
+                                or {}
+                            )
                             chat_id = update.get("chat_id") or (
                                 nested.get("chat_id") if isinstance(nested, dict) else None
                             )
