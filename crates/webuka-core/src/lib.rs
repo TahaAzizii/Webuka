@@ -19,7 +19,10 @@ use tokio_util::io::ReaderStream;
 static TEMP_FILE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 fn is_loopback_host(url: &Url) -> bool {
-    matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
+    matches!(
+        url.host_str(),
+        Some("localhost" | "127.0.0.1" | "[::1]")
+    )
 }
 
 fn redirect_is_allowed(previous: &[Url], next: &Url) -> bool {
@@ -31,7 +34,6 @@ fn redirect_is_allowed(previous: &[Url], next: &Url) -> bool {
     });
     next.scheme() == "http" && initial_local_http && is_loopback_host(next)
 }
-
 
 async fn wait_for_rate_slot(rate_gate: &Arc<Mutex<Instant>>, interval: Option<Duration>) {
     if let Some(interval) = interval {
@@ -1697,7 +1699,6 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(version, module)?)?;
     Ok(())
 }
-
 
 #[cfg(test)]
 mod redirect_policy_tests {
