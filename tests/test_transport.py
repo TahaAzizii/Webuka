@@ -101,3 +101,19 @@ def test_native_http_errors_preserve_status_code_for_retry_policy():
     permanent = translate_native_error(RuntimeError("Rubika API HTTP error: 400"))
     assert isinstance(permanent, HTTPError)
     assert permanent.status_code == 400
+
+
+def test_non_json_http_error_preserves_status_for_retry_classification(mock_api):
+    from webuka.errors import HTTPError, translate_native_error
+
+    base_url, server = mock_api
+    server.status_code = 429
+    server.response_body = b"<html>rate limited</html>"
+    bot = Robot("local-token", base_url=base_url)
+
+    with pytest.raises(RuntimeError, match=r"HTTP error: 429") as caught:
+        asyncio.run(bot.api_call("echo"))
+
+    translated = translate_native_error(caught.value)
+    assert isinstance(translated, HTTPError)
+    assert translated.status_code == 429
