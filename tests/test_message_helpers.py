@@ -1,0 +1,90 @@
+import asyncio
+
+from webuka import JoinResult, Message, Webot
+
+
+def make_message(bot):
+    return Message(bot, {
+        "type": "NewMessage",
+        "chat_id": "current-chat",
+        "new_message": {
+            "message_id": "message-9",
+            "sender_id": "user-7",
+            "text": "hello",
+        },
+    })
+
+
+def test_message_membership_checks_and_mixed_join_result():
+    bot = Webot("test-token")
+
+    async def get_chat_member(*, chat_id, user_id):
+        assert user_id == "user-7"
+        if chat_id == "joined-chat":
+            return {"data": {"chat_member": {"user_id": user_id, "status": "Admin"}}}
+        if chat_id == "owner-chat":
+            return {"data": {"chat_member": {"user_id": user_id, "status": "Owner"}}}
+        return {"data": {"chat_member": {}}}
+
+    bot.get_chat_member = get_chat_member
+    message = make_message(bot)
+
+    async def run():
+        result = await message.is_member(["joined-chat", "missing-chat"])
+        assert isinstance(result, JoinResult)
+        assert result.joined == ["joined-chat"]
+        assert result.not_joined == ["missing-chat"]
+        assert not result.all_joined
+        assert await message.is_admin("joined-chat") is True
+        assert await message.is_creator("owner-chat") is True
+        assert await message.is_join("joined-chat") is True
+        assert await message.check_join("missing-chat") is False
+
+    asyncio.run(run())
+
+
+def test_message_author_properties_use_chat_helpers():
+    bot = Webot("test-token")
+
+    async def get_name(*, chat_id):
+        assert chat_id == "user-7"
+        return {"data": {"first_name": "Taha", "last_name": "Azizi"}}
+
+    async def get_username(*, chat_id):
+        assert chat_id == "user-7"
+        return {"data": {"username": "taha"}}
+
+    async def get_chat(chat_id):
+        return {"data": {"chat_id": chat_id, "first_name": "Taha"}}
+
+    bot.get_name = get_name
+    bot.get_username = get_username
+    bot.get_chat = get_chat
+    message = make_message(bot)
+
+    async def run():
+        assert await message.author_name == "Taha Azizi"
+        assert await message.name == "Taha Azizi"
+        assert await message.username == "taha"
+        assert (await message.author_info)["data"]["chat_id"] == "user-7"
+
+    asyncio.run(run())
+
+
+def test_message_copy_uses_current_source_context():
+    bot = Webot("test-token")
+    calls = []
+
+    async def api_call(method, **params):
+        calls.append((method, params))
+        return {"ok": True}
+
+    bot.api_call = api_call
+    message = make_message(bot)
+
+    assert asyncio.run(message.copy_message("target-chat")) == {"ok": True}
+    assert calls == [("copyMessage", {
+        "from_chat_id": "current-chat",
+        "message_id": "message-9",
+        "to_chat_id": "target-chat",
+    })]
