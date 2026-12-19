@@ -70,3 +70,19 @@ def test_native_matcher_rejects_malformed_handler_metadata(registration):
 def test_native_matcher_rejects_missing_or_invalid_update_type(update):
     with pytest.raises(ValueError, match="update requires a non-empty string"):
         match_handler_indices(update, [{"kind": "event", "event_types": None}])
+
+
+
+def test_native_event_matcher_uses_nested_event_data_type():
+    from webuka._native import match_handler_indices
+
+    handlers = [
+        {"kind": "event", "event_types": ["BotJoined"]},
+        {"kind": "event", "event_types": ["BotRemoved"]},
+        {"kind": "event", "event_types": ["EventData"]},
+    ]
+    update = {
+        "type": "EventData",
+        "event_data": {"type": "BotJoined", "join_type": "Admin"},
+    }
+    assert match_handler_indices(update, handlers) == [0, 2]
