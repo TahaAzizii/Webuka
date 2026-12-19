@@ -13,7 +13,25 @@ import mimetypes
 import time
 from typing import Any, Iterable
 
-from ._native import NativeClient, version
+try:
+    from ._native import NativeClient, version
+except (ImportError, OSError) as _native_import_error:
+    class NativeClient:
+        """Fail clearly when the optional compiled extension cannot be loaded."""
+
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            raise RuntimeError(
+                "Webuka's Rust extension is unavailable. Install a compatible "
+                "wheel or build the extension with 'maturin develop'."
+            ) from _native_import_error
+
+    def version() -> str:
+        """Return package metadata version when the native module is unavailable."""
+        try:
+            from importlib.metadata import PackageNotFoundError, version as package_version
+            return package_version("webuka")
+        except PackageNotFoundError:
+            return "0+native-unavailable"
 from .models import InlineMessage, JoinResult, Message
 from .keyboards import ChatKeypadBuilder, InlineBuilder
 from .router import Router
