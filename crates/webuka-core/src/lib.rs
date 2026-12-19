@@ -1137,9 +1137,13 @@ impl NativeRetryPolicy {
 }
 
 /// Native stable ordering table for before/after/error middleware phases.
+/// Indices are sorted once at construction, not on every dispatch.
 #[pyclass]
 struct NativeMiddlewareTable {
     entries: Vec<(String, u8, u64)>,
+    before: Vec<usize>,
+    after: Vec<usize>,
+    error: Vec<usize>,
 }
 
 #[pymethods]
@@ -1147,6 +1151,9 @@ impl NativeMiddlewareTable {
     #[new]
     fn new(registrations: &Bound<'_, PyList>) -> PyResult<Self> {
         let mut entries = Vec::with_capacity(registrations.len());
+        let mut before = Vec::new();
+        let mut after = Vec::new();
+        let mut error = Vec::new();
         for (index, item) in registrations.iter().enumerate() {
             let registration = item.downcast::<PyDict>().map_err(|_| {
                 PyValueError::new_err(format!("middleware registration {index} must be an object"))
@@ -1172,21 +1179,36 @@ impl NativeMiddlewareTable {
             if sequence == 0 {
                 return Err(PyValueError::new_err("middleware sequence must be greater than zero"));
             }
+            match phase.as_str() {
+                "before" => before.push((index, priority, sequence)),
+                "after" => after.push((index, priority, sequence)),
+                "error" => error.push((index, priority, sequence)),
+                _ => unreachable!(),
+            }
             entries.push((phase, priority, sequence));
         }
-        Ok(Self { entries })
+        let sort_indices = |items: &mut Vec<(usize, u8, u64)>| {
+            items.sort_unstable_by_key(|(index, priority, sequence)| (*priority, *sequence, *index));
+        };
+        sort_indices(&mut before);
+        sort_indices(&mut after);
+        sort_indices(&mut error);
+        Ok(Self {
+            entries,
+            before: before.into_iter().map(|item| item.0).collect(),
+            after: after.into_iter().map(|item| item.0).collect(),
+            error: error.into_iter().map(|item| item.0).collect(),
+        })
     }
 
-    /// Return registration indices ordered by priority then insertion sequence.
+    /// Return a precomputed phase order; no sorting occurs during dispatch.
     fn ordered_indices(&self, phase: &str) -> PyResult<Vec<usize>> {
-        if !matches!(phase, "before" | "after" | "error") {
-            return Err(PyValueError::new_err("middleware phase must be before, after, or error"));
+        match phase {
+            "before" => Ok(self.before.clone()),
+            "after" => Ok(self.after.clone()),
+            "error" => Ok(self.error.clone()),
+            _ => Err(PyValueError::new_err("middleware phase must be before, after, or error")),
         }
-        let mut indices: Vec<usize> = self.entries.iter().enumerate()
-            .filter_map(|(index, entry)| (entry.0 == phase).then_some(index))
-            .collect();
-        indices.sort_by_key(|&index| (self.entries[index].1, self.entries[index].2, index));
-        Ok(indices)
     }
 
     fn __len__(&self) -> usize {
