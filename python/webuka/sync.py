@@ -474,55 +474,89 @@ class Bot:
 
     def close(self, timeout: float = 30.0) -> None:
         """Stop the bot, cancel remaining tasks and close its dedicated event loop."""
-        if not math.isfinite(timeout) or timeout <= 0:
+        if (
+            isinstance(timeout, bool)
+            or not isinstance(timeout, (int, float))
+            or not math.isfinite(timeout)
+            or timeout <= 0
+        ):
             raise ValueError("timeout must be a finite number greater than zero")
-        thread = self._loop_thread
-        loop = self._loop
-        if self._closed:
-            if thread is not None and thread.is_alive():
+
+        with self._loop_lock:
+            thread = self._loop_thread
+            loop = self._loop
+            ready = self._loop_ready
+            if thread is not None and threading.current_thread() is thread:
+                raise RuntimeError("Bot.close() cannot run on its own event-loop thread")
+            self._closed = True
+
+        if thread is None:
+            with self._loop_lock:
+                self._loop = None
+                self._loop_thread = None
+            return
+
+        # The worker may have been started but not yet published its loop.
+        if loop is None:
+            ready.wait(timeout=timeout)
+            with self._loop_lock:
+                loop = self._loop
+            if loop is None:
                 thread.join(timeout=timeout)
                 if thread.is_alive():
                     raise TimeoutError("Webuka Sync event loop did not close before the timeout")
-            self._loop_thread = None
-            self._loop = None
+                with self._loop_lock:
+                    if self._loop_thread is thread:
+                        self._loop_thread = None
+                        self._loop = None
+                return
+
+        if not thread.is_alive():
+            with self._loop_lock:
+                if self._loop_thread is thread:
+                    self._loop_thread = None
+                    self._loop = None
             return
-        if thread is None or loop is None or not thread.is_alive():
-            self._closed = True
-            self._loop_thread = None
-            self._loop = None
-            return
-        if threading.current_thread() is thread:
-            raise RuntimeError("Bot.close() cannot run on its own event-loop thread")
+
         if not loop.is_running():
             thread.join(timeout=timeout)
             if thread.is_alive():
                 raise TimeoutError("Webuka Sync event loop did not close before the timeout")
-            self._closed = True
-            self._loop_thread = None
-            self._loop = None
+            with self._loop_lock:
+                if self._loop_thread is thread:
+                    self._loop_thread = None
+                    self._loop = None
             return
+
         self.stop()
 
         async def wait_until_stopped() -> None:
             while self._webot.is_running:
                 await asyncio.sleep(0.01)
 
-        future = asyncio.run_coroutine_threadsafe(wait_until_stopped(), loop)
+        shutdown_waiter = wait_until_stopped()
         try:
+            future = asyncio.run_coroutine_threadsafe(shutdown_waiter, loop)
             future.result(timeout=timeout)
         except TimeoutError:
+            if inspect.iscoroutine(shutdown_waiter):
+                shutdown_waiter.close()
             loop.call_soon_threadsafe(loop.stop)
             thread.join(timeout=timeout)
-            self._closed = True
             raise TimeoutError("Webuka Bot did not stop before the close timeout")
+        except BaseException:
+            if inspect.iscoroutine(shutdown_waiter):
+                shutdown_waiter.close()
+            raise
+
         loop.call_soon_threadsafe(loop.stop)
         thread.join(timeout=timeout)
         if thread.is_alive():
-            self._closed = True
             raise TimeoutError("Webuka Sync event loop did not close before the timeout")
-        self._closed = True
-        self._loop_thread = None
-        self._loop = None
+        with self._loop_lock:
+            if self._loop_thread is thread:
+                self._loop_thread = None
+                self._loop = None
 
     def __enter__(self) -> "Bot":
         return self
