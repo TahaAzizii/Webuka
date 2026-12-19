@@ -60,3 +60,27 @@ def test_metadata_builder_caps_parts_and_build_returns_independent_data():
 def test_metadata_builder_rejects_unpaired_surrogates():
     with pytest.raises(ValueError, match="invalid Unicode"):
         MessageMetadataBuilder("\ud800").bold(0, 1)
+
+
+
+def test_metadata_payload_can_be_passed_to_send_message():
+    from webuka import Webot
+    import asyncio
+
+    bot = Webot("test-token")
+    calls = []
+
+    async def api_call(method, **params):
+        calls.append((method, params))
+        return {"status": "OK", "data": {"message_id": "m1"}}
+
+    bot.api_call = api_call
+    metadata = MessageMetadataBuilder("Hello 😀").bold(0, 5).build()
+    result = asyncio.run(bot.send_message("chat-1", "Hello 😀", metadata=metadata))
+
+    assert result["status"] == "OK"
+    assert calls == [("sendMessage", {
+        "chat_id": "chat-1",
+        "text": "Hello 😀",
+        "metadata": {"meta_data_parts": [{"type": "Bold", "from_index": 0, "length": 5}]},
+    })]
