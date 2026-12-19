@@ -258,6 +258,15 @@ class Webot:
             raise ValueError(f"media_type must be one of: {', '.join(sorted(allowed))}")
         return await self.api_call("requestSendFile", type=media_type)
 
+    async def get_upload_url(self, media_type: str = "File") -> str:
+        """Return the upload URL for a supported media type."""
+        result = await self.request_send_file(media_type)
+        data = result.get("data", result)
+        upload_url = data.get("upload_url") if isinstance(data, dict) else None
+        if not isinstance(upload_url, str) or not upload_url:
+            raise ProtocolError("requestSendFile response did not contain data.upload_url")
+        return upload_url
+
     async def upload_media_file(
         self, upload_url: str, path: str, *, file_name: str | None = None,
         content_type: str | None = None,
