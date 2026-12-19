@@ -221,17 +221,19 @@ impl NativeClient {
                 response_body.extend_from_slice(&chunk);
             }
 
+            if !status.is_success() {
+                // Preserve the HTTP status even when a proxy/CDN returns HTML or
+                // another non-JSON body; retry policy depends on this distinction.
+                return Err(PyRuntimeError::new_err(format!(
+                    "Rubika API HTTP error: {status}"
+                )));
+            }
+
             let value: Value = serde_json::from_slice(&response_body).map_err(|err| {
                 PyRuntimeError::new_err(format!(
                     "Rubika API returned invalid JSON (HTTP {status}): {err}"
                 ))
             })?;
-
-            if !status.is_success() {
-                return Err(PyRuntimeError::new_err(format!(
-                    "Rubika API HTTP error: {status}"
-                )));
-            }
             if let Some(api_status) = value.get("status").and_then(Value::as_str) {
                 if api_status != "OK" {
                     let detail = value
