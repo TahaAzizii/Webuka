@@ -759,7 +759,10 @@ class Webot:
             timeout = _finite_number(timeout, "timeout")
             if timeout < 0:
                 raise ValueError("timeout must be non-negative")
-            await asyncio.wait_for(self._ready_event.wait(), timeout)
+            try:
+                await asyncio.wait_for(self._ready_event.wait(), timeout)
+            except asyncio.TimeoutError as exc:
+                raise TimeoutError("Webot did not become ready before the timeout") from exc
 
     def add_task(self, awaitable):
         if not inspect.isawaitable(awaitable):
@@ -1221,7 +1224,7 @@ class Webot:
                             stop_event.wait(), timeout=retry_delay
                         )
                         break
-                    except TimeoutError:
+                    except asyncio.TimeoutError:
                         pass
                     continue
                 try:
