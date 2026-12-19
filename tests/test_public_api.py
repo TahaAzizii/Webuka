@@ -111,3 +111,21 @@ def test_configuration_rejects_booleans_and_non_integer_limits():
     ):
         with pytest.raises(ValueError):
             webuka.Webot("test-token", **options)
+
+
+
+def test_client_rejects_unbounded_resource_configuration():
+    for options in (
+        {"max_concurrent_requests": 1025},
+        {"max_response_bytes": 1024 * 1024 * 1024 + 1},
+        {"max_upload_bytes": 1024 * 1024 * 1024 + 1},
+        {"state_db": ""},
+        {"persist_offset": 1},
+        {"offset_key": "   "},
+    ):
+        try:
+            Webot("test-token", **options)
+        except (ValueError, TypeError):
+            pass
+        else:
+            raise AssertionError(f"invalid client configuration must be rejected: {options}")
