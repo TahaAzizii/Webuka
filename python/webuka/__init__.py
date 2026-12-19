@@ -887,6 +887,24 @@ class Webot:
             return function
         return decorator
 
+    def on_inline_query_prefix(
+        self, prefix: str, button_id: str | None = None
+    ):
+        """Register an inline-query handler only when its text starts with prefix."""
+        if not isinstance(prefix, str) or not prefix:
+            raise ValueError("prefix must be a non-empty string")
+        normalized_prefix = prefix if prefix.startswith("/") else f"/{prefix}"
+
+        def decorator(function):
+            async def dispatch(bot, inline_message):
+                if not inline_message.text.startswith(normalized_prefix):
+                    return
+                return await self._invoke(function, bot, inline_message)
+
+            self.on_inline_query(button_id)(dispatch)
+            return function
+        return decorator
+
     def on_event(self, event_type: Any = None):
         """Register a handler for non-message update events."""
         allowed = None if event_type is None else (
