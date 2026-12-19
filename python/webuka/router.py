@@ -5,18 +5,19 @@ import inspect
 from typing import Any, Callable
 
 from .models import InlineMessage, Message
-from ._native import match_handler_indices
+from ._native import NativeHandlerTable
 
 
 class Router:
     """Group message, edited-message, callback and event handlers."""
 
-    __slots__ = ("name", "_handlers", "_routers")
+    __slots__ = ("name", "_handlers", "_routers", "_native_table")
 
     def __init__(self, *, name: str | None = None) -> None:
         self.name = name or "router"
         self._handlers: list[dict[str, Any]] = []
         self._routers: list["Router"] = []
+        self._native_table: NativeHandlerTable | None = None
 
     def _register(self, kind, *, predicates=(), commands=None, button_id=None, event_types=None):
         for predicate in predicates:
@@ -102,16 +103,18 @@ class Router:
         invoked = 0
         for router in self._walk():
             entries = tuple(router._handlers)
-            registrations = [
-                {
-                    "kind": entry["kind"],
-                    "commands": sorted(entry["commands"]) if entry["commands"] is not None else None,
-                    "button_id": entry["button_id"],
-                    "event_types": sorted(entry["event_types"], key=str) if entry["event_types"] is not None else None,
-                }
-                for entry in entries
-            ]
-            for index in match_handler_indices(update, registrations):
+            if self._native_table is None or len(self._native_table) != len(entries):
+                registrations = [
+                    {
+                        "kind": entry["kind"],
+                        "commands": sorted(entry["commands"]) if entry["commands"] is not None else None,
+                        "button_id": entry["button_id"],
+                        "event_types": sorted(entry["event_types"], key=str) if entry["event_types"] is not None else None,
+                    }
+                    for entry in entries
+                ]
+                self._native_table = NativeHandlerTable(registrations)
+            for index in self._native_table.match_indices(update):
                 entry = entries[index]
                 try:
                     if entry["commands"] is not None:
