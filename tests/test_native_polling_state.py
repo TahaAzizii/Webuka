@@ -106,3 +106,16 @@ def test_native_poll_response_parser_rejects_non_string_offset():
 
     with pytest.raises(ValueError, match="must be a string or null"):
         parse_poll_response({"data": {"updates": [], "next_offset_id": 42}})
+
+
+
+def test_native_poll_response_rejects_updates_without_type():
+    from webuka._native import parse_poll_response
+
+    for updates in ([{}], [{"type": ""}], [{"type": None}]):
+        try:
+            parse_poll_response({"data": {"updates": updates}})
+        except ValueError as error:
+            assert "non-empty type" in str(error)
+        else:
+            raise AssertionError("updates without a type must be rejected")
