@@ -134,3 +134,24 @@ def test_upload_and_download_share_global_rate_limit(tmp_path):
         server.shutdown()
         thread.join(timeout=2)
         server.server_close()
+
+
+def test_get_file_url_rejects_malformed_nested_file_payload():
+    from webuka import ProtocolError
+
+    bot = Webot("test-token")
+
+    async def bad_file(file_id):
+        return {"data": {"file": "not-an-object"}}
+
+    bot.get_file = bad_file
+
+    async def run():
+        try:
+            await bot.get_url_file("file-id")
+        except ProtocolError as exc:
+            assert "data.file must be an object" in str(exc)
+        else:
+            raise AssertionError("malformed file metadata must raise ProtocolError")
+
+    asyncio.run(run())
