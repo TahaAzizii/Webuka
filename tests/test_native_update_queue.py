@@ -77,3 +77,22 @@ def test_queue_batch_enqueue_rejects_non_object_updates():
     with pytest.raises(ValueError, match="JSON object"):
         queue.try_push_many([{"update_id": 1}, ["not", "an", "object"]])
     assert len(queue) == 0
+
+
+def test_queue_grouped_drain_preserves_first_seen_group_and_chat_fifo():
+    queue = NativeUpdateQueue(5)
+    assert queue.try_push_many([
+        {"chat_id": "chat-a", "message_id": "a1"},
+        {"chat_id": "chat-b", "message_id": "b1"},
+        {"new_message": {"chat_id": "chat-a"}, "message_id": "a2"},
+        {"type": "non-chat-event"},
+    ])
+    assert queue.drain_grouped() == [
+        [
+            {"chat_id": "chat-a", "message_id": "a1"},
+            {"new_message": {"chat_id": "chat-a"}, "message_id": "a2"},
+        ],
+        [{"chat_id": "chat-b", "message_id": "b1"}],
+        [{"type": "non-chat-event"}],
+    ]
+    assert len(queue) == 0
