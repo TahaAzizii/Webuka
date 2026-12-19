@@ -37,9 +37,10 @@ A method name alone is not proof of compatibility. Before marking a feature comp
 ## Messages and interactions
 
 - [x] `sendMessage`, reply, edit, delete and forward
-- [x] Poll, location and contact convenience methods
+- [x] Poll, quiz, location and contact convenience methods
 - [x] Message reply helpers for media, polls, keyboards and stickers
-- [~] `sendSticker` convenience wrapper; external API contract still needs live verification
+- [~] Message author, membership/admin/creator checks, copy and forward helpers; response schema tests remain
+- [~] `sendSticker`, `send_button_join`, `send_button_link`, `closePoll` and translation wrappers; external API contract still needs live verification
 - [x] Basic Message/InlineMessage context and raw payload access
 - [~] Message type detection; complete media, author, metadata and link properties remain
 - [x] Handler removal, event registration/removal and event dispatch
@@ -72,6 +73,7 @@ A method name alone is not proof of compatibility. Before marking a feature comp
 - [~] Generic dynamic API proxy can call future chat/member/admin methods without editing Webuka
 - [x] Ban/unban member convenience methods
 - [~] Typed convenience wrappers for chat info/type, names/usernames, member/admin lists and counts; API schema integration tests remain
+- [~] Membership, admin and owner checks at bot and message-context level; permission response variations remain
 - [ ] Membership/admin/creator checks and multi-chat JoinResult
 - [~] Add/restrict/promote/demote and bulk ban/unban wrappers; permissions and response schemas need integration tests
 - [~] Chat title/description/photo management wrappers; photo upload contract remains
