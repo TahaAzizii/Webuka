@@ -152,6 +152,25 @@ bot.run()
 
 Routers can include child routers. Middleware supports ordered before/after/error stages, context shared across a handler pipeline, short-circuiting, and explicit error consumption.
 
+## Extending the API and custom buttons
+
+Any Bot API method can be called through the dynamic API proxy. Snake_case names are converted to Rubika's camelCase method names:
+
+```python
+chat = await bot.api.get_chat_info(chat_id="CHAT_ID")
+members = await bot.api.get_chat_members(chat_id="CHAT_ID")
+```
+
+No Rust or SDK source changes are needed for a new endpoint. Use the generic custom-button builder when Rubika adds a button type not yet covered by a named helper:
+
+```python
+button = InlineBuilder.button_custom(
+    "Link", "website", "Open website", url="https://example.com"
+)
+```
+
+The button type and extra fields are passed through as supplied; verify them against the current Rubika API schema.
+
 ## Architecture
 
 - `crates/webuka-core` — Rust/PyO3 extension and native HTTP transport.

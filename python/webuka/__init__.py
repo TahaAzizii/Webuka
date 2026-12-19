@@ -33,6 +33,32 @@ from .errors import (
 __version__ = version()
 
 
+class _APIProxy:
+    """Dynamic snake_case-to-Rubika-method adapter; no wrapper edits required."""
+
+    __slots__ = ("_bot",)
+
+    def __init__(self, bot: "Webot") -> None:
+        self._bot = bot
+
+    async def call(self, method: str, **params: Any) -> dict[str, Any]:
+        return await self._bot.api_call(method, **params)
+
+    def __getattr__(self, name: str):
+        if name.startswith("_"):
+            raise AttributeError(name)
+        method = name if "_" not in name else (
+            name.split("_", 1)[0]
+            + "".join(part[:1].upper() + part[1:] for part in name.split("_")[1:])
+        )
+
+        async def invoke(**params: Any) -> dict[str, Any]:
+            return await self._bot.api_call(method, **params)
+
+        invoke.__name__ = name
+        return invoke
+
+
 class Webot:
     """A simple Rubika bot client powered by Webuka's native Rust transport."""
 
@@ -83,6 +109,7 @@ class Webot:
         self._running = False
         self._offset_id: str | None = None
 
+        self.api = _APIProxy(self)
         self._client = NativeClient(
             token=token,
             base_url=base_url,
