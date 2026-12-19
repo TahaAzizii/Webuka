@@ -44,7 +44,7 @@ Permanent HTTP errors and Rubika API rejections are surfaced immediately. Webuka
 
 ## Current Python API
 
-`Webot` is the canonical async client. `Robot` is retained as an async compatibility alias. `Bot` is a separate synchronous facade.
+`Webot` is the async client. `Bot` is the synchronous facade. There is no public `Robot` alias.
 
 Async-first syntax:
 
@@ -79,9 +79,6 @@ with Bot("YOUR_TOKEN") as bot:
 ```
 
 The blocking `Bot` facade reuses one dedicated background event loop for all API and state calls. Sync handlers run outside that loop, and per-chat update order is preserved. Use `close()` or the context manager to shut the loop down cleanly. Use `Webot` in applications that already use asyncio.
-
-
-`Webot` is the canonical client name. `Robot` remains an alias for `Webot`; `Bot` is the separate blocking interface.
 
 ```python
 import asyncio
