@@ -13,7 +13,7 @@ import mimetypes
 import time
 from typing import Any, Iterable
 
-from ._native import NativeClient, NativePollingOffset, NativeRetryPolicy, NativeUpdateQueue, match_handler_indices, parse_poll_response, version
+from ._native import NativeClient, NativePollScheduler, NativePollingOffset, NativeRetryPolicy, NativeUpdateQueue, match_handler_indices, parse_poll_response, version
 from .models import InlineMessage, JoinResult, Message
 from .keyboards import ChatKeypadBuilder, InlineBuilder
 from .router import Router
@@ -1075,7 +1075,9 @@ class Webot:
         update_queue = NativeUpdateQueue(capacity=max(1024, update_limit))
         self._running = True
         self._started_at = time.monotonic()
-        retry_policy = NativeRetryPolicy(retry_initial_delay, retry_max_delay)
+        poll_scheduler = NativePollScheduler(
+            poll_interval, retry_initial_delay, retry_max_delay
+        )
         try:
             if self.persist_offset and self._offset_id is None:
                 await self.load_offset_id()
@@ -1110,27 +1112,27 @@ class Webot:
                 try:
                     response = request_task.result()
                 except (TransportError, HTTPError) as exc:
-                    retryable = retry_policy.should_retry(
+                    retry_delay = poll_scheduler.on_failure(
                         isinstance(exc, TransportError),
                         exc.status_code if isinstance(exc, HTTPError) else None,
                     )
-                    if not retryable:
+                    if retry_delay is None:
                         raise
                     try:
                         await asyncio.wait_for(
-                            stop_event.wait(), timeout=retry_policy.next_delay()
+                            stop_event.wait(), timeout=retry_delay
                         )
                         break
                     except TimeoutError:
                         pass
                     continue
-                retry_policy.reset()
                 try:
                     updates, next_offset = parse_poll_response(response)
                 except ValueError as exc:
                     raise ProtocolError(str(exc)) from exc
                 # Rust validates the response envelope and update objects before
                 # the bounded native queue accepts the batch.
+                idle_delay = poll_scheduler.on_success(len(updates))
                 # Atomically enqueue the complete response batch in Rust. Capacity
                 # failure cannot leave a partially accepted batch behind.
                 if not update_queue.try_push_many(updates):
@@ -1167,9 +1169,9 @@ class Webot:
                     self._native_offset.advance(next_offset)
                     if self.persist_offset:
                         await self.save_offset_id()
-                if not groups:
+                if idle_delay is not None:
                     try:
-                        await asyncio.wait_for(stop_event.wait(), timeout=poll_interval)
+                        await asyncio.wait_for(stop_event.wait(), timeout=idle_delay)
                     except TimeoutError:
                         pass
         finally:
