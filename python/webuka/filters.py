@@ -6,10 +6,9 @@ callbacks must execute in the interpreter that owns them.
 from __future__ import annotations
 
 import inspect
-import re
 from typing import Any, Callable
 
-from ._native import evaluate_message_filter
+from ._native import NativeRegexFilter, evaluate_message_filter
 
 
 def _native(message: Any, kind: str, *values: str, case_sensitive: bool = False) -> bool:
@@ -36,8 +35,12 @@ def contains(value: str, *, case_sensitive: bool = False) -> Callable[[Any], boo
 
 
 def regex(pattern: str, flags: int = 0) -> Callable[[Any], bool]:
-    compiled = re.compile(pattern, flags)
-    return lambda message: bool(compiled.search(str(getattr(message, "text", ""))))
+    """Compile a linear-time Rust regex.
+
+    Uses Rust's regex syntax (no look-around or backreferences). Unsupported
+    Python-only flags are rejected instead of being silently ignored.
+    """
+    return NativeRegexFilter(pattern, flags)
 
 
 def sender(*sender_ids: str) -> Callable[[Any], bool]:
