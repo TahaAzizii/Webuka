@@ -136,14 +136,19 @@ class ConversationManager:
 
     async def ask_confirm(self, chat_id, text, *, user_id=None, timeout=60,
                           yes_text="Yes", no_text="No"):
+        if yes_text == no_text:
+            raise ValueError("yes_text and no_text must be different")
         answer = await self.ask_choice(
             chat_id, text, [yes_text, no_text], user_id=user_id, timeout=timeout
         )
         return answer == yes_text
 
     def cancel_ask(self, chat_id, *, user_id=None):
-        key = (str(chat_id), None if user_id is None else str(user_id))
-        waiters = tuple(self._waiters.get(key, ()))
+        chat = str(chat_id)
+        if user_id is None:
+            waiters = tuple(w for key, group in self._waiters.items() if key[0] == chat for w in group)
+        else:
+            waiters = tuple(self._waiters.get((chat, str(user_id)), ()))
         for waiter in waiters:
             self._remove(waiter)
             if not waiter.future.done():

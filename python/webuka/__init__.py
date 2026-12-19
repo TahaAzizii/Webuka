@@ -342,6 +342,7 @@ class Webot:
         update_type = update.get("type")
         if update_type == "ReceiveQuery":
             inline_message = InlineMessage(self, update.get("inline_message") or {})
+            self.conversations.resolve_callback(inline_message)
             for registry in (self._callback_handlers, self._inline_query_handlers):
                 for entry in tuple(registry):
                     button_id = entry["button_id"]
@@ -351,7 +352,6 @@ class Webot:
                         await self._run_registered_handler(entry["function"], inline_message, self, inline_message)
                     except Exception as exc:
                         await self._report_handler_error(exc)
-            self.conversations.resolve_callback(inline_message)
             await self._dispatch_routers(update)
             return
         if update_type not in {"NewMessage", "UpdatedMessage"}:
@@ -466,5 +466,5 @@ from .sync import Bot
 __all__ = [
     "APIError", "Bot", "ChatKeypadBuilder", "CapacityError", "HTTPError", "NativeClient",
     "ProtocolError", "ResponseLimitError", "Robot", "TransportError",
-    "InlineBuilder", "InlineMessage", "Message", "Webot", "WebukaError", "__version__", "filters", "version",
+    "InlineBuilder", "InlineMessage", "Message", "Webot", "WebukaError", "Router", "MiddlewareManager", "MiddlewarePriority", "Conversation", "ConversationManager", "__version__", "filters", "version",
 ]
