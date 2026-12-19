@@ -219,3 +219,32 @@ def test_sync_close_rejects_boolean_timeout():
     with pytest.raises(ValueError, match="finite number"):
         bot.close(timeout=True)
     bot.close()
+
+
+def test_sync_close_is_safe_when_called_concurrently(monkeypatch):
+    bot = Bot("test-token")
+
+    async def get_me(self):
+        return "ready"
+
+    monkeypatch.setattr(type(bot._webot), "get_me", get_me)
+    assert bot.get_me() == "ready"
+
+    errors = []
+
+    def close_bot():
+        try:
+            bot.close(timeout=2)
+        except BaseException as exc:
+            errors.append(exc)
+
+    closers = [threading.Thread(target=close_bot) for _ in range(2)]
+    for closer in closers:
+        closer.start()
+    for closer in closers:
+        closer.join(timeout=3)
+
+    assert all(not closer.is_alive() for closer in closers)
+    assert errors == []
+    assert bot._loop is None
+    assert bot._loop_thread is None
