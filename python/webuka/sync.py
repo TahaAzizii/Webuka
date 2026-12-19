@@ -459,6 +459,8 @@ class Bot:
         self, *, poll_interval: float = 1.0, update_limit: int = 100,
         retry_initial_delay: float = 0.5, retry_max_delay: float = 30.0,
     ) -> None:
+        if _SYNC_HANDLER_ACTIVE.get():
+            raise RuntimeError("Bot.run() cannot be called from inside a synchronous handler")
         self._run(self._webot.start(
             poll_interval=poll_interval,
             update_limit=update_limit,
