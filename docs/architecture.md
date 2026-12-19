@@ -4,14 +4,14 @@
 
 Webuka is an independently implemented, Rust-first Python SDK for the Rubika Bot API. It preserves an approachable developer experience while using a native, resource-conscious architecture.
 
-The public Python package is a thin ergonomic layer. Rust owns transport, serialization, request admission, bounded work queues, update ingestion, scheduling primitives and high-volume dispatch infrastructure. Python owns user-authored handlers and extension points.
+The public Python package is a thin ergonomic layer. The current Rust core owns HTTP transport, JSON serialization, request admission, connection reuse and response-memory limits. The current Python runtime owns polling, message normalization and handler dispatch, with a bounded semaphore for concurrent update processing. Moving measured hot paths into Rust is a planned optimization, not a completed claim.
 
 ## Runtime layers
 
-1. **Python API** — Robot/Bot, Message, Update, Context, decorators, filters, routers, middleware, keyboards and ergonomic helpers.
+1. **Python API** — `Webot` (async), `Bot` (blocking facade), `Robot` (async compatibility alias), `Message`, decorators and filters. Router, middleware, keyboards and complete update models remain planned.
 2. **PyO3 boundary** — small, typed calls; avoid repeated conversion of large payloads and avoid holding the GIL during network or CPU work.
-3. **Rust core** — reusable Tokio runtime, pooled HTTP client, serde-based models, bounded channels, cancellation, backpressure, rate gates and metrics.
-4. **Rubika adapter** — API v3 method names, payload schemas, response envelopes, upload handshake, polling and webhook delivery.
+3. **Rust core** — pooled HTTP client, Tokio-backed async transport, bounded request admission, response streaming/size checks and optional rate gate. Rust dispatcher channels, media pipelines and metrics remain planned.
+4. **Rubika adapter** — API v3 method names, JSON request/response envelope and current convenience methods. Upload handshake, production webhook receiver and full API schema catalog remain planned.
 
 ## Non-negotiable engineering rules
 
@@ -39,10 +39,10 @@ The public Python package is a thin ergonomic layer. Rust owns transport, serial
 
 ## Compatibility strategy
 
-Compatibility means preserving documented behavior and recognizable ergonomics, not copying Rubka source code. The reference package currently declares a Rubka Exclusive License in its package metadata. Webuka will be implemented independently from public API documentation and observed request/response contracts, with its own code, tests, documentation and MIT license.
+Compatibility means preserving documented behavior and recognizable ergonomics, not copying Rubka source code. The reference package currently declares a Rubka Exclusive License in its package metadata. Webuka will be implemented independently from public API documentation and observed request/response contracts, with its own code, tests, documentation and Webuka Proprietary License 1.0.
 
 ## Performance strategy
 
-Use a shared Tokio runtime and pooled HTTP client. Concurrency is bounded at each stage: request admission, update intake, dispatch, handler execution, uploads and scheduled work. Defaults must be conservative for small shared hosting, with configurable limits and predictable memory use.
+Use a shared Tokio runtime and pooled HTTP client. Currently, request admission is bounded in Rust and update-handler concurrency is bounded in Python. Future stages must add bounded media transfer, scheduler capacity and native dispatch only when those components are implemented and benchmarked. Defaults must be conservative for small shared hosting, with configurable limits and predictable memory use.
 
 Benchmarks must report throughput, p50/p95/p99 latency, resident memory, idle memory, queue depth, rejected overload count and CPU under documented workloads. Compare equivalent features and payload sizes against the reference library and a no-op baseline.

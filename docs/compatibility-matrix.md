@@ -1,43 +1,43 @@
 # Rubka → Webuka Compatibility Inventory
 
-This is the migration checklist. Each item must be verified against the current Rubka docs/source and the Rubika Bot API contract before being marked implemented. Status values: planned, in-progress, implemented, verified, not-supported-by-api.
+This is the migration checklist. Status: [x] implemented with focused tests; [~] initial API/runtime exists but contract coverage or edge cases remain; [ ] not implemented. Every item must be checked against current Rubika docs and the Rubika Bot API contract before being called compatible.
 
 ## Developer API and runtime
 
-- [ ] Robot / Bot construction and configuration
-- [ ] Sync facade (without maintaining a second networking implementation)
-- [ ] Async facade
-- [ ] run(), graceful shutdown and cancellation
-- [ ] on_message, command handlers and callback handlers
+- [x] `Webot` / `Bot` construction and configuration
+- [x] Sync facade (without maintaining a second networking implementation)
+- [x] Async facade
+- [~] `run()`, graceful shutdown and cancellation (polling stop tested; reconnect/cancellation edge cases remain)
+- [~] `on_message` and command handlers; callback handlers are not implemented
 - [ ] Inline-query handlers
 - [ ] Dispatcher, Router and composable handler groups
-- [ ] Filters and filter composition
+- [x] Filters and filter composition
 - [ ] Middleware lifecycle and error propagation
 - [ ] Context and dependency injection
-- [ ] Per-handler concurrency limits and backpressure
+- [~] Global bounded handler concurrency and backpressure
 
 ## Updates and delivery
 
-- [ ] getMe
-- [ ] getUpdates, offset handling and update ordering
-- [ ] Polling lifecycle, retry policy and reconnect behavior
-- [ ] updateBotEndpoints webhook registration
+- [~] `getMe` convenience method (needs API contract tests)
+- [~] `getUpdates` and offset handling (ordering/persistence need more work)
+- [~] Polling lifecycle; retry policy and reconnect behavior remain
+- [~] `updateBotEndpoints` API wrapper; receiver and verification remain
 - [ ] Webhook receiver, validation, acknowledgement and duplicate handling
-- [ ] NewMessage, StartedBot, StoppedBot and other documented update types
+- [~] `NewMessage` and `UpdatedMessage`; other documented update types remain
 - [ ] Edited/deleted message and callback update coverage where exposed by API
 
 ## Messages and interactions
 
-- [ ] sendMessage and Message.reply
-- [ ] editMessageText and deleteMessage
-- [ ] forwardMessage
-- [ ] sendPoll
-- [ ] sendLocation
-- [ ] sendContact
-- [ ] setCommands
-- [ ] Message properties and raw payload access
+- [~] `sendMessage` and `Message.reply`
+- [~] `editMessageText` and `deleteMessage`
+- [~] `forwardMessage`
+- [~] `sendPoll`
+- [~] `sendLocation`
+- [~] `sendContact`
+- [~] `setCommands`
+- [x] Basic `Message` properties and raw payload access
 - [ ] InlineMessage and callback context
-- [ ] Reply-to-message support
+- [~] Reply-to-message support
 - [ ] Markdown, HTML and metadata formatting
 
 ## Keyboards
@@ -75,14 +75,14 @@ This is the migration checklist. Each item must be verified against the current 
 - [ ] Bulk send/edit/delete with bounded concurrency
 - [ ] Scheduled messages and lightweight job scheduler
 - [ ] Structured logging and redaction
-- [ ] Typed API errors and retry classification
+- [x] Typed API errors; retry classification remains
 - [ ] Configuration via environment variables
 - [ ] Optional Markdown/HTML helpers
 - [ ] Optional Rubino/TV or other non-core modules only after their API and legal status are verified
 
 ## New Webuka-only capabilities (after compatibility)
 
-- [ ] Bounded dispatcher and queue backpressure
+- [~] Bounded update dispatch using an asyncio semaphore; native Rust dispatcher remains planned
 - [ ] Low-memory streaming media pipeline
 - [ ] Pluggable storage for update offsets
 - [ ] Metrics and tracing hooks
