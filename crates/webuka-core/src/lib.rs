@@ -632,10 +632,14 @@ impl NativeUpdateQueue {
         let mut groups = Vec::<Vec<Value>>::new();
         for (index, update) in values.into_iter().enumerate() {
             let chat_id = update.get("chat_id")
-                .and_then(Value::as_str)
-                .or_else(|| update.get("inline_message").and_then(|v| v.get("chat_id")).and_then(Value::as_str))
-                .or_else(|| update.get("new_message").and_then(|v| v.get("chat_id")).and_then(Value::as_str))
-                .or_else(|| update.get("updated_message").and_then(|v| v.get("chat_id")).and_then(Value::as_str));
+                .or_else(|| update.get("inline_message").and_then(|v| v.get("chat_id")))
+                .or_else(|| update.get("new_message").and_then(|v| v.get("chat_id")))
+                .or_else(|| update.get("updated_message").and_then(|v| v.get("chat_id")))
+                .and_then(|value| {
+                    value.as_str().map(str::to_owned)
+                        .or_else(|| value.as_i64().map(|id| id.to_string()))
+                        .or_else(|| value.as_u64().map(|id| id.to_string()))
+                });
             let key = chat_id.map(|id| format!("chat:{id}"))
                 .unwrap_or_else(|| format!("update:{index}"));
             let position = *group_positions.entry(key).or_insert_with(|| {
