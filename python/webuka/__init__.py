@@ -428,7 +428,7 @@ class Webot:
         )
 
     async def set_commands(self, commands: list[dict[str, Any]]) -> dict[str, Any]:
-        return await self.api_call("setCommands", commands=commands)
+        return await self.api_call("setCommands", bot_commands=commands)
 
     async def update_bot_endpoints(self, url: str, endpoint_type: str) -> dict[str, Any]:
         return await self.api_call("updateBotEndpoints", url=url, type=endpoint_type)
@@ -443,11 +443,28 @@ class Webot:
         return await self.api.set_webhook(**params)
 
     async def edit_chat_keypad(
-        self, chat_id: str, chat_keypad: dict[str, Any] | None
+        self,
+        chat_id: str,
+        chat_keypad: dict[str, Any] | None = None,
+        *,
+        chat_keypad_type: str | None = None,
     ) -> dict[str, Any]:
-        return await self.api_call(
-            "editChatKeypad", chat_id=chat_id, chat_keypad=chat_keypad
-        )
+        """Create/update a chat keypad or remove it using Rubika's enum."""
+        if chat_keypad_type is None:
+            chat_keypad_type = "New" if chat_keypad is not None else "Remove"
+        if chat_keypad_type not in {"New", "Remove"}:
+            raise ValueError("chat_keypad_type must be 'New' or 'Remove'")
+        if chat_keypad_type == "New" and chat_keypad is None:
+            raise ValueError("chat_keypad is required when chat_keypad_type is 'New'")
+        if chat_keypad_type == "Remove" and chat_keypad is not None:
+            raise ValueError("chat_keypad must be None when chat_keypad_type is 'Remove'")
+        params: dict[str, Any] = {
+            "chat_id": chat_id,
+            "chat_keypad_type": chat_keypad_type,
+        }
+        if chat_keypad is not None:
+            params["chat_keypad"] = chat_keypad
+        return await self.api_call("editChatKeypad", **params)
 
     async def edit_inline_keypad(
         self, chat_id: str, message_id: str, inline_keypad: dict[str, Any]
@@ -457,7 +474,9 @@ class Webot:
 
     async def remove_keypad(self, chat_id: str) -> dict[str, Any]:
         """Remove the persistent chat keypad."""
-        return await self.edit_chat_keypad(chat_id, None)
+        return await self.edit_chat_keypad(
+            chat_id, None, chat_keypad_type="Remove"
+        )
 
     async def request_send_file(self, media_type: str = "File") -> dict[str, Any]:
         allowed = {"File", "Image", "Voice", "Music", "Gif", "Video"}
@@ -503,7 +522,7 @@ class Webot:
             raise ProtocolError("Upload response did not contain file_id")
         if text is not None:
             options["text"] = text
-        return await self.send_file(chat_id, file_id, type=media_type, **options)
+        return await self.send_file(chat_id, file_id, **options)
 
     async def send_image(self, chat_id: str, path: str, **options: Any) -> dict[str, Any]:
         return await self.send_media(chat_id, path, media_type="Image", **options)
