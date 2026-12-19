@@ -28,3 +28,81 @@ def test_native_polling_offset_returns_an_independent_string_value():
 
     assert first == "offset-1"
     assert offset.get() == "offset-2"
+
+
+
+def test_native_poll_response_parser_accepts_nested_data_and_offset():
+    from webuka._native import parse_poll_response
+
+    updates, offset = parse_poll_response(
+        {
+            "ok": True,
+            "data": {
+                "updates": [{"type": "NewMessage", "chat_id": "chat-1"}],
+                "next_offset_id": "cursor-2",
+            },
+        }
+    )
+
+    assert updates == [{"type": "NewMessage", "chat_id": "chat-1"}]
+    assert offset == "cursor-2"
+
+
+def test_native_poll_response_parser_accepts_empty_batch_with_offset():
+    from webuka._native import parse_poll_response
+
+    updates, offset = parse_poll_response(
+        {"data": {"updates": [], "next_offset_id": "cursor-empty"}}
+    )
+
+    assert updates == []
+    assert offset == "cursor-empty"
+
+
+def test_native_poll_response_parser_accepts_missing_updates_as_empty():
+    from webuka._native import parse_poll_response
+
+    updates, offset = parse_poll_response({"data": {}})
+
+    assert updates == []
+    assert offset is None
+
+
+def test_native_poll_response_parser_rejects_non_object_response():
+    import pytest
+    from webuka._native import parse_poll_response
+
+    with pytest.raises(ValueError, match="JSON object"):
+        parse_poll_response([])
+
+
+def test_native_poll_response_parser_rejects_non_object_data():
+    import pytest
+    from webuka._native import parse_poll_response
+
+    with pytest.raises(ValueError, match="data must be a JSON object"):
+        parse_poll_response({"data": []})
+
+
+def test_native_poll_response_parser_rejects_non_list_updates():
+    import pytest
+    from webuka._native import parse_poll_response
+
+    with pytest.raises(ValueError, match="non-list"):
+        parse_poll_response({"data": {"updates": {}}})
+
+
+def test_native_poll_response_parser_rejects_non_object_update():
+    import pytest
+    from webuka._native import parse_poll_response
+
+    with pytest.raises(ValueError, match="not an object"):
+        parse_poll_response({"data": {"updates": [None]}})
+
+
+def test_native_poll_response_parser_rejects_non_string_offset():
+    import pytest
+    from webuka._native import parse_poll_response
+
+    with pytest.raises(ValueError, match="must be a string or null"):
+        parse_poll_response({"data": {"updates": [], "next_offset_id": 42}})
