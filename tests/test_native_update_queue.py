@@ -1,0 +1,38 @@
+import pytest
+
+from webuka._native import NativeUpdateQueue
+
+
+def test_queue_preserves_fifo_order_and_capacity():
+    queue = NativeUpdateQueue(2)
+    assert queue.remaining_capacity == 2
+    assert queue.try_push({"update_id": 1})
+    assert queue.try_push({"update_id": 2})
+    assert not queue.try_push({"update_id": 3})
+    assert len(queue) == 2
+    assert queue.remaining_capacity == 0
+    assert queue.try_pop() == {"update_id": 1}
+    assert queue.try_pop() == {"update_id": 2}
+    assert queue.try_pop() is None
+
+
+def test_queue_close_rejects_new_updates_but_drains_existing():
+    queue = NativeUpdateQueue(2)
+    assert queue.try_push({"update_id": "pending"})
+    queue.close()
+    assert queue.is_closed
+    assert not queue.try_push({"update_id": "late"})
+    assert queue.try_pop() == {"update_id": "pending"}
+    assert queue.try_pop() is None
+
+
+@pytest.mark.parametrize("capacity", [0, -1, 1_000_001])
+def test_queue_rejects_invalid_capacity(capacity):
+    with pytest.raises(ValueError, match="capacity"):
+        NativeUpdateQueue(capacity)
+
+
+def test_queue_rejects_non_json_payload():
+    queue = NativeUpdateQueue()
+    with pytest.raises(ValueError, match="JSON-compatible"):
+        queue.try_push({"bad": object()})
