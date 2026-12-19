@@ -77,9 +77,11 @@ class Message:
     async def reply(self, text: str, **options: Any) -> dict[str, Any]:
         if not self.chat_id:
             raise ValueError("Cannot reply: this update has no chat_id")
-        return await self.bot.send_message(
-            self.chat_id, text, reply_to_message_id=self.message_id, **options
-        )
+        if self.message_id:
+            options.setdefault("reply_to_message_id", self.message_id)
+        return await self.bot.send_message(self.chat_id, text, **options)
+
+    answer = reply
 
     async def edit(self, text: str, **options: Any) -> dict[str, Any]:
         if not self.chat_id or not self.message_id:
@@ -126,9 +128,9 @@ class InlineMessage:
     async def reply(self, text: str, **options: Any) -> dict[str, Any]:
         if not self.chat_id:
             raise ValueError("Cannot reply to inline interaction: chat_id is missing")
-        return await self.bot.send_message(
-            self.chat_id, text, reply_to_message_id=self.message_id or None, **options
-        )
+        if self.message_id:
+            options.setdefault("reply_to_message_id", self.message_id)
+        return await self.bot.send_message(self.chat_id, text, **options)
 
     answer = reply
 

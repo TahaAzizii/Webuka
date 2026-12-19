@@ -33,3 +33,23 @@ def test_sync_methods_fail_clearly_inside_running_loop():
         with pytest.raises(RuntimeError, match="use Webot instead"):
             bot.get_me()
     asyncio.run(run())
+
+
+def test_sync_callback_handler_receives_inline_button_id():
+    bot = Bot("test-token")
+    seen = []
+
+    @bot.on_callback("open")
+    def callback(instance, message):
+        seen.append((instance is bot, message.button_id))
+
+    asyncio.run(bot._webot._dispatch_update({
+        "type": "ReceiveQuery",
+        "inline_message": {
+            "chat_id": "chat",
+            "message_id": "m",
+            "sender_id": "u",
+            "aux_data": {"button_id": "open"},
+        },
+    }))
+    assert seen == [(True, "open")]

@@ -42,8 +42,8 @@ This is the migration checklist. Status: [x] implemented with focused tests; [~]
 
 ## Keyboards
 
-- [ ] ChatKeypad builder and serialization
-- [ ] InlineBuilder and serialization
+- [~] ChatKeypad builder and simple-button serialization
+- [~] InlineBuilder and simple-button serialization
 - [ ] All documented button types
 - [ ] editChatKeypad / remove keypad
 - [ ] editMessageKeypad and callback routing

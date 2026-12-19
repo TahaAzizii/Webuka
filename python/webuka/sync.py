@@ -23,9 +23,11 @@ class SyncMessage:
     def reply(self, text: str, **options: Any) -> dict[str, Any]:
         if not self.chat_id:
             raise ValueError("Cannot reply: this update has no chat_id")
-        return self._bot.send_message(
-            self.chat_id, text, reply_to_message_id=self.message_id, **options
-        )
+        if self.message_id:
+            options.setdefault("reply_to_message_id", self.message_id)
+        return self._bot.send_message(self.chat_id, text, **options)
+
+    answer = reply
 
     def edit(self, text: str, **options: Any) -> dict[str, Any]:
         if not self.chat_id or not self.message_id:
