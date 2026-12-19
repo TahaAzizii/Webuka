@@ -703,7 +703,8 @@ fn match_handler_indices(
     let update_type = update_value
         .get("type")
         .and_then(Value::as_str)
-        .unwrap_or("");
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| PyValueError::new_err("update requires a non-empty string 'type'"))?;
     let inline = update_value.get("inline_message").unwrap_or(&Value::Null);
     let message = update_value
         .get("new_message")
