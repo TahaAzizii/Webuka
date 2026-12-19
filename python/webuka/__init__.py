@@ -84,8 +84,8 @@ class Webot:
         persist_offset: bool = False,
         offset_key: str = "polling",
     ) -> None:
-        if not math.isfinite(timeout) or timeout <= 0:
-            raise ValueError("timeout must be a finite number greater than zero")
+        if not math.isfinite(timeout) or timeout <= 0 or timeout > 31_536_000:
+            raise ValueError("timeout must be finite and between zero and one year")
         if max_concurrent_requests < 1:
             raise ValueError("max_concurrent_requests must be at least one")
         if (
