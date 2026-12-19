@@ -154,3 +154,14 @@ def test_message_models_raise_protocol_error_for_non_object_payloads():
             pass
         else:
             raise AssertionError("malformed payload must raise ProtocolError")
+
+
+
+def test_private_chat_type_includes_rubika_bot_chat_enum():
+    message = Message(None, {
+        "type": "NewMessage",
+        "chat_id": "chat",
+        "chat_type": "Bot",
+        "new_message": {"message_id": "m", "sender_id": "u", "text": "hello"},
+    })
+    assert message.is_private
