@@ -132,11 +132,15 @@ class _SyncStateProxy:
 class Bot:
     """Synchronous counterpart to Webot; use Webot inside asyncio applications."""
 
-    __slots__ = ("_webot",)
+    __slots__ = ("_webot", "_loop", "_loop_thread", "_loop_ready", "_loop_lock")
 
     def __init__(self, token: str, **options: Any) -> None:
         from . import Webot
         self._webot = Webot(token, **options)
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._loop_thread: threading.Thread | None = None
+        self._loop_ready = threading.Event()
+        self._loop_lock = threading.Lock()
 
     @property
     def api(self) -> _SyncAPIProxy:
@@ -146,17 +150,65 @@ class Bot:
     def state(self) -> _SyncStateProxy:
         return _SyncStateProxy(self)
 
-    @staticmethod
-    def _run(awaitable: Any) -> Any:
+    def _loop_worker(self, ready: threading.Event) -> None:
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        self._loop = loop
+        ready.set()
+        try:
+            loop.run_forever()
+        finally:
+            pending = asyncio.all_tasks(loop)
+            for task in pending:
+                task.cancel()
+            if pending:
+                loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
+            loop.run_until_complete(loop.shutdown_asyncgens())
+            loop.close()
+            self._loop = None
+
+    def _ensure_loop(self) -> asyncio.AbstractEventLoop:
+        with self._loop_lock:
+            thread = self._loop_thread
+            if thread is None or not thread.is_alive():
+                self._loop_ready = threading.Event()
+                thread = threading.Thread(
+                    target=self._loop_worker,
+                    args=(self._loop_ready,),
+                    name="webuka-sync-loop",
+                    daemon=True,
+                )
+                self._loop_thread = thread
+                thread.start()
+            ready = self._loop_ready
+        if not ready.wait(timeout=10):
+            raise RuntimeError("Webuka Sync event loop did not start within 10 seconds")
+        loop = self._loop
+        if loop is None or loop.is_closed():
+            raise RuntimeError("Webuka Sync event loop failed to initialize")
+        return loop
+
+    def _run(self, awaitable: Any) -> Any:
         try:
             asyncio.get_running_loop()
         except RuntimeError:
-            return asyncio.run(awaitable)
-        if inspect.iscoroutine(awaitable):
-            awaitable.close()
-        raise RuntimeError(
-            "Synchronous Bot methods cannot run inside an active asyncio event loop; use Webot instead"
-        )
+            pass
+        else:
+            if inspect.iscoroutine(awaitable):
+                awaitable.close()
+            raise RuntimeError(
+                "Synchronous Bot methods cannot run inside an active asyncio event loop; use Webot instead"
+            )
+        if threading.current_thread() is self._loop_thread:
+            if inspect.iscoroutine(awaitable):
+                awaitable.close()
+            raise RuntimeError("Cannot block the Webuka Sync event-loop thread")
+        loop = self._ensure_loop()
+        if not inspect.isawaitable(awaitable):
+            raise TypeError("Bot._run expected an awaitable")
+        async def wait_for_result():
+            return await awaitable
+        return asyncio.run_coroutine_threadsafe(wait_for_result(), loop).result()
 
     def __getattr__(self, name: str) -> Any:
         target = getattr(self._webot, name)
@@ -334,4 +386,46 @@ class Bot:
     start = run
 
     def stop(self) -> None:
-        self._webot._running = False
+        loop = self._loop
+        if loop is not None and loop.is_running():
+            loop.call_soon_threadsafe(setattr, self._webot, "_running", False)
+        else:
+            self._webot._running = False
+
+    def close(self, timeout: float = 30.0) -> None:
+        """Stop the bot, cancel remaining tasks and close its dedicated event loop."""
+        if not math.isfinite(timeout) or timeout <= 0:
+            raise ValueError("timeout must be a finite number greater than zero")
+        thread = self._loop_thread
+        loop = self._loop
+        if thread is None or loop is None or not thread.is_alive():
+            self._loop_thread = None
+            self._loop = None
+            return
+        if threading.current_thread() is thread:
+            raise RuntimeError("Bot.close() cannot run on its own event-loop thread")
+        self.stop()
+
+        async def wait_until_stopped() -> None:
+            while self._webot.is_running:
+                await asyncio.sleep(0.01)
+
+        future = asyncio.run_coroutine_threadsafe(wait_until_stopped(), loop)
+        try:
+            future.result(timeout=timeout)
+        except TimeoutError:
+            loop.call_soon_threadsafe(loop.stop)
+            thread.join(timeout=timeout)
+            raise TimeoutError("Webuka Bot did not stop before the close timeout")
+        loop.call_soon_threadsafe(loop.stop)
+        thread.join(timeout=timeout)
+        if thread.is_alive():
+            raise TimeoutError("Webuka Sync event loop did not close before the timeout")
+        self._loop_thread = None
+        self._loop = None
+
+    def __enter__(self) -> "Bot":
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, traceback: Any) -> None:
+        self.close()
