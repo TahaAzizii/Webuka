@@ -97,7 +97,7 @@ def test_chat_management_methods_delegate_to_dynamic_api_proxy():
 
     asyncio.run(run())
     assert calls == [
-        ("getChatInfo", {"chat_id": "c"}),
+        ("getChat", {"chat_id": "c"}),
         ("getChatMembers", {"chat_id": "c", "start_id": "m"}),
         ("getChatAdmins", {"chat_id": "c"}),
         ("getChatMember", {"chat_id": "c", "user_id": "u"}),
@@ -125,17 +125,17 @@ def test_bot_identity_and_webhook_helpers_use_api_proxy():
         await bot.get_bot_description()
         await bot.get_avatar_me(size="small")
         await bot.update_webhook(url="https://example.test/hook")
-        await bot.set_webhook(url="https://example.test/hook")
-        await bot.update_bot_endpoint(url="https://example.test/hook", type="Webhook")
+        await bot.set_webhook(url="https://example.test/hook", endpoint_type="ReceiveInlineMessage")
+        await bot.update_bot_endpoint(url="https://example.test/hook", type="ReceiveQuery")
 
     asyncio.run(run())
     assert calls == [
         ("getBotUsername", {}),
         ("getBotDescription", {}),
         ("getAvatarMe", {"size": "small"}),
-        ("updateWebhook", {"url": "https://example.test/hook"}),
-        ("setWebhook", {"url": "https://example.test/hook"}),
-        ("updateBotEndpoint", {"url": "https://example.test/hook", "type": "Webhook"}),
+        ("updateBotEndpoints", {"url": "https://example.test/hook", "type": "ReceiveUpdate"}),
+        ("updateBotEndpoints", {"url": "https://example.test/hook", "type": "ReceiveInlineMessage"}),
+        ("updateBotEndpoints", {"url": "https://example.test/hook", "type": "ReceiveQuery"}),
     ]
 
 
@@ -342,3 +342,64 @@ def test_send_media_does_not_send_upload_type_to_send_file():
     ))
     assert result == {"ok": True}
     assert calls == [("chat-1", "file-1", {"text": "caption"})]
+
+
+
+def test_send_location_serializes_coordinates_as_official_strings():
+    bot = Webot("test-token")
+    calls = []
+
+    async def api_call(method, **params):
+        calls.append((method, params))
+        return {"ok": True}
+
+    bot.api_call = api_call
+
+    async def run():
+        await bot.send_location("chat-1", 35.7, 51.4)
+        await bot.send_location("chat-1", "35.700", "51.400")
+
+    asyncio.run(run())
+    assert calls == [
+        ("sendLocation", {
+            "chat_id": "chat-1", "latitude": "35.7", "longitude": "51.4",
+        }),
+        ("sendLocation", {
+            "chat_id": "chat-1", "latitude": "35.700", "longitude": "51.400",
+        }),
+    ]
+
+
+def test_send_location_rejects_invalid_coordinates():
+    bot = Webot("test-token")
+
+    async def run():
+        for latitude, longitude in (
+            (True, 1), (91, 0), (0, 181), ("nan", 0), ("north", 0),
+        ):
+            try:
+                await bot.send_location("chat-1", latitude, longitude)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("invalid coordinates must be rejected")
+
+    asyncio.run(run())
+
+
+def test_update_bot_endpoints_validates_official_endpoint_types():
+    bot = Webot("test-token")
+
+    async def run():
+        for url, endpoint_type in (
+            ("http://example.test/hook", "ReceiveUpdate"),
+            ("https://example.test/hook", "Webhook"),
+        ):
+            try:
+                await bot.update_bot_endpoints(url, endpoint_type)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("invalid endpoint contract must be rejected")
+
+    asyncio.run(run())
