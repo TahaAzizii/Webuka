@@ -124,3 +124,5 @@ def test_sync_facade_reuses_one_event_loop_and_closes_it(monkeypatch):
     bot.close()
     assert not loop_thread.is_alive()
     assert bot._loop is None
+    with pytest.raises(RuntimeError, match="has been closed"):
+        bot.get_me()
