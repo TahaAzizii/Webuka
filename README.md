@@ -251,7 +251,7 @@ After a compatible release is published to PyPI, install Webuka with:
 pip install webuka
 ```
 
-The release pipeline builds native wheels for supported 64-bit Linux, Windows, and macOS targets and CPython 3.10–3.13. A matching wheel installs without requiring users to install Rust. The release workflow also builds a source distribution as a fallback for platforms without a matching wheel; source builds require Rust 1.85+ and a C build toolchain.
+The release pipeline builds native wheels for supported 64-bit Linux, Windows, and macOS targets and CPython 3.10–3.15. A matching wheel installs without requiring users to install Rust. The release workflow also builds a source distribution as a fallback for platforms without a matching wheel; source builds require Rust 1.85+ and a C build toolchain.
 
 ## Development build
 
