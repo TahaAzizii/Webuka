@@ -60,6 +60,28 @@ class _SyncAPIProxy:
         return blocking
 
 
+class _SyncStateProxy:
+    __slots__ = ("_bot",)
+
+    def __init__(self, bot: "Bot") -> None:
+        self._bot = bot
+
+    def get(self, key: str, *, namespace: str = "default", default: Any = None) -> Any:
+        return self._bot._run(self._bot._webot.state.get(key, namespace=namespace, default=default))
+
+    def set(self, key: str, value: Any, *, namespace: str = "default", ttl: float | None = None) -> None:
+        self._bot._run(self._bot._webot.state.set(key, value, namespace=namespace, ttl=ttl))
+
+    def delete(self, key: str, *, namespace: str = "default") -> bool:
+        return self._bot._run(self._bot._webot.state.delete(key, namespace=namespace))
+
+    def clear(self, *, namespace: str | None = None) -> int:
+        return self._bot._run(self._bot._webot.state.clear(namespace=namespace))
+
+    def ttl(self, key: str, *, namespace: str = "default") -> float | None:
+        return self._bot._run(self._bot._webot.state.ttl(key, namespace=namespace))
+
+
 class Bot:
     """Synchronous counterpart to Webot; use Webot inside asyncio applications."""
 
@@ -72,6 +94,10 @@ class Bot:
     @property
     def api(self) -> _SyncAPIProxy:
         return _SyncAPIProxy(self)
+
+    @property
+    def state(self) -> _SyncStateProxy:
+        return _SyncStateProxy(self)
 
     @staticmethod
     def _run(awaitable: Any) -> Any:

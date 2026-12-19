@@ -26,6 +26,7 @@ class SyncMessage:
     def delete(self) -> dict[str, Any]: ...
 
 class Bot:
+    state: Any
     api: Any
     plugins: Any
     def webhook_app(self, **options: Any) -> Any: ...
