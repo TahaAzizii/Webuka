@@ -1,4 +1,5 @@
 import asyncio
+import threading
 
 import pytest
 
@@ -103,3 +104,23 @@ def test_sync_message_wraps_new_async_reply_helpers(monkeypatch):
         "sticker_id": "sticker-42",
         "reply_to_message_id": "message-7",
     }
+    bot.close()
+
+
+def test_sync_facade_reuses_one_event_loop_and_closes_it(monkeypatch):
+    bot = Bot("test-token")
+
+    async def get_me():
+        return id(asyncio.get_running_loop()), threading.get_ident()
+
+    monkeypatch.setattr(type(bot._webot), "get_me", get_me)
+    first = bot.get_me()
+    second = bot.get_me()
+
+    assert first == second
+    loop_thread = bot._loop_thread
+    assert loop_thread is not None and loop_thread.is_alive()
+
+    bot.close()
+    assert not loop_thread.is_alive()
+    assert bot._loop is None
