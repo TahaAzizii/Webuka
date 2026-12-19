@@ -950,10 +950,17 @@ fn match_handler_indices(
             }
         }
         if let Some(event_types) = registration.get("event_types").and_then(Value::as_array) {
-            if !event_types
-                .iter()
-                .any(|item| item.as_str() == Some(update_type))
-            {
+            let nested_event_type = update_value
+                .get("event_data")
+                .and_then(|event| event.get("type"))
+                .and_then(Value::as_str);
+            if !event_types.iter().any(|item| {
+                let Some(expected) = item.as_str() else {
+                    return false;
+                };
+                expected == update_type
+                    || (update_type == "EventData" && Some(expected) == nested_event_type)
+            }) {
                 continue;
             }
         }
