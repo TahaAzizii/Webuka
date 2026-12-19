@@ -78,4 +78,4 @@ Performance claims require repeatable benchmarks. Webuka will track throughput, 
 
 ## License and compatibility
 
-Webuka is independently implemented under the repository's MIT license. It does not include copied Rubka source code. Rubka's current PyPI metadata declares its own exclusive license; Webuka uses public behavior and API contracts as compatibility references only.
+Webuka is independently implemented under the Webuka Proprietary License 1.0. It does not include copied Rubka source code. Rubka's current PyPI metadata declares its own exclusive license; Webuka uses public behavior and API contracts as compatibility references only.
