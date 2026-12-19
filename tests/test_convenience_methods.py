@@ -218,3 +218,37 @@ def test_send_button_helpers_build_inline_keypads():
     assert calls[1][2]["inline_keypad"]["rows"][0]["buttons"][0]["button_link"] == {
         "type": "url", "link_url": "https://example.com"
     }
+
+def test_webot_membership_helpers_reject_inactive_and_unknown_statuses():
+    bot = Webot("test-token")
+    members = {
+        "member": {"status": "Member"},
+        "admin": {"status": "Administrator"},
+        "owner": {"status": "Creator"},
+        "left": {"status": "Left"},
+        "banned": {"status": "Banned"},
+        "unknown": {"role": "guest"},
+        "explicit": {"is_member": True},
+    }
+
+    async def get_chat_member(*, chat_id, user_id):
+        assert user_id == "user-1"
+        return {"data": {"chat_member": members.get(chat_id, {})}}
+
+    bot.get_chat_member = get_chat_member
+
+    async def run():
+        assert await bot.is_joined("member", "user-1")
+        assert await bot.is_joined("admin", "user-1")
+        assert await bot.is_joined("owner", "user-1")
+        assert await bot.is_joined("explicit", "user-1")
+        assert not await bot.is_joined("left", "user-1")
+        assert not await bot.is_joined("banned", "user-1")
+        assert not await bot.is_joined("unknown", "user-1")
+        assert await bot.member_is_admin("admin", "user-1")
+        assert not await bot.member_is_admin("member", "user-1")
+        assert await bot.member_is_owner("owner", "user-1")
+        assert not await bot.member_is_owner("admin", "user-1")
+
+    asyncio.run(run())
+
