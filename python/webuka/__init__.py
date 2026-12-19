@@ -164,6 +164,24 @@ class Webot:
     async def get_me(self) -> dict[str, Any]:
         return await self.api_call("getMe")
 
+    async def get_bot_chat_id(self) -> dict[str, Any]:
+        return await self.api.get_bot_chat_id()
+
+    async def get_bot_username(self) -> dict[str, Any]:
+        return await self.api.get_bot_username()
+
+    async def get_bot_description(self) -> dict[str, Any]:
+        return await self.api.get_bot_description()
+
+    async def get_bot_start_message(self) -> dict[str, Any]:
+        return await self.api.get_bot_start_message()
+
+    async def get_bot_share_url(self) -> dict[str, Any]:
+        return await self.api.get_bot_share_url()
+
+    async def get_avatar_me(self, **params: Any) -> dict[str, Any]:
+        return await self.api.get_avatar_me(**params)
+
     async def get_updates(
         self, *, offset_id: str | None = None, limit: int | None = None
     ) -> dict[str, Any]:
@@ -325,6 +343,15 @@ class Webot:
 
     async def update_bot_endpoints(self, url: str, endpoint_type: str) -> dict[str, Any]:
         return await self.api_call("updateBotEndpoints", url=url, type=endpoint_type)
+
+    async def update_bot_endpoint(self, **params: Any) -> dict[str, Any]:
+        return await self.api.update_bot_endpoint(**params)
+
+    async def update_webhook(self, **params: Any) -> dict[str, Any]:
+        return await self.api.update_webhook(**params)
+
+    async def set_webhook(self, **params: Any) -> dict[str, Any]:
+        return await self.api.set_webhook(**params)
 
     async def edit_chat_keypad(
         self, chat_id: str, chat_keypad: dict[str, Any] | None
