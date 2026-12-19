@@ -266,6 +266,7 @@ The button type and extra fields are passed through as supplied; verify them aga
 - `docs/architecture.md` — architecture and performance rules.
 - `docs/compatibility-matrix.md` — detailed feature checklist.
 - `docs/rubka-feature-map.md` — Rubka feature-family migration map.
+- `docs/rubka-compatibility.md` — Rubka-style import, handler and runtime compatibility contract.
 - `docs/adding-api-method.md` — how to add a convenience method without touching Rust.
 
 ## Installation
