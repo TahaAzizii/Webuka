@@ -1117,13 +1117,8 @@ class Webot:
                         raise ProtocolError("getUpdates returned an update that is not an object")
                     if not update_queue.try_push(update):
                         raise CapacityError("Native update queue capacity reached")
-                native_updates = []
-                while True:
-                    queued_update = update_queue.try_pop()
-                    if queued_update is None:
-                        break
-                    native_updates.append(queued_update)
-                updates = native_updates
+                # Convert a whole batch in one Rust/Python boundary crossing.
+                updates = update_queue.drain()
 
                 async def dispatch_group(group):
                     # Preserve FIFO for one chat while keeping unrelated chats concurrent.
