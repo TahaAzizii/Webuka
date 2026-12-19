@@ -1,0 +1,82 @@
+"""Clear, categorized errors for Webuka's public Python API."""
+from __future__ import annotations
+
+import os
+import sys
+
+
+class WebukaError(RuntimeError):
+    """Base class for all expected Webuka runtime failures."""
+
+    code = "WEBUKA_ERROR"
+    color = "\033[31m"
+
+    def __init__(self, message: str, *, hint: str | None = None) -> None:
+        super().__init__(message)
+        self.message = message
+        self.hint = hint
+
+    def __str__(self) -> str:
+        text = f"[{self.code}] {self.message}"
+        if self.hint:
+            text += f"\nHint: {self.hint}"
+        if (
+            getattr(sys.stderr, "isatty", lambda: False)()
+            and "NO_COLOR" not in os.environ
+            and os.environ.get("TERM") != "dumb"
+        ):
+            return f"{self.color}{text}\033[0m"
+        return text
+
+
+class APIError(WebukaError):
+    """Rubika rejected a validly delivered API request."""
+    code = "RUBIKA_API_ERROR"
+    color = "\033[31m"
+
+
+class HTTPError(WebukaError):
+    """The HTTP server returned a non-success status."""
+    code = "HTTP_ERROR"
+    color = "\033[31m"
+
+
+class TransportError(WebukaError):
+    """A network connection or response stream failed."""
+    code = "TRANSPORT_ERROR"
+    color = "\033[33m"
+
+
+class CapacityError(WebukaError):
+    """The configured in-flight request limit has been reached."""
+    code = "CAPACITY_LIMIT"
+    color = "\033[33m"
+
+
+class ResponseLimitError(WebukaError):
+    """A response exceeded the configured memory boundary."""
+    code = "RESPONSE_TOO_LARGE"
+    color = "\033[33m"
+
+
+class ProtocolError(WebukaError):
+    """Rubika returned data that Webuka could not decode or normalize."""
+    code = "PROTOCOL_ERROR"
+    color = "\033[35m"
+
+
+def translate_native_error(exc: RuntimeError) -> WebukaError:
+    message = str(exc)
+    if message.startswith("Webuka request capacity reached"):
+        return CapacityError(message, hint="Increase max_concurrent_requests or wait for an active request to finish.")
+    if message.startswith("Rubika API error"):
+        return APIError(message, hint="Check the method name, parameters, bot permissions, and Rubika API response.")
+    if message.startswith("Rubika API HTTP error"):
+        return HTTPError(message, hint="Check the endpoint and try again after verifying Rubika service status.")
+    if "response exceeded configured limit" in message:
+        return ResponseLimitError(message, hint="Raise max_response_bytes only if the larger response is expected.")
+    if "invalid JSON" in message or "Could not convert API response" in message:
+        return ProtocolError(message, hint="The response did not match the expected JSON protocol.")
+    if "transport error" in message or "response stream failed" in message:
+        return TransportError(message, hint="Check network connectivity, DNS, TLS, and the configured timeout.")
+    return WebukaError(message)
