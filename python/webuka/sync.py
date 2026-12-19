@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import threading
-from concurrent.futures import Future
+from concurrent.futures import Future, TimeoutError as FutureTimeoutError
 from typing import Any, Callable
 
 from .models import Message as AsyncMessage
@@ -488,7 +488,7 @@ class Bot:
         future = asyncio.run_coroutine_threadsafe(wait_until_stopped(), loop)
         try:
             future.result(timeout=timeout)
-        except TimeoutError:
+        except FutureTimeoutError:
             loop.call_soon_threadsafe(loop.stop)
             thread.join(timeout=timeout)
             self._closed = True
