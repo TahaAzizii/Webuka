@@ -36,3 +36,14 @@ def test_queue_rejects_non_json_payload():
     queue = NativeUpdateQueue()
     with pytest.raises(ValueError, match="JSON-compatible"):
         queue.try_push({"bad": object()})
+
+
+def test_queue_batch_drain_is_fifo_and_respects_limit():
+    queue = NativeUpdateQueue(4)
+    for update_id in range(4):
+        assert queue.try_push({"update_id": update_id})
+
+    assert queue.drain(2) == [{"update_id": 0}, {"update_id": 1}]
+    assert len(queue) == 2
+    assert queue.drain() == [{"update_id": 2}, {"update_id": 3}]
+    assert queue.drain() == []
