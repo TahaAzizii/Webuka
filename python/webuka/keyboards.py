@@ -119,13 +119,17 @@ class InlineBuilder:
     def button_my_phone_number(id: str, text: str, **fields: Any) -> dict[str, Any]:
         return _custom_button("MyPhoneNumber", id, text, **fields)
 
-    button_ask_my_phone_number = button_my_phone_number
+    @staticmethod
+    def button_ask_my_phone_number(id: str, text: str, **fields: Any) -> dict[str, Any]:
+        return _custom_button("AskMyPhoneNumber", id, text, **fields)
 
     @staticmethod
     def button_my_location(id: str, text: str, **fields: Any) -> dict[str, Any]:
         return _custom_button("MyLocation", id, text, **fields)
 
-    button_ask_location = button_my_location
+    @staticmethod
+    def button_ask_location(id: str, text: str, **fields: Any) -> dict[str, Any]:
+        return _custom_button("AskLocation", id, text, **fields)
 
     @staticmethod
     def button_barcode(id: str, text: str, **fields: Any) -> dict[str, Any]:
