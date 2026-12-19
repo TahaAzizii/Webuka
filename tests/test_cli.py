@@ -63,9 +63,11 @@ class BlockNative(importlib.abc.MetaPathFinder):
 
 sys.meta_path.insert(0, BlockNative())
 import webuka
-from webuka.cli import build_parser
+import webuka.cli as cli
 
-assert callable(build_parser)
+assert callable(cli.build_parser)
+cli._native_extension_present = lambda: False
+assert cli.main(["doctor"]) == 0
 try:
     webuka.Webot("test-token")
 except RuntimeError as exc:
