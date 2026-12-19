@@ -25,6 +25,55 @@ class Message:
         self.file = raw.get("file")
         self.aux_data = raw.get("aux_data")
 
+    @property
+    def is_text(self) -> bool:
+        return bool(self.text)
+
+    @property
+    def is_command(self) -> bool:
+        return self.text.lstrip().startswith("/")
+
+    @property
+    def is_reply(self) -> bool:
+        return bool(self.raw_data.get("reply_to_message_id") or self.raw_data.get("reply_to_message"))
+
+    @property
+    def is_forwarded(self) -> bool:
+        return bool(self.raw_data.get("forwarded_from"))
+
+    @property
+    def has_file(self) -> bool:
+        return self.file is not None
+
+    @property
+    def is_media(self) -> bool:
+        return any(self.raw_data.get(key) for key in ("file", "sticker", "music", "video", "voice", "image"))
+
+    @property
+    def is_sticker(self) -> bool:
+        file_data = self.file if isinstance(self.file, dict) else {}
+        return bool(self.raw_data.get("sticker") or file_data.get("type") == "Sticker")
+
+    @property
+    def is_poll(self) -> bool:
+        return self.raw_data.get("poll") is not None
+
+    @property
+    def is_contact(self) -> bool:
+        return self.raw_data.get("contact") is not None or self.raw_data.get("contact_message") is not None
+
+    @property
+    def is_location(self) -> bool:
+        return self.raw_data.get("location") is not None
+
+    @property
+    def is_group(self) -> bool:
+        return str(self.raw_data.get("chat_type", "")).casefold() == "group"
+
+    @property
+    def is_channel(self) -> bool:
+        return str(self.raw_data.get("chat_type", "")).casefold() == "channel"
+
     async def reply(self, text: str, **options: Any) -> dict[str, Any]:
         if not self.chat_id:
             raise ValueError("Cannot reply: this update has no chat_id")
