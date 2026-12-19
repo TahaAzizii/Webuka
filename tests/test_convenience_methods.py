@@ -137,3 +137,23 @@ def test_bot_identity_and_webhook_helpers_use_api_proxy():
         ("setWebhook", {"url": "https://example.test/hook"}),
         ("updateBotEndpoint", {"url": "https://example.test/hook", "type": "Webhook"}),
     ]
+
+
+def test_bot_membership_and_permission_helpers():
+    bot = Webot("test-token")
+
+    async def get_chat_member(*, chat_id, user_id):
+        status = {"joined": "Member", "admin": "Admin", "owner": "Owner"}.get(chat_id)
+        member = {"user_id": user_id, "status": status} if status else {}
+        return {"data": {"chat_member": member}}
+
+    bot.get_chat_member = get_chat_member
+
+    async def run():
+        assert await bot.is_joined("joined", "u") is True
+        assert await bot.check_join("missing", "u") is False
+        assert await bot.member_is_joined("joined", "u") is True
+        assert await bot.member_is_admin("admin", "u") is True
+        assert await bot.member_is_owner("owner", "u") is True
+
+    asyncio.run(run())
