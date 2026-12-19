@@ -65,3 +65,8 @@ def test_native_matcher_rejects_non_json_metadata():
 def test_native_matcher_rejects_malformed_handler_metadata(registration):
     with pytest.raises(ValueError, match="handler registration"):
         match_handler_indices({"type": "NewMessage"}, [registration])
+
+@pytest.mark.parametrize("update", [{}, {"type": ""}, {"type": 42}])
+def test_native_matcher_rejects_missing_or_invalid_update_type(update):
+    with pytest.raises(ValueError, match="update requires a non-empty string"):
+        match_handler_indices(update, [{"kind": "event", "event_types": None}])
