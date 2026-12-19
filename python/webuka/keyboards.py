@@ -1,4 +1,4 @@
-"""Small, validated builders for Rubika inline and chat keypads."""
+"""Validated builders for Rubika inline and chat keypads."""
 from __future__ import annotations
 
 from copy import deepcopy
@@ -19,19 +19,15 @@ def _custom_button(button_type: str, button_id: str, text: str, **fields: Any) -
 
 
 def _simple_button(button_id: str, text: str) -> dict[str, Any]:
-    if not isinstance(button_id, str) or not button_id.strip():
-        raise ValueError("button id must be a non-empty string")
-    if not isinstance(text, str) or not text.strip():
-        raise ValueError("button text must be a non-empty string")
     return _custom_button("Simple", button_id, text)
 
 
-def _simple_typed_button(button_type: str, button_id: str, text: str) -> dict[str, Any]:
+def _typed_button(button_type: str, button_id: str, text: str) -> dict[str, Any]:
     return _custom_button(button_type, button_id, text)
 
 
 class InlineBuilder:
-    """Build inline keyboards using a fluent row/button API."""
+    """Build inline keyboards with familiar, typed Rubika button helpers."""
 
     __slots__ = ("_rows",)
 
@@ -43,7 +39,10 @@ class InlineBuilder:
         return _simple_button(id, text)
 
     @staticmethod
-    def button_custom(butt    @staticmethod
+    def button_custom(button_type: str, button_id: str, text: str, **fields: Any) -> dict[str, Any]:
+        return _custom_button(button_type, button_id, text, **fields)
+
+    @staticmethod
     def button_open_chat(
         id: str, text: str, object_guid: str, object_type: str = "User"
     ) -> dict[str, Any]:
@@ -79,10 +78,7 @@ class InlineBuilder:
     def button_url_link(id: str, text: str, url: str) -> dict[str, Any]:
         if not isinstance(url, str) or not url.strip():
             raise ValueError("url must be a non-empty string")
-        return _custom_button(
-            "Link", id, text,
-            button_link={"type": "url", "link_url": url},
-        )
+        return _custom_button("Link", id, text, button_link={"type": "url", "link_url": url})
 
     @staticmethod
     def button_link(id: str, title: str, url: str) -> dict[str, Any]:
@@ -96,7 +92,7 @@ class InlineBuilder:
     ) -> dict[str, Any]:
         if isinstance(amount, bool) or not isinstance(amount, int) or amount < 0:
             raise ValueError("amount must be a non-negative integer")
-        payment = {"title": title, "amount": amount}
+        payment: dict[str, Any] = {"title": title, "amount": amount}
         if description:
             payment["description"] = description
         return _custom_button("Payment", id, title, button_payment=payment)
@@ -110,7 +106,7 @@ class InlineBuilder:
     ) -> dict[str, Any]:
         if type_ not in {"DatePersian", "DateGregorian"}:
             raise ValueError("type_ must be DatePersian or DateGregorian")
-        calendar = {"title": title, "type": type_}
+        calendar: dict[str, Any] = {"title": title, "type": type_}
         if default_value is not None:
             calendar["default_value"] = default_value
         if min_year is not None:
@@ -124,7 +120,7 @@ class InlineBuilder:
         id: str, title: str, min_value: str, max_value: str,
         default_value: str | None = None,
     ) -> dict[str, Any]:
-        picker = {
+        picker: dict[str, Any] = {
             "title": title,
             "min_value": str(min_value),
             "max_value": str(max_value),
@@ -156,9 +152,7 @@ class InlineBuilder:
     ) -> dict[str, Any]:
         if not isinstance(selection, dict):
             raise TypeError("selection must be a dictionary")
-        return _custom_button(
-            "Selection", id, text, button_selection=deepcopy(selection)
-        )
+        return _custom_button("Selection", id, text, button_selection=selection)
 
     @staticmethod
     def button_selection_items(
@@ -169,7 +163,7 @@ class InlineBuilder:
     ) -> dict[str, Any]:
         if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
             raise TypeError("items must be a list of dictionaries")
-        if isinstance(columns_count, bool) or columns_count < 1:
+        if isinstance(columns_count, bool) or not isinstance(columns_count, int) or columns_count < 1:
             raise ValueError("columns_count must be a positive integer")
         selection = {
             "selection_id": selection_id,
@@ -180,9 +174,7 @@ class InlineBuilder:
             "is_multi_selection": bool(is_multi_selection),
             "items": deepcopy(items),
         }
-        return _custom_button(
-            "Selection", id, button_text, button_selection=selection
-        )
+        return _custom_button("Selection", id, button_text, button_selection=selection)
 
     @staticmethod
     def button_location(
@@ -195,20 +187,14 @@ class InlineBuilder:
             raise ValueError("type_ must be Picker or View")
         if not isinstance(location_image_url, str) or not location_image_url.strip():
             raise ValueError("location_image_url must be a non-empty string")
-        location: dict[str, Any] = {
-            "type": type_,
-            "location_image_url": location_image_url,
-        }
+        location: dict[str, Any] = {"type": type_, "location_image_url": location_image_url}
         if default_pointer_location is not None:
             location["default_pointer_location"] = deepcopy(default_pointer_location)
         if default_map_location is not None:
             location["default_map_location"] = deepcopy(default_map_location)
         if title:
             location["title"] = title
-        return _custom_button(
-            "Location", id, title or "موقعیت مکانی",
-            button_location=location,
-        )
+        return _custom_button("Location", id, title or "موقعیت مکانی", button_location=location)
 
     @staticmethod
     def button_textbox(
@@ -219,71 +205,62 @@ class InlineBuilder:
             raise ValueError("type_line must be SingleLine or MultiLine")
         if type_keypad not in {"String", "Number"}:
             raise ValueError("type_keypad must be String or Number")
-        textbox: dict[str, Any] = {
-            "type_line": type_line,
-            "type_keypad": type_keypad,
-        }
+        textbox: dict[str, Any] = {"type_line": type_line, "type_keypad": type_keypad}
         if place_holder is not None:
             textbox["place_holder"] = place_holder
         if default_value is not None:
             textbox["default_value"] = default_value
         if title:
             textbox["title"] = title
-        return _custom_button(
-            "Textbox", id, title or "متن", button_textbox=textbox
-        )
+        return _custom_button("Textbox", id, title or "متن", button_textbox=textbox)
 
     @staticmethod
     def button_camera_image(id: str, text: str) -> dict[str, Any]:
-        return _simple_typed_button("CameraImage", id, text)
+        return _typed_button("CameraImage", id, text)
 
     @staticmethod
     def button_camera_video(id: str, text: str) -> dict[str, Any]:
-        return _simple_typed_button("CameraVideo", id, text)
+        return _typed_button("CameraVideo", id, text)
 
     @staticmethod
     def button_gallery_image(id: str, text: str) -> dict[str, Any]:
-        return _simple_typed_button("GalleryImage", id, text)
+        return _typed_button("GalleryImage", id, text)
 
     @staticmethod
     def button_gallery_video(id: str, text: str) -> dict[str, Any]:
-        return _simple_typed_button("GalleryVideo", id, text)
+        return _typed_button("GalleryVideo", id, text)
 
     @staticmethod
     def button_file(id: str, text: str) -> dict[str, Any]:
-        return _simple_typed_button("File", id, text)
+        return _typed_button("File", id, text)
 
     @staticmethod
     def button_audio(id: str, text: str) -> dict[str, Any]:
-        return _simple_typed_button("Audio", id, text)
+        return _typed_button("Audio", id, text)
 
     @staticmethod
     def button_record_audio(id: str, text: str) -> dict[str, Any]:
-        return _simple_typed_button("RecordAudio", id, text)
+        return _typed_button("RecordAudio", id, text)
 
     @staticmethod
     def button_my_phone_number(id: str, text: str) -> dict[str, Any]:
-        return _simple_typed_button("MyPhoneNumber", id, text)
+        return _typed_button("MyPhoneNumber", id, text)
 
     @staticmethod
     def button_ask_my_phone_number(id: str, text: str) -> dict[str, Any]:
-        return _simple_typed_button("AskMyPhoneNumber", id, text)
+        return _typed_button("AskMyPhoneNumber", id, text)
 
     @staticmethod
     def button_my_location(id: str, text: str) -> dict[str, Any]:
-        return _simple_typed_button("MyLocation", id, text)
+        return _typed_button("MyLocation", id, text)
 
     @staticmethod
     def button_ask_location(id: str, text: str) -> dict[str, Any]:
-        return _simple_typed_button("AskLocation", id, text)
+        return _typed_button("AskLocation", id, text)
 
     @staticmethod
     def button_barcode(id: str, text: str) -> dict[str, Any]:
-        return _simple_typed_button("Barcode", id, text)
-
-cmethod
-    def button_barcode(id: str, text: str, **fields: Any) -> dict[str, Any]:
-        return _custom_button("Barcode", id, text, **fields)
+        return _typed_button("Barcode", id, text)
 
     def row(self, *buttons: dict[str, Any]) -> "InlineBuilder":
         if not buttons:
@@ -312,7 +289,7 @@ class ChatKeypadBuilder:
     def button(id: str, text: str, type: str = "Simple") -> dict[str, Any]:
         if type == "Simple":
             return _simple_button(id, text)
-        return _simple_typed_button(type, id, text)
+        return _typed_button(type, id, text)
 
     @staticmethod
     def button_custom(button_type: str, button_id: str, text: str, **fields: Any) -> dict[str, Any]:
