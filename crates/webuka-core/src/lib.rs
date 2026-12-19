@@ -16,10 +16,7 @@ use tokio_util::io::ReaderStream;
 
 static TEMP_FILE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
-async fn wait_for_rate_slot(
-    rate_gate: &Arc<Mutex<Instant>>,
-    interval: Option<Duration>,
-) {
+async fn wait_for_rate_slot(rate_gate: &Arc<Mutex<Instant>>, interval: Option<Duration>) {
     if let Some(interval) = interval {
         let scheduled_at = {
             let mut next_allowed = rate_gate.lock().await;
