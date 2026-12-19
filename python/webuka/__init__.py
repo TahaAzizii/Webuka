@@ -13,7 +13,7 @@ import mimetypes
 import time
 from typing import Any, Iterable
 
-from ._native import NativeClient, NativePollingOffset, NativeRetryPolicy, NativeUpdateQueue, match_handler_indices, version
+from ._native import NativeClient, NativePollingOffset, NativeRetryPolicy, NativeUpdateQueue, match_handler_indices, parse_poll_response, version
 from .models import InlineMessage, JoinResult, Message
 from .keyboards import ChatKeypadBuilder, InlineBuilder
 from .router import Router
@@ -1125,15 +1125,12 @@ class Webot:
                         pass
                     continue
                 retry_policy.reset()
-                data = response.get("data", response)
-                updates = data.get("updates", []) if isinstance(data, dict) else []
-                if not isinstance(updates, list):
-                    raise ProtocolError("getUpdates returned a non-list 'updates' field")
-                # Stage every fetched update through the Rust FIFO queue before dispatch.
-                # This keeps ingress bounded and validates JSON-compatible update objects
-                # at the native boundary while preserving the existing per-chat ordering.
-                if any(not isinstance(update, dict) for update in updates):
-                    raise ProtocolError("getUpdates returned an update that is not an object")
+                try:
+                    updates, next_offset = parse_poll_response(response)
+                except ValueError as exc:
+                    raise ProtocolError(str(exc)) from exc
+                # Rust validates the response envelope and update objects before
+                # the bounded native queue accepts the batch.
                 # Atomically enqueue the complete response batch in Rust. Capacity
                 # failure cannot leave a partially accepted batch behind.
                 if not update_queue.try_push_many(updates):
@@ -1163,12 +1160,14 @@ class Webot:
                                 task.cancel()
                         await asyncio.gather(*dispatch_tasks, return_exceptions=True)
                         raise
-                    next_offset = data.get("next_offset_id")
-                    if next_offset is not None:
-                        self._native_offset.advance(str(next_offset))
-                        if self.persist_offset:
-                            await self.save_offset_id()
-                else:
+                # Commit the server cursor only after every update in this
+                # response has been dispatched successfully. Empty batches may
+                # still carry a newer cursor and must not pin polling in place.
+                if next_offset is not None:
+                    self._native_offset.advance(next_offset)
+                    if self.persist_offset:
+                        await self.save_offset_id()
+                if not groups:
                     try:
                         await asyncio.wait_for(stop_event.wait(), timeout=poll_interval)
                     except TimeoutError:
