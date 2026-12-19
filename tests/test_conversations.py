@@ -200,3 +200,18 @@ def test_native_registry_separates_message_and_callback_candidates():
         manager._remove(message)
         manager._remove(callback)
     asyncio.run(run())
+
+
+def test_native_registry_removal_preserves_remaining_waiter_order():
+    from webuka._native import NativeConversationRegistry
+
+    registry = NativeConversationRegistry(3)
+    first = registry.register("chat", "user", "message")
+    second = registry.register("chat", "user", "message")
+    third = registry.register("chat", "user", "message")
+    assert registry.candidates("chat", "user", "message") == [first, second, third]
+    assert registry.remove(first) is True
+    assert registry.candidates("chat", "user", "message") == [second, third]
+    assert registry.remove(first) is False
+    assert len(registry) == 2
+    assert registry.remaining_capacity == 1

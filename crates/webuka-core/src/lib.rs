@@ -1264,10 +1264,13 @@ impl NativeConversationRegistry {
                 self.capacity
             )));
         }
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        if id == u64::MAX {
-            return Err(PyRuntimeError::new_err("conversation waiter identifier space exhausted"));
-        }
+        let id = self.next_id.fetch_update(
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+            |current| current.checked_add(1),
+        ).map_err(|_| {
+            PyRuntimeError::new_err("conversation waiter identifier space exhausted")
+        })?;
         entries.push(ConversationEntry { id, chat_id, user_id, kind });
         Ok(id)
     }
