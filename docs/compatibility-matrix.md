@@ -9,7 +9,7 @@ This is the migration checklist. Status: [x] implemented with focused tests; [~]
 - [x] Async facade
 - [~] `run()`, graceful shutdown and cancellation (polling stop tested; reconnect/cancellation edge cases remain)
 - [~] `on_message` and command handlers; callback handlers are not implemented
-- [ ] Inline-query handlers
+- [~] `on_inline_query` registration for `ReceiveQuery`; full inline query contract remains
 - [ ] Dispatcher, Router and composable handler groups
 - [x] Filters and filter composition
 - [ ] Middleware lifecycle and error propagation
@@ -36,7 +36,7 @@ This is the migration checklist. Status: [x] implemented with focused tests; [~]
 - [~] `sendContact`
 - [~] `setCommands`
 - [x] Basic `Message` properties and raw payload access
-- [ ] InlineMessage and callback context
+- [~] `InlineMessage` and callback context; broader API contract tests remain
 - [~] Reply-to-message support
 - [ ] Markdown, HTML and metadata formatting
 
