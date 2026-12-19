@@ -18,6 +18,21 @@ use tokio_util::io::ReaderStream;
 
 static TEMP_FILE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
+fn is_loopback_host(url: &Url) -> bool {
+    matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
+}
+
+fn redirect_is_allowed(previous: &[Url], next: &Url) -> bool {
+    if next.scheme() == "https" {
+        return true;
+    }
+    let initial_local_http = previous.first().is_some_and(|initial| {
+        initial.scheme() == "http" && is_loopback_host(initial)
+    });
+    next.scheme() == "http" && initial_local_http && is_loopback_host(next)
+}
+
+
 async fn wait_for_rate_slot(rate_gate: &Arc<Mutex<Instant>>, interval: Option<Duration>) {
     if let Some(interval) = interval {
         let scheduled_at = {
@@ -101,12 +116,15 @@ impl NativeClient {
 
         let mut base = Url::parse(base_url)
             .map_err(|_| PyValueError::new_err("base_url must be a valid absolute URL"))?;
-        let local_http = base
-            .host_str()
-            .is_some_and(|host| host == "localhost" || host == "127.0.0.1");
+        let local_http = is_loopback_host(&base);
         if base.scheme() != "https" && !(base.scheme() == "http" && local_http) {
             return Err(PyValueError::new_err(
                 "base_url must use HTTPS (HTTP is allowed only for localhost tests)",
+            ));
+        }
+        if !base.username().is_empty() || base.password().is_some() {
+            return Err(PyValueError::new_err(
+                "base_url must not contain embedded credentials",
             ));
         }
         if base.query().is_some() || base.fragment().is_some() {
@@ -120,6 +138,16 @@ impl NativeClient {
         }
 
         let client = Client::builder()
+            .redirect(reqwest::redirect::Policy::custom(|attempt| {
+                if attempt.previous().len() >= 10 {
+                    return attempt.stop();
+                }
+                if redirect_is_allowed(attempt.previous(), attempt.url()) {
+                    attempt.follow()
+                } else {
+                    attempt.stop()
+                }
+            }))
             .timeout(Duration::from_secs_f64(timeout_seconds))
             .connect_timeout(Duration::from_secs_f64(timeout_seconds.min(10.0)))
             .pool_idle_timeout(Duration::from_secs(90))
@@ -272,11 +300,14 @@ impl NativeClient {
     ) -> PyResult<Bound<'py, PyAny>> {
         let url = Url::parse(&upload_url)
             .map_err(|_| PyValueError::new_err("upload_url must be a valid absolute URL"))?;
-        let local_http = url
-            .host_str()
-            .is_some_and(|host| host == "localhost" || host == "127.0.0.1");
+        let local_http = is_loopback_host(&url);
         if url.scheme() != "https" && !(url.scheme() == "http" && local_http) {
             return Err(PyValueError::new_err("upload_url must use HTTPS"));
+        }
+        if !url.username().is_empty() || url.password().is_some() || url.fragment().is_some() {
+            return Err(PyValueError::new_err(
+                "upload_url must not contain embedded credentials or a fragment",
+            ));
         }
         let path = PathBuf::from(file_path);
         let name = file_name
@@ -400,11 +431,14 @@ impl NativeClient {
     ) -> PyResult<Bound<'py, PyAny>> {
         let url = Url::parse(&download_url)
             .map_err(|_| PyValueError::new_err("download_url must be a valid absolute URL"))?;
-        let local_http = url
-            .host_str()
-            .is_some_and(|host| host == "localhost" || host == "127.0.0.1");
+        let local_http = is_loopback_host(&url);
         if url.scheme() != "https" && !(url.scheme() == "http" && local_http) {
             return Err(PyValueError::new_err("download_url must use HTTPS"));
+        }
+        if !url.username().is_empty() || url.password().is_some() || url.fragment().is_some() {
+            return Err(PyValueError::new_err(
+                "download_url must not contain embedded credentials or a fragment",
+            ));
         }
         let destination = PathBuf::from(destination);
         let limit = max_bytes.unwrap_or(self.max_upload_bytes);
@@ -1652,4 +1686,49 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(evaluate_message_filter, module)?)?;
     module.add_function(wrap_pyfunction!(version, module)?)?;
     Ok(())
+}
+
+
+#[cfg(test)]
+mod redirect_policy_tests {
+    use super::*;
+
+    fn parse(value: &str) -> Url {
+        Url::parse(value).expect("test URL must parse")
+    }
+
+    #[test]
+    fn public_https_redirects_remain_allowed() {
+        let previous = [parse("https://rubika.ir/start")];
+        assert!(redirect_is_allowed(
+            &previous,
+            &parse("https://cdn.rubika.ir/file")
+        ));
+    }
+
+    #[test]
+    fn https_redirects_cannot_downgrade_to_http() {
+        let previous = [parse("https://rubika.ir/start")];
+        assert!(!redirect_is_allowed(
+            &previous,
+            &parse("http://cdn.rubika.ir/file")
+        ));
+        assert!(!redirect_is_allowed(
+            &previous,
+            &parse("http://localhost/file")
+        ));
+    }
+
+    #[test]
+    fn localhost_http_is_limited_to_localhost_test_chains() {
+        let previous = [parse("http://127.0.0.1:8080/start")];
+        assert!(redirect_is_allowed(
+            &previous,
+            &parse("http://localhost:8080/next")
+        ));
+        assert!(!redirect_is_allowed(
+            &previous,
+            &parse("http://example.com/next")
+        ));
+    }
 }
