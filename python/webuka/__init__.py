@@ -1155,17 +1155,22 @@ class Webot:
         """Request a graceful stop and interrupt an idle/in-flight poll."""
         self._request_stop()
 
-    def run(self, *, poll_interval: float = 1.0, update_limit: int = 100):
+    def run(
+        self, *, poll_interval: float = 1.0, update_limit: int = 100,
+        retry_initial_delay: float = 0.5, retry_max_delay: float = 30.0,
+    ):
         """Start polling; return a Task inside asyncio or block outside it."""
+        options = {
+            "poll_interval": poll_interval,
+            "update_limit": update_limit,
+            "retry_initial_delay": retry_initial_delay,
+            "retry_max_delay": retry_max_delay,
+        }
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
-            return asyncio.run(self.start(
-                poll_interval=poll_interval, update_limit=update_limit
-            ))
-        return loop.create_task(self.start(
-            poll_interval=poll_interval, update_limit=update_limit
-        ))
+            return asyncio.run(self.start(**options))
+        return loop.create_task(self.start(**options))
 
     @property
     def is_running(self) -> bool:
