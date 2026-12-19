@@ -752,22 +752,23 @@ class Webot:
             self.conversations.resolve_message(message)
 
         for entry in tuple(handlers):
-            if entry["commands"] is not None:
-                if not message.text.startswith("/"):
-                    continue
-                parts = message.text[1:].split(maxsplit=1)
-                command = parts[0].split("@", 1)[0] if parts else ""
-                if command not in entry["commands"]:
-                    continue
-                message.args = message.text.split()[1:]
-            predicate = entry["filters"]
-            if predicate is not None:
-                passed = predicate(message)
-                if inspect.isawaitable(passed):
-                    passed = await passed
-                if not passed:
-                    continue
             try:
+                if entry["commands"] is not None:
+                    command_text = message.text.lstrip()
+                    if not command_text.startswith("/"):
+                        continue
+                    parts = command_text[1:].split(maxsplit=1)
+                    command = parts[0].split("@", 1)[0] if parts else ""
+                    if command not in entry["commands"]:
+                        continue
+                    message.args = command_text.split()[1:]
+                predicate = entry["filters"]
+                if predicate is not None:
+                    passed = predicate(message)
+                    if inspect.isawaitable(passed):
+                        passed = await passed
+                    if not passed:
+                        continue
                 await self._run_registered_handler(entry["function"], message, self, message)
             except Exception as exc:
                 await self._report_handler_error(exc)
