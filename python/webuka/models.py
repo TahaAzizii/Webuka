@@ -207,9 +207,13 @@ class Message:
     async def is_admin(
         self, chat_id: str | None = None, user_id: str | None = None
     ) -> bool:
+        target_chat = chat_id or self.chat_id
+        target_user = user_id or self.sender_id
+        if not target_chat or not target_user:
+            raise ValueError("chat_id and user_id are required for an admin check")
         member = await self.bot.get_chat_member(
-            chat_id=chat_id or self.chat_id,
-            user_id=user_id or self.sender_id,
+            chat_id=target_chat,
+            user_id=target_user,
         )
         payload = _member_payload(member)
         status = str(payload.get("status", "")).casefold() if payload else ""
@@ -218,9 +222,13 @@ class Message:
     async def is_creator(
         self, chat_id: str | None = None, user_id: str | None = None
     ) -> bool:
+        target_chat = chat_id or self.chat_id
+        target_user = user_id or self.sender_id
+        if not target_chat or not target_user:
+            raise ValueError("chat_id and user_id are required for a creator check")
         member = await self.bot.get_chat_member(
-            chat_id=chat_id or self.chat_id,
-            user_id=user_id or self.sender_id,
+            chat_id=target_chat,
+            user_id=target_user,
         )
         payload = _member_payload(member)
         status = str(payload.get("status", "")).casefold() if payload else ""
@@ -277,8 +285,8 @@ class Message:
     async def copy_message(
         self, to_chat_id: str, message_id: str | None = None, **params: Any
     ) -> dict[str, Any]:
-        if not self.chat_id or not (message_id or self.message_id):
-            raise ValueError("Cannot copy: source chat_id or message_id is missing")
+        if not self.chat_id or not (message_id or self.message_id) or not to_chat_id:
+            raise ValueError("Cannot copy: source chat_id, message_id and target chat_id are required")
         return await self.bot.api.copy_message(
             from_chat_id=self.chat_id,
             message_id=message_id or self.message_id,
