@@ -1219,10 +1219,15 @@ impl NativeMiddlewareTable {
 
 #[derive(Clone)]
 struct ConversationEntry {
-    id: u64,
     chat_id: String,
     user_id: Option<String>,
     kind: String,
+}
+
+#[derive(Default)]
+struct ConversationState {
+    by_id: std::collections::HashMap<u64, ConversationEntry>,
+    by_key: std::collections::HashMap<(String, Option<String>, String), Vec<u64>>,
 }
 
 /// Native bounded waiter index. Python retains Futures and user predicates.
@@ -1230,7 +1235,7 @@ struct ConversationEntry {
 struct NativeConversationRegistry {
     capacity: usize,
     next_id: std::sync::atomic::AtomicU64,
-    entries: std::sync::Mutex<Vec<ConversationEntry>>,
+    state: std::sync::Mutex<ConversationState>,
 }
 
 #[pymethods]
@@ -1244,7 +1249,7 @@ impl NativeConversationRegistry {
         Ok(Self {
             capacity,
             next_id: std::sync::atomic::AtomicU64::new(1),
-            entries: std::sync::Mutex::new(Vec::with_capacity(capacity.min(4096))),
+            state: std::sync::Mutex::new(ConversationState::default()),
         })
     }
 
@@ -1255,10 +1260,10 @@ impl NativeConversationRegistry {
         if !matches!(kind.as_str(), "message" | "callback") {
             return Err(PyValueError::new_err("conversation kind must be message or callback"));
         }
-        let mut entries = self.entries.lock().map_err(|_| {
+        let mut state = self.state.lock().map_err(|_| {
             PyRuntimeError::new_err("conversation registry lock is poisoned")
         })?;
-        if entries.len() >= self.capacity {
+        if state.by_id.len() >= self.capacity {
             return Err(PyRuntimeError::new_err(format!(
                 "Conversation capacity reached ({} pending); complete existing conversations or increase max_pending",
                 self.capacity
@@ -1271,45 +1276,55 @@ impl NativeConversationRegistry {
         ).map_err(|_| {
             PyRuntimeError::new_err("conversation waiter identifier space exhausted")
         })?;
-        entries.push(ConversationEntry { id, chat_id, user_id, kind });
+        let key = (chat_id.clone(), user_id.clone(), kind.clone());
+        state.by_key.entry(key).or_default().push(id);
+        state.by_id.insert(id, ConversationEntry { chat_id, user_id, kind });
         Ok(id)
     }
 
     fn remove(&self, waiter_id: u64) -> PyResult<bool> {
-        let mut entries = self.entries.lock().map_err(|_| {
+        let mut state = self.state.lock().map_err(|_| {
             PyRuntimeError::new_err("conversation registry lock is poisoned")
         })?;
-        if let Some(index) = entries.iter().position(|entry| entry.id == waiter_id) {
-            entries.remove(index);
-            Ok(true)
+        let Some(entry) = state.by_id.remove(&waiter_id) else {
+            return Ok(false);
+        };
+        let key = (entry.chat_id, entry.user_id, entry.kind);
+        let remove_bucket = if let Some(ids) = state.by_key.get_mut(&key) {
+            if let Some(position) = ids.iter().position(|id| *id == waiter_id) {
+                ids.remove(position);
+            }
+            ids.is_empty()
         } else {
-            Ok(false)
+            false
+        };
+        if remove_bucket {
+            state.by_key.remove(&key);
         }
+        Ok(true)
     }
 
     fn candidates(&self, chat_id: &str, user_id: Option<&str>, kind: &str) -> PyResult<Vec<u64>> {
-        let entries = self.entries.lock().map_err(|_| {
+        let state = self.state.lock().map_err(|_| {
             PyRuntimeError::new_err("conversation registry lock is poisoned")
         })?;
         let mut result = Vec::new();
         if let Some(user_id) = user_id {
-            result.extend(entries.iter().filter(|entry| {
-                entry.chat_id == chat_id
-                    && entry.user_id.as_deref() == Some(user_id)
-                    && entry.kind == kind
-            }).map(|entry| entry.id));
+            if let Some(ids) = state.by_key.get(&(chat_id.to_owned(), Some(user_id.to_owned()), kind.to_owned())) {
+                result.extend_from_slice(ids);
+            }
         }
-        result.extend(entries.iter().filter(|entry| {
-            entry.chat_id == chat_id && entry.user_id.is_none() && entry.kind == kind
-        }).map(|entry| entry.id));
+        if let Some(ids) = state.by_key.get(&(chat_id.to_owned(), None, kind.to_owned())) {
+            result.extend_from_slice(ids);
+        }
         Ok(result)
     }
 
     fn __len__(&self) -> PyResult<usize> {
-        let entries = self.entries.lock().map_err(|_| {
+        let state = self.state.lock().map_err(|_| {
             PyRuntimeError::new_err("conversation registry lock is poisoned")
         })?;
-        Ok(entries.len())
+        Ok(state.by_id.len())
     }
 
     #[getter]

@@ -215,3 +215,22 @@ def test_native_registry_removal_preserves_remaining_waiter_order():
     assert registry.remove(first) is False
     assert len(registry) == 2
     assert registry.remaining_capacity == 1
+
+
+def test_native_registry_index_isolated_across_many_users_and_chats():
+    from webuka._native import NativeConversationRegistry
+
+    registry = NativeConversationRegistry(2000)
+    expected = registry.register("target-chat", "target-user", "message")
+    for index in range(999):
+        registry.register(f"chat-{index}", f"user-{index}", "message")
+    generic = registry.register("target-chat", None, "message")
+    registry.register("target-chat", "another-user", "message")
+    assert registry.candidates("target-chat", "target-user", "message") == [
+        expected, generic
+    ]
+    assert registry.candidates("target-chat", "target-user", "callback") == []
+    assert registry.candidates("missing-chat", "target-user", "message") == []
+    assert len(registry) == 1003
+    assert registry.remove(expected) is True
+    assert registry.candidates("target-chat", "target-user", "message") == [generic]
