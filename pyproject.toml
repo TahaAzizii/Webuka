@@ -29,4 +29,3 @@ Issues = "https://github.com/TahaAzizii/Webuka/issues"
 manifest-path = "crates/webuka-core/Cargo.toml"
 python-source = "python"
 module-name = "webuka._native"
-features = ["pyo3/extension-module"]
