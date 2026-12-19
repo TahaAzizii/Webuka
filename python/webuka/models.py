@@ -73,7 +73,7 @@ class Message:
 
     @property
     def is_group(self) -> bool:
-        return str(self.raw_data.get("chat_type", "")).casefold() == "group"
+        return self.chat_type.casefold() == "group"
 
     @property
     def is_private(self) -> bool:
@@ -81,7 +81,7 @@ class Message:
 
     @property
     def is_channel(self) -> bool:
-        return str(self.raw_data.get("chat_type", "")).casefold() == "channel"
+        return self.chat_type.casefold() == "channel"
 
     async def reply(self, text: str, **options: Any) -> dict[str, Any]:
         if not self.chat_id:
