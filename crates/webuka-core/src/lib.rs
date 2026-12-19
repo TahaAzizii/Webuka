@@ -926,6 +926,49 @@ fn match_handler_indices(
     }
     Ok(matched)
 }
+/// Parse and validate the official getUpdates response envelope natively.
+#[pyfunction]
+fn parse_poll_response<'py>(
+    py: Python<'py>,
+    response: &Bound<'py, PyAny>,
+) -> PyResult<(Bound<'py, PyList>, Option<String>)> {
+    let value: Value = pythonize::depythonize(response).map_err(|err| {
+        PyValueError::new_err(format!("getUpdates response must be JSON-compatible: {err}"))
+    })?;
+    let root = value.as_object().ok_or_else(|| {
+        PyValueError::new_err("getUpdates response must be a JSON object")
+    })?;
+    let data = root.get("data").unwrap_or(&value);
+    let payload = data.as_object().ok_or_else(|| {
+        PyValueError::new_err("getUpdates response data must be a JSON object")
+    })?;
+    let updates_value = payload.get("updates").unwrap_or(&Value::Array(Vec::new()));
+    let updates = updates_value.as_array().ok_or_else(|| {
+        PyValueError::new_err("getUpdates returned a non-list 'updates' field")
+    })?;
+    if updates.iter().any(|update| !update.is_object()) {
+        return Err(PyValueError::new_err(
+            "getUpdates returned an update that is not an object",
+        ));
+    }
+    let next_offset = match payload.get("next_offset_id") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(value)) => Some(value.clone()),
+        Some(_) => {
+            return Err(PyValueError::new_err(
+                "getUpdates next_offset_id must be a string or null",
+            ));
+        }
+    };
+    let py_updates = PyList::empty(py);
+    for update in updates {
+        py_updates.append(pythonize::pythonize(py, update).map_err(|err| {
+            PyRuntimeError::new_err(format!("Could not decode native polling update: {err}"))
+        })?)?;
+    }
+    Ok((py_updates, next_offset))
+}
+
 /// Native owner for the active Rubika polling offset.
 #[pyclass]
 struct NativePollingOffset {
@@ -1019,6 +1062,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<NativeRegexFilter>()?;
     module.add_class::<NativeRetryPolicy>()?;
     module.add_class::<NativePollingOffset>()?;
+    module.add_function(wrap_pyfunction!(parse_poll_response, module)?)?;
     module.add_function(wrap_pyfunction!(match_handler_indices, module)?)?;
     module.add_function(wrap_pyfunction!(evaluate_message_filter, module)?)?;
     module.add_function(wrap_pyfunction!(version, module)?)?;
