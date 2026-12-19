@@ -700,18 +700,31 @@ fn match_handler_indices(
     let registrations: Vec<Value> = pythonize::depythonize(handlers).map_err(|err| {
         PyValueError::new_err(format!("handler metadata must be JSON-compatible: {err}"))
     })?;
-    let update_type = update_value.get("type").and_then(Value::as_str).unwrap_or("");
+    let update_type = update_value
+        .get("type")
+        .and_then(Value::as_str)
+        .unwrap_or("");
     let inline = update_value.get("inline_message").unwrap_or(&Value::Null);
-    let message = update_value.get("new_message")
+    let message = update_value
+        .get("new_message")
         .or_else(|| update_value.get("updated_message"))
         .unwrap_or(&update_value);
     let text = message.get("text").and_then(Value::as_str).unwrap_or("");
-    let command = text.trim_start().strip_prefix('/')
+    let command = text
+        .trim_start()
+        .strip_prefix('/')
         .and_then(|value| value.split_whitespace().next())
         .map(|value| value.split('@').next().unwrap_or(value));
 
-    let button_id = inline.get("button_id").and_then(Value::as_str)
-        .or_else(|| inline.get("aux_data").and_then(|v| v.get("button_id")).and_then(Value::as_str));
+    let button_id = inline
+        .get("button_id")
+        .and_then(Value::as_str)
+        .or_else(|| {
+            inline
+                .get("aux_data")
+                .and_then(|value| value.get("button_id"))
+                .and_then(Value::as_str)
+        });
 
     let mut matched = Vec::new();
     for (index, registration) in registrations.iter().enumerate() {
@@ -720,12 +733,18 @@ fn match_handler_indices(
                 "handler registration {index} must be a JSON object"
             )));
         }
-        let kind = registration.get("kind").and_then(Value::as_str).ok_or_else(|| {
-            PyValueError::new_err(format!(
-                "handler registration {index} requires a string 'kind'"
-            ))
-        })?;
-        if !matches!(kind, "message" | "edited_message" | "callback" | "inline_query" | "event") {
+        let kind = registration
+            .get("kind")
+            .and_then(Value::as_str)
+            .ok_or_else(|| {
+                PyValueError::new_err(format!(
+                    "handler registration {index} requires a string 'kind'"
+                ))
+            })?;
+        if !matches!(
+            kind,
+            "message" | "edited_message" | "callback" | "inline_query" | "event"
+        ) {
             return Err(PyValueError::new_err(format!(
                 "handler registration {index} has unsupported kind '{kind}'"
             )));
@@ -755,7 +774,10 @@ fn match_handler_indices(
             "message" => update_type == "NewMessage",
             "edited_message" => update_type == "UpdatedMessage",
             "callback" | "inline_query" => update_type == "ReceiveQuery",
-            "event" => !matches!(update_type, "NewMessage" | "UpdatedMessage" | "ReceiveQuery"),
+            "event" => !matches!(
+                update_type,
+                "NewMessage" | "UpdatedMessage" | "ReceiveQuery"
+            ),
             _ => unreachable!("kind was validated above"),
         };
         if !kind_matches {
@@ -773,7 +795,10 @@ fn match_handler_indices(
             }
         }
         if let Some(event_types) = registration.get("event_types").and_then(Value::as_array) {
-            if !event_types.iter().any(|item| item.as_str() == Some(update_type)) {
+            if !event_types
+                .iter()
+                .any(|item| item.as_str() == Some(update_type))
+            {
                 continue;
             }
         }
@@ -781,7 +806,6 @@ fn match_handler_indices(
     }
     Ok(matched)
 }
-
 #[pyfunction]
 fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")
