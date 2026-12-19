@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from typing import Any
 
 from .errors import WebukaError
+from .validation import finite_number
 
 
 class StateCapacityError(WebukaError):
@@ -28,13 +29,8 @@ def _validate_key(key: str, namespace: str) -> tuple[str, str]:
 def _validate_ttl(ttl: float | None) -> float | None:
     if ttl is None:
         return None
-    if isinstance(ttl, bool) or not isinstance(ttl, (int, float)):
-        raise ValueError("ttl must be a finite number greater than zero")
-    try:
-        normalized = float(ttl)
-    except (OverflowError, ValueError):
-        raise ValueError("ttl must be a finite number greater than zero") from None
-    if not math.isfinite(normalized) or normalized <= 0:
+    normalized = finite_number(ttl, "ttl")
+    if normalized <= 0:
         raise ValueError("ttl must be a finite number greater than zero")
     return normalized
 
@@ -99,6 +95,8 @@ class MemoryStateStore:
             return self._data.pop(identity, None) is not None
 
     async def clear(self, *, namespace: str | None = None) -> int:
+        if namespace is not None and (not isinstance(namespace, str) or not namespace):
+            raise ValueError("state namespace must be a non-empty string")
         with self._lock:
             if namespace is None:
                 count = len(self._data)
@@ -133,7 +131,8 @@ class SQLiteStateStore:
     def __init__(self, path: str, *, timeout: float = 5.0) -> None:
         if not isinstance(path, str) or not path:
             raise ValueError("SQLite state path must be a non-empty string")
-        if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or timeout <= 0 or timeout > 3600:
+        timeout = finite_number(timeout, "SQLite timeout")
+        if timeout <= 0 or timeout > 3600:
             raise ValueError("SQLite timeout must be finite and between zero and one hour")
         if path == ":memory:":
             raise ValueError("use MemoryStateStore for in-memory state; SQLite requires a persistent file path")
@@ -222,6 +221,8 @@ class SQLiteStateStore:
         return await asyncio.to_thread(operation)
 
     async def clear(self, *, namespace: str | None = None) -> int:
+        if namespace is not None and (not isinstance(namespace, str) or not namespace):
+            raise ValueError("state namespace must be a non-empty string")
         def operation():
             with self._connection() as connection:
                 if namespace is None:
