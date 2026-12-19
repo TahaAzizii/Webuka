@@ -540,3 +540,16 @@ def test_awaitable_conversation_predicate_result_is_not_treated_as_true():
         assert manager._pending_count == 0
 
     asyncio.run(run())
+
+
+
+def test_conversation_timeout_rejects_overflow_and_wrong_types():
+    from webuka.conversations import _validate_timeout
+
+    for timeout in ("1", True, 10**1000, 0, -1, float("nan"), float("inf")):
+        try:
+            _validate_timeout(timeout)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"invalid conversation timeout {timeout!r} must be rejected")
