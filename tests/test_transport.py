@@ -117,3 +117,12 @@ def test_non_json_http_error_preserves_status_for_retry_classification(mock_api)
     translated = translate_native_error(caught.value)
     assert isinstance(translated, HTTPError)
     assert translated.status_code == 429
+
+
+def test_fractional_timeout_is_not_rounded_up(mock_api):
+    base_url, server = mock_api
+    bot = Robot("local-token", base_url=base_url, timeout=0.05)
+    started = time.monotonic()
+    with pytest.raises(RuntimeError, match="transport error"):
+        asyncio.run(bot.api_call("slow"))
+    assert time.monotonic() - started < 0.22
