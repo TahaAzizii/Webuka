@@ -96,6 +96,8 @@ class ConversationManager:
                     return await waiter.future
                 raise asyncio.TimeoutError
             return await asyncio.wait_for(waiter.future, remaining)
+        except asyncio.TimeoutError as exc:
+            raise TimeoutError("conversation timed out") from exc
         finally:
             self._remove(waiter)
             if not waiter.future.done():
