@@ -60,7 +60,12 @@ class SyncMessage:
         self._message = message
 
     def __getattr__(self, name: str) -> Any:
-        return getattr(self._message, name)
+        target = getattr(self._message, name)
+        if inspect.iscoroutinefunction(target):
+            def blocking(*args: Any, **kwargs: Any) -> Any:
+                return self._bot._run(target(*args, **kwargs))
+            return blocking
+        return target
 
     def reply(self, text: str, **options: Any) -> dict[str, Any]:
         if not self.chat_id:
