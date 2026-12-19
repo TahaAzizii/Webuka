@@ -39,7 +39,7 @@ class Client:
     @property
     def available_request_slots(self) -> int:
         """Currently available native request permits."""
-        return self._native.max_concurrency()
+        return self._native.available_request_slots()
 
 
 __all__ = ["Client", "__version__"]
