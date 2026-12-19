@@ -409,6 +409,12 @@ class Bot:
         thread = self._loop_thread
         loop = self._loop
         if self._closed:
+            if thread is not None and thread.is_alive():
+                thread.join(timeout=timeout)
+                if thread.is_alive():
+                    raise TimeoutError("Webuka Sync event loop did not close before the timeout")
+            self._loop_thread = None
+            self._loop = None
             return
         if thread is None or loop is None or not thread.is_alive():
             self._closed = True
@@ -417,6 +423,14 @@ class Bot:
             return
         if threading.current_thread() is thread:
             raise RuntimeError("Bot.close() cannot run on its own event-loop thread")
+        if not loop.is_running():
+            thread.join(timeout=timeout)
+            if thread.is_alive():
+                raise TimeoutError("Webuka Sync event loop did not close before the timeout")
+            self._closed = True
+            self._loop_thread = None
+            self._loop = None
+            return
         self.stop()
 
         async def wait_until_stopped() -> None:
