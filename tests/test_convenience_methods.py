@@ -48,3 +48,26 @@ def test_get_upload_url_rejects_malformed_api_response():
         assert "upload_url" in str(exc)
     else:
         raise AssertionError("malformed upload response must be rejected")
+
+
+def test_keypad_helpers_delegate_to_existing_api_methods():
+    bot = Webot("test-token")
+    calls = []
+
+    async def edit_chat_keypad(chat_id, keypad):
+        calls.append(("chat", chat_id, keypad))
+        return {"ok": True}
+
+    async def edit_message_keypad(chat_id, message_id, keypad):
+        calls.append(("inline", chat_id, message_id, keypad))
+        return {"ok": True}
+
+    bot.edit_chat_keypad = edit_chat_keypad
+    bot.edit_message_keypad = edit_message_keypad
+
+    assert asyncio.run(bot.remove_keypad("chat-1")) == {"ok": True}
+    assert asyncio.run(bot.edit_inline_keypad("chat-1", "m-1", {"rows": []})) == {"ok": True}
+    assert calls == [
+        ("chat", "chat-1", None),
+        ("inline", "chat-1", "m-1", {"rows": []}),
+    ]
