@@ -42,6 +42,24 @@ class SyncMessage:
         return self._bot.delete_message(self.chat_id, self.message_id)
 
 
+class _SyncAPIProxy:
+    __slots__ = ("_bot",)
+
+    def __init__(self, bot: "Bot") -> None:
+        self._bot = bot
+
+    def call(self, method: str, **params: Any) -> dict[str, Any]:
+        return self._bot._run(self._bot._webot.api.call(method, **params))
+
+    def __getattr__(self, name: str):
+        target = getattr(self._bot._webot.api, name)
+        if not callable(target):
+            return target
+        def blocking(**params: Any):
+            return self._bot._run(target(**params))
+        return blocking
+
+
 class Bot:
     """Synchronous counterpart to Webot; use Webot inside asyncio applications."""
 
@@ -50,6 +68,10 @@ class Bot:
     def __init__(self, token: str, **options: Any) -> None:
         from . import Webot
         self._webot = Webot(token, **options)
+
+    @property
+    def api(self) -> _SyncAPIProxy:
+        return _SyncAPIProxy(self)
 
     @staticmethod
     def _run(awaitable: Any) -> Any:
@@ -178,6 +200,8 @@ class Bot:
 
     def on_startup(self):
         def decorator(function: Callable[..., Any]):
+            if inspect.iscoroutinefunction(function):
+                raise TypeError("Bot lifecycle handlers must be regular def functions; use Webot for async handlers")
             async def dispatch() -> None:
                 await asyncio.to_thread(function)
             self._webot.on_startup()(dispatch)
@@ -186,6 +210,8 @@ class Bot:
 
     def on_shutdown(self):
         def decorator(function: Callable[..., Any]):
+            if inspect.iscoroutinefunction(function):
+                raise TypeError("Bot lifecycle handlers must be regular def functions; use Webot for async handlers")
             async def dispatch() -> None:
                 await asyncio.to_thread(function)
             self._webot.on_shutdown()(dispatch)
@@ -194,6 +220,8 @@ class Bot:
 
     def on_error(self):
         def decorator(function: Callable[..., Any]):
+            if inspect.iscoroutinefunction(function):
+                raise TypeError("Bot error handlers must be regular def functions; use Webot for async handlers")
             async def dispatch(_webot: Any, error: BaseException) -> None:
                 await asyncio.to_thread(function, self, error)
             self._webot.on_error()(dispatch)
