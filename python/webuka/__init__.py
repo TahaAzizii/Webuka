@@ -144,7 +144,7 @@ class Webot:
         self._client = NativeClient(
             token=token,
             base_url=base_url,
-            timeout_seconds=max(1, math.ceil(timeout)),
+            timeout_seconds=timeout,
             max_concurrent_requests=max_concurrent_requests,
             max_requests_per_second=max_requests_per_second,
             max_response_bytes=max_response_bytes,
