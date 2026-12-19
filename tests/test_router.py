@@ -1,0 +1,68 @@
+import asyncio
+
+from webuka import Router, Webot
+
+
+def test_router_command_matching_normalizes_leading_whitespace_and_args():
+    bot = Webot("test-token")
+    router = Router()
+    seen = []
+
+    @router.message(commands=["start"])
+    async def start(instance, message):
+        seen.append((message.text, message.args))
+
+    bot.include_router(router)
+    asyncio.run(bot._dispatch_update({
+        "type": "NewMessage",
+        "chat_id": "chat",
+        "new_message": {
+            "message_id": "m1",
+            "sender_id": "u1",
+            "text": "   /start hello world",
+        },
+    }))
+
+    assert seen == [("   /start hello world", ["hello", "world"])]
+
+
+def test_router_filter_errors_are_reported_without_blocking_other_handlers():
+    bot = Webot("test-token")
+    router = Router()
+    errors = []
+    seen = []
+    bot.on_error()(lambda instance, error: errors.append(str(error)))
+
+    @router.message(lambda message: (_ for _ in ()).throw(ValueError("router filter failed")))
+    async def broken(instance, message):
+        raise AssertionError("handler must not run")
+
+    @router.message()
+    async def healthy(instance, message):
+        seen.append(message.text)
+
+    bot.include_router(router)
+    asyncio.run(bot._dispatch_update({
+        "type": "NewMessage",
+        "chat_id": "chat",
+        "new_message": {"message_id": "m1", "sender_id": "u1", "text": "hello"},
+    }))
+
+    assert errors == ["router filter failed"]
+    assert seen == ["hello"]
+
+
+def test_router_rejects_cycles_and_avoids_duplicate_inclusion():
+    parent = Router(name="parent")
+    child = Router(name="child")
+    parent.include_router(child)
+    parent.include_router(child)
+
+    assert parent._routers == [child]
+
+    try:
+        child.include_router(parent)
+    except ValueError as exc:
+        assert "cycle" in str(exc)
+    else:
+        raise AssertionError("router cycle must be rejected")
