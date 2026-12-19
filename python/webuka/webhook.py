@@ -29,6 +29,8 @@ class WebhookApp:
             raise ValueError("max_concurrent_updates must be at least one")
         if deduplicate_updates < 0:
             raise ValueError("deduplicate_updates must be zero or greater")
+        if secret_token is not None and (not isinstance(secret_token, str) or not secret_token):
+            raise ValueError("secret_token must be a non-empty string when provided")
         self.bot = bot
         self.path = path
         self.secret_token = secret_token
@@ -66,12 +68,15 @@ class WebhookApp:
         }
         if self.secret_token is not None:
             supplied = headers.get("x-webhook-secret", "")
-            if not hmac.compare_digest(supplied, self.secret_token):
+            if not hmac.compare_digest(
+                supplied.encode("utf-8"), self.secret_token.encode("utf-8")
+            ):
                 await self._respond(send, 401, b'{"error":"unauthorized"}')
                 return
 
         content_type = headers.get("content-type", "")
-        if content_type and not content_type.lower().startswith("application/json"):
+        media_type = content_type.split(";", 1)[0].strip().lower()
+        if content_type and media_type != "application/json":
             await self._respond(send, 415, b'{"error":"unsupported_media_type"}')
             return
 
