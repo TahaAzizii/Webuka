@@ -17,9 +17,9 @@ Webuka aims to keep bot development extremely simple while placing network I/O, 
 ## Current native transport controls
 
 ```python
-from webuka import Robot
+from webuka import Webot
 
-bot = Robot(
+bot = Webot(
     token="YOUR_RUBIKA_BOT_TOKEN",
     timeout=20,
     max_concurrent_requests=8,
@@ -32,11 +32,13 @@ The native transport rejects new calls immediately when all request slots are oc
 
 ## Current Python API
 
+`Webot` is the canonical client name. `Robot` and `Bot` remain compatibility aliases.
+
 ```python
 import asyncio
-from webuka import Robot
+from webuka import Webot
 
-bot = Robot("YOUR_RUBIKA_BOT_TOKEN")
+bot = Webot("YOUR_RUBIKA_BOT_TOKEN")
 
 async def main():
     me = await bot.get_me()
