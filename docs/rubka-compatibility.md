@@ -80,7 +80,7 @@ async def search(bot, message):
 
 The prefix is normalized to begin with `/`, and the handler is called only when the inline message text starts with that prefix. The synchronous `Bot` exposes the same decorator shape with a regular `def` handler.
 
-`on_inline_query_prefix` is a convenience decorator; it does not add a new Rubika Bot API method. An empty prefix is rejected.
+`on_inline_query_prefix` is a convenience decorator; it does not add a new Rubika Bot API method. An empty or whitespace-only prefix is rejected; surrounding whitespace is trimmed before matching.
 
 ## Compatibility rules
 
