@@ -10,11 +10,12 @@ import math
 from typing import Any
 
 from ._native import NativeClient, version
+from .errors import (\n    APIError,\n    CapacityError,\n    HTTPError,\n    ProtocolError,\n    ResponseLimitError,\n    TransportError,\n    WebukaError,\n    translate_native_error,\n)
 
 __version__ = version()
 
 
-class Robot:
+class Webot:
     """A simple Rubika bot client powered by Webuka's native Rust transport."""
 
     def __init__(
