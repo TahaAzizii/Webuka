@@ -561,6 +561,33 @@ impl NativeUpdateQueue {
         Ok(true)
     }
 
+    /// Atomically enqueue a complete batch, or reject it without partial insertion.
+    fn try_push_many(&self, updates: &Bound<'_, PyList>) -> PyResult<bool> {
+        if self.closed.load(Ordering::Acquire) {
+            return Ok(false);
+        }
+        let mut batch = Vec::with_capacity(updates.len());
+        for update in updates.iter() {
+            let value: Value = pythonize::depythonize(&update).map_err(|err| {
+                PyValueError::new_err(format!("update must be JSON-compatible: {err}"))
+            })?;
+            if !value.is_object() {
+                return Err(PyValueError::new_err("each update must be a JSON object"));
+            }
+            batch.push(value);
+        }
+        let mut items = self.items.lock().map_err(|_| {
+            PyRuntimeError::new_err("native update queue lock was poisoned")
+        })?;
+        if self.closed.load(Ordering::Acquire)
+            || batch.len() > self.capacity.saturating_sub(items.len())
+        {
+            return Ok(false);
+        }
+        items.extend(batch);
+        Ok(true)
+    }
+
     /// Remove the oldest update, or return None when currently empty.
     fn try_pop<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyAny>>> {
         let value = self.items.lock().map_err(|_| {
