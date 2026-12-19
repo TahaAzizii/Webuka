@@ -97,12 +97,12 @@ def translate_native_error(exc: RuntimeError) -> WebukaError:
             status_code=status_code,
             hint="Check the endpoint, request parameters, and the remote service status.",
         )
+    if "response exceeded configured limit" in message:
+        return ResponseLimitError(message, hint="Raise max_response_bytes only if the larger response is expected.")
     if "configured maximum" in message or "configured limit of" in message:
         return TransferLimitError(message, hint="Increase max_upload_bytes or pass a smaller file when appropriate.")
     if "upload" in message.lower() or "download" in message.lower():
         return TransferError(message, hint="Check the file path, permissions, upload URL, and network connection.")
-    if "response exceeded configured limit" in message:
-        return ResponseLimitError(message, hint="Raise max_response_bytes only if the larger response is expected.")
     if "invalid JSON" in message or "Could not convert API response" in message:
         return ProtocolError(message, hint="The response did not match the expected JSON protocol.")
     if "transport error" in message or "response stream failed" in message:
