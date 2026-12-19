@@ -68,7 +68,7 @@ def test_native_boolean_filters(filter_name, attribute):
 
 def test_native_filter_rejects_unknown_kind():
     with pytest.raises(ValueError, match="unsupported native message filter"):
-        evaluate_message_filter(message(), "unknown")
+        evaluate_message_filter(message(), "unknown", [])
 
 
 def test_native_filter_rejects_invalid_command_value_type():
