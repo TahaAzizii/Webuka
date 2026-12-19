@@ -1,6 +1,6 @@
 import asyncio
 
-from webuka import Webot
+from webuka import Bot, Webot
 
 
 def test_send_sticker_uses_dedicated_api_endpoint():
@@ -125,17 +125,17 @@ def test_bot_identity_and_webhook_helpers_use_api_proxy():
         await bot.get_bot_description()
         await bot.get_avatar_me(size="small")
         await bot.update_webhook(url="https://example.test/hook")
-        await bot.set_webhook(url="https://example.test/hook")
-        await bot.update_bot_endpoint(url="https://example.test/hook", type="Webhook")
+        await bot.set_webhook(url="https://example.test/hook", endpoint_type="ReceiveInlineMessage")
+        await bot.update_bot_endpoint(url="https://example.test/hook", type="ReceiveQuery")
 
     asyncio.run(run())
     assert calls == [
         ("getBotUsername", {}),
         ("getBotDescription", {}),
         ("getAvatarMe", {"size": "small"}),
-        ("updateWebhook", {"url": "https://example.test/hook"}),
-        ("setWebhook", {"url": "https://example.test/hook"}),
-        ("updateBotEndpoint", {"url": "https://example.test/hook", "type": "Webhook"}),
+        ("updateBotEndpoints", {"url": "https://example.test/hook", "type": "ReceiveUpdate"}),
+        ("updateBotEndpoints", {"url": "https://example.test/hook", "type": "ReceiveInlineMessage"}),
+        ("updateBotEndpoints", {"url": "https://example.test/hook", "type": "ReceiveQuery"}),
     ]
 
 
@@ -218,3 +218,86 @@ def test_send_button_helpers_build_inline_keypads():
     assert calls[1][2]["inline_keypad"]["rows"][0]["buttons"][0]["button_link"] == {
         "type": "url", "link_url": "https://example.com"
     }
+
+
+def test_set_commands_uses_official_bot_commands_parameter():
+    bot = Webot("test-token")
+    calls = []
+
+    async def api_call(method, **params):
+        calls.append((method, params))
+        return {"status": "OK"}
+
+    bot.api_call = api_call
+    commands = [{"command": "start", "description": "Start"}]
+    assert asyncio.run(bot.set_commands(commands)) == {"status": "OK"}
+    assert calls == [("setCommands", {"bot_commands": commands})]
+
+
+def test_chat_keypad_edit_and_remove_use_documented_payloads():
+    bot = Webot("test-token")
+    calls = []
+
+    async def api_call(method, **params):
+        calls.append((method, params))
+        return {"status": "OK"}
+
+    bot.api_call = api_call
+    keypad = {"rows": [{"buttons": [{"id": "a", "type": "Simple", "button_text": "A"}]}]}
+
+    async def run():
+        await bot.edit_chat_keypad("chat-1", keypad)
+        await bot.remove_keypad("chat-1")
+
+    asyncio.run(run())
+    assert calls == [
+        ("editChatKeypad", {"chat_id": "chat-1", "chat_keypad_type": "New", "chat_keypad": keypad}),
+        ("editChatKeypad", {"chat_id": "chat-1", "chat_keypad_type": "Remove"}),
+    ]
+
+
+def test_singular_webhook_alias_rejects_missing_endpoint_type():
+    bot = Webot("test-token")
+    try:
+        asyncio.run(bot.update_bot_endpoint(url="https://example.test/hook"))
+    except TypeError as exc:
+        assert "endpoint_type" in str(exc)
+    else:
+        raise AssertionError("endpoint type must be explicit for update_bot_endpoint")
+
+
+def test_sync_bot_preserves_corrected_api_payloads():
+    bot = Bot("test-token")
+    calls = []
+
+    async def api_call(method, **params):
+        calls.append((method, params))
+        return {"status": "OK"}
+
+    bot._webot.api_call = api_call
+    commands = [{"command": "start", "description": "Start"}]
+    keypad = {"rows": []}
+    try:
+        assert bot.set_commands(commands) == {"status": "OK"}
+        assert bot.update_webhook("https://example.test/hook") == {"status": "OK"}
+        assert bot.edit_chat_keypad("chat-1", keypad) == {"status": "OK"}
+        assert bot.remove_keypad("chat-1") == {"status": "OK"}
+    finally:
+        bot.close()
+
+    assert calls == [
+        ("setCommands", {"bot_commands": commands}),
+        ("updateBotEndpoints", {
+            "url": "https://example.test/hook",
+            "type": "ReceiveUpdate",
+        }),
+        ("editChatKeypad", {
+            "chat_id": "chat-1",
+            "chat_keypad_type": "New",
+            "chat_keypad": keypad,
+        }),
+        ("editChatKeypad", {
+            "chat_id": "chat-1",
+            "chat_keypad_type": "Remove",
+        }),
+    ]
