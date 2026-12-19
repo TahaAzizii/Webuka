@@ -165,3 +165,25 @@ def test_sync_scheduled_delay_and_close_reject_wrong_numeric_types():
     with pytest.raises(ValueError):
         bot.close(timeout="1")
     bot.close()
+
+
+
+def test_sync_message_handler_rejects_returned_coroutine():
+    bot = Bot("test-token")
+
+    @bot.on_message()
+    def handler(instance, message):
+        async def later():
+            return "not allowed"
+        return later()
+
+    async def run():
+        with pytest.raises(TypeError, match="return synchronously"):
+            await bot._webot._dispatch_update({
+                "type": "NewMessage",
+                "chat_id": "chat",
+                "new_message": {"message_id": "m1", "sender_id": "u1", "text": "hello"},
+            })
+
+    asyncio.run(run())
+    bot.close()
