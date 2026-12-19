@@ -420,25 +420,50 @@ class Webot:
         )
 
     async def set_commands(self, commands: list[dict[str, Any]]) -> dict[str, Any]:
-        return await self.api_call("setCommands", commands=commands)
+        """Replace the bot command list using Rubika's bot_commands field."""
+        return await self.api_call("setCommands", bot_commands=commands)
 
     async def update_bot_endpoints(self, url: str, endpoint_type: str) -> dict[str, Any]:
         return await self.api_call("updateBotEndpoints", url=url, type=endpoint_type)
 
-    async def update_bot_endpoint(self, **params: Any) -> dict[str, Any]:
-        return await self.api.update_bot_endpoint(**params)
+    async def update_bot_endpoint(
+        self, url: str, endpoint_type: str | None = None, **params: Any
+    ) -> dict[str, Any]:
+        """Singular compatibility alias for documented updateBotEndpoints."""
+        if endpoint_type is None:
+            endpoint_type = params.pop("type", None)
+        if params:
+            unexpected = ", ".join(sorted(params))
+            raise TypeError(f"unexpected endpoint options: {unexpected}")
+        if endpoint_type is None:
+            raise TypeError("endpoint_type (or type) is required")
+        return await self.update_bot_endpoints(url, endpoint_type)
 
-    async def update_webhook(self, **params: Any) -> dict[str, Any]:
-        return await self.api.update_webhook(**params)
+    async def update_webhook(
+        self, url: str, endpoint_type: str = "ReceiveUpdate"
+    ) -> dict[str, Any]:
+        """Configure a webhook endpoint; defaults to receiving regular updates."""
+        return await self.update_bot_endpoints(url, endpoint_type)
 
-    async def set_webhook(self, **params: Any) -> dict[str, Any]:
-        return await self.api.set_webhook(**params)
+    async def set_webhook(
+        self, url: str, endpoint_type: str = "ReceiveUpdate"
+    ) -> dict[str, Any]:
+        """Alias for update_webhook using the official endpoint method."""
+        return await self.update_bot_endpoints(url, endpoint_type)
 
     async def edit_chat_keypad(
         self, chat_id: str, chat_keypad: dict[str, Any] | None
     ) -> dict[str, Any]:
+        """Set a chat keypad, or remove it when chat_keypad is None."""
+        if chat_keypad is None:
+            return await self.api_call(
+                "editChatKeypad", chat_id=chat_id, chat_keypad_type="Remove"
+            )
         return await self.api_call(
-            "editChatKeypad", chat_id=chat_id, chat_keypad=chat_keypad
+            "editChatKeypad",
+            chat_id=chat_id,
+            chat_keypad_type="New",
+            chat_keypad=chat_keypad,
         )
 
     async def edit_inline_keypad(
