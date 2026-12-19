@@ -91,6 +91,8 @@ class Router:
         if not isinstance(update, dict):
             raise TypeError("router update must be a dictionary")
         update_type = update.get("type")
+        if not isinstance(update_type, str) or not update_type.strip():
+            raise ValueError("router update must contain a non-empty type field")
         if update_type == "NewMessage":
             kind, context = "message", Message(bot, update)
         elif update_type == "UpdatedMessage":
