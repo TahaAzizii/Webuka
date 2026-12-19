@@ -425,3 +425,67 @@ def test_wait_handles_native_waiter_removed_before_deadline_setup():
         assert result.text == "already received"
         assert manager._pending_count == 0
     asyncio.run(run())
+
+
+def test_native_bulk_removal_preserves_survivor_fifo_order():
+    from webuka._native import NativeConversationRegistry
+
+    registry = NativeConversationRegistry(2000)
+    target_ids = [
+        registry.register("shared-chat", "target", "message")
+        for _ in range(1200)
+    ]
+    survivor_ids = [
+        registry.register("shared-chat", "survivor", "message")
+        for _ in range(300)
+    ]
+    assert registry.remove_chat("shared-chat", "target") == target_ids
+    assert registry.candidates("shared-chat", "survivor", "message") == survivor_ids
+    assert len(registry) == len(survivor_ids)
+
+
+def test_native_bulk_expiry_handles_one_large_fifo_bucket():
+    import time
+    from webuka._native import NativeConversationRegistry
+
+    count = 1200
+    registry = NativeConversationRegistry(count)
+    ids = [
+        registry.register("one-chat", "one-user", "message", 0.01)
+        for _ in range(count)
+    ]
+    time.sleep(0.04)
+    expired = registry.expire_due()
+    assert len(expired) == count
+    assert set(expired) == set(ids)
+    assert registry.candidates("one-chat", "one-user", "message") == []
+    assert len(registry) == 0
+
+
+def test_concurrent_conversations_resolve_one_waiter_per_update_in_fifo_order():
+    from types import SimpleNamespace
+
+    bot = Webot("test-token")
+    async def run():
+        count = 512
+        tasks = [
+            asyncio.create_task(
+                bot.wait_for_message("shared-chat", user_id="same-user", timeout=10)
+            )
+            for _ in range(count)
+        ]
+        await asyncio.sleep(0)
+        assert bot.conversations._pending_count == count
+
+        for index in range(count):
+            update = SimpleNamespace(
+                chat_id="shared-chat", sender_id="same-user", text=str(index)
+            )
+            assert bot.conversations.resolve_message(update) is True
+            assert bot.conversations._pending_count == count - index - 1
+
+        results = await asyncio.gather(*tasks)
+        assert [item.text for item in results] == [str(i) for i in range(count)]
+        assert bot.conversations._pending_count == 0
+
+    asyncio.run(run())

@@ -6,7 +6,7 @@ use reqwest::multipart::{Form, Part};
 use reqwest::{Body, Client, Url};
 use serde_json::Value;
 use std::cmp::Reverse;
-use std::collections::BinaryHeap;
+use std::collections::{BinaryHeap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -1263,6 +1263,46 @@ impl NativeConversationRegistry {
             .ok_or_else(|| PyValueError::new_err("timeout_seconds exceeds the supported deadline range"))
     }
 
+    fn remove_many_locked(state: &mut ConversationState, waiter_ids: &[u64]) {
+        if waiter_ids.is_empty() {
+            return;
+        }
+        let ids: HashSet<u64> = waiter_ids.iter().copied().collect();
+        let mut affected_keys = HashSet::new();
+        let mut affected_chats = HashSet::new();
+
+        for waiter_id in &ids {
+            if let Some(entry) = state.by_id.remove(waiter_id) {
+                affected_keys.insert((entry.chat_id.clone(), entry.user_id, entry.kind));
+                affected_chats.insert(entry.chat_id);
+            }
+        }
+
+        for key in affected_keys {
+            let remove_key = if let Some(indexed) = state.by_key.get_mut(&key) {
+                indexed.retain(|id| !ids.contains(id));
+                indexed.is_empty()
+            } else {
+                false
+            };
+            if remove_key {
+                state.by_key.remove(&key);
+            }
+        }
+
+        for chat_id in affected_chats {
+            let remove_chat = if let Some(indexed) = state.by_chat.get_mut(&chat_id) {
+                indexed.retain(|id| !ids.contains(id));
+                indexed.is_empty()
+            } else {
+                false
+            };
+            if remove_chat {
+                state.by_chat.remove(&chat_id);
+            }
+        }
+    }
+
     fn remove_locked(state: &mut ConversationState, waiter_id: u64) -> bool {
         let Some(entry) = state.by_id.remove(&waiter_id) else {
             return false;
@@ -1393,10 +1433,10 @@ impl NativeConversationRegistry {
             let is_current_deadline = state.by_id.get(&waiter_id)
                 .is_some_and(|entry| entry.deadline == Some(deadline));
             if is_current_deadline {
-                Self::remove_locked(&mut state, waiter_id);
                 expired.push(waiter_id);
             }
         }
+        Self::remove_many_locked(&mut state, &expired);
         Self::compact_deadlines(&mut state);
         Ok(expired)
     }
@@ -1420,9 +1460,7 @@ impl NativeConversationRegistry {
                 user_id.map_or(true, |user| entry.user_id.as_deref() == Some(user))
             })
         }).collect();
-        for id in &removed {
-            Self::remove_locked(&mut state, *id);
-        }
+        Self::remove_many_locked(&mut state, &removed);
         Self::compact_deadlines(&mut state);
         Ok(removed)
     }
