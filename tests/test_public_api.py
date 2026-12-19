@@ -82,3 +82,18 @@ def test_transfer_errors_are_categorized():
 def test_robot_rejects_timeout_above_one_year():
     with pytest.raises(ValueError, match="one year"):
         webuka.Webot("test-token", timeout=31_536_001)
+
+
+def test_response_limit_error_is_not_misclassified_as_transfer_limit():
+    from webuka.errors import ResponseLimitError, TransferLimitError, translate_native_error
+
+    response_error = translate_native_error(
+        RuntimeError("Rubika API response exceeded configured limit of 512 bytes")
+    )
+    assert isinstance(response_error, ResponseLimitError)
+    assert not isinstance(response_error, TransferLimitError)
+
+    upload_error = translate_native_error(
+        RuntimeError("Upload file is 100 bytes; configured maximum is 10 bytes")
+    )
+    assert isinstance(upload_error, TransferLimitError)
