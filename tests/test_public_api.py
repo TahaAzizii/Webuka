@@ -145,6 +145,35 @@ def test_inline_query_prefix_handler_filters_and_normalizes_prefix():
     assert seen == ["/search cats"]
 
 
+
+
+def test_inline_query_prefix_normalizes_whitespace_and_respects_button_id():
+    bot = webuka.Webot("test-token")
+    seen = []
+
+    @bot.on_inline_query_prefix("  /search  ", button_id="search-button")
+    async def search_handler(instance, message):
+        seen.append(message.text)
+
+    async def dispatch(text, button_id):
+        await bot._dispatch_update({
+            "type": "ReceiveQuery",
+            "inline_message": {
+                "text": text,
+                "chat_id": "chat-1",
+                "aux_data": {"button_id": button_id},
+            },
+        })
+
+    async def run():
+        await dispatch("/search cats", "other-button")
+        await dispatch("/search cats", "search-button")
+        await dispatch("", "search-button")
+        await dispatch(None, "search-button")
+
+    asyncio.run(run())
+    assert seen == ["/search cats"]
+
 def test_inline_query_prefix_rejects_empty_prefix():
     bot = webuka.Webot("test-token")
     with pytest.raises(ValueError, match="non-empty"):
