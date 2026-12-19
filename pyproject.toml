@@ -1,0 +1,23 @@
+[build-system]
+requires = ["maturin>=1.8,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "webuka"
+version = "0.1.0"
+description = "A fast Rust-powered Python SDK for the Rubika Bot API"
+readme = "README.md"
+requires-python = ">=3.9"
+keywords = ["rubika", "bot", "sdk", "rust", "async"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Rust",
+  "Operating System :: OS Independent",
+  "Topic :: Communications :: Chat",
+]
+
+[tool.maturin]
+python-source = "python"
+module-name = "webuka._native"
+features = ["pyo3/extension-module"]
