@@ -1,3 +1,5 @@
+import pytest
+
 from webuka._native import match_handler_indices
 
 
@@ -45,8 +47,6 @@ def test_native_matcher_rejects_non_json_metadata():
 
     with pytest.raises(ValueError, match="JSON-compatible"):
         match_handler_indices({"type": "NewMessage"}, [{"kind": "message", "commands": [object()]}])
-
-import pytest
 
 
 @pytest.mark.parametrize(
