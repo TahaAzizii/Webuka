@@ -125,17 +125,12 @@ impl NativeClient {
 
         pyo3_async_runtimes::tokio::future_into_py(py, async move {
             let _permit = permit;
-            let response = client
-                .post(url)
-                .json(&body)
-                .send()
-                .await
-                .map_err(|err| {
-                    PyRuntimeError::new_err(format!(
-                        "Rubika API transport error: {}",
-                        err.without_url()
-                    ))
-                })?;
+            let response = client.post(url).json(&body).send().await.map_err(|err| {
+                PyRuntimeError::new_err(format!(
+                    "Rubika API transport error: {}",
+                    err.without_url()
+                ))
+            })?;
 
             let status = response.status();
             let value: Value = response.json().await.map_err(|err| {
