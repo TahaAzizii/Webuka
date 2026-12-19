@@ -65,6 +65,11 @@ class WebhookApp:
                 await self._respond(send, 401, b'{"error":"unauthorized"}')
                 return
 
+        content_type = headers.get("content-type", "")
+        if content_type and not content_type.lower().startswith("application/json"):
+            await self._respond(send, 415, b'{"error":"unsupported_media_type"}')
+            return
+
         length = headers.get("content-length")
         if length is not None:
             try:
@@ -78,54 +83,56 @@ class WebhookApp:
                 await self._respond(send, 400, b'{"error":"invalid_content_length"}')
                 return
 
-        content_type = headers.get("content-type", "")
-        if content_type and not content_type.lower().startswith("application/json"):
-            await self._respond(send, 415, b'{"error":"unsupported_media_type"}')
+        # Reject overload before buffering request bodies; never queue unlimited updates.
+        if self._semaphore.locked():
+            await self._respond(send, 503, b'{"error":"webhook_capacity_reached"}')
             return
-
-        body = bytearray()
-        while True:
-            event = await receive()
-            if event["type"] == "http.disconnect":
-                return
-            if event["type"] != "http.request":
-                continue
-            body.extend(event.get("body", b""))
-            if len(body) > self.max_body_bytes:
-                await self._respond(send, 413, b'{"error":"payload_too_large"}')
-                return
-            if not event.get("more_body", False):
-                break
-
+        await self._semaphore.acquire()
         try:
-            update = json.loads(body)
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            await self._respond(send, 400, b'{"error":"invalid_json"}')
-            return
-        if not isinstance(update, dict) or not isinstance(update.get("type"), str):
-            await self._respond(send, 400, b'{"error":"invalid_update"}')
-            return
+            body = bytearray()
+            while True:
+                event = await receive()
+                if event["type"] == "http.disconnect":
+                    return
+                if event["type"] != "http.request":
+                    continue
+                body.extend(event.get("body", b""))
+                if len(body) > self.max_body_bytes:
+                    await self._respond(send, 413, b'{"error":"payload_too_large"}')
+                    return
+                if not event.get("more_body", False):
+                    break
 
-        update_id = update.get("update_id")
-        if update_id is not None and self._seen_limit:
-            key = str(update_id)
-            if key in self._seen:
-                self._seen.move_to_end(key)
-                await self._respond(send, 200, b'{"ok":true,"duplicate":true}')
+            try:
+                update = json.loads(body)
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                await self._respond(send, 400, b'{"error":"invalid_json"}')
+                return
+            if not isinstance(update, dict) or not isinstance(update.get("type"), str):
+                await self._respond(send, 400, b'{"error":"invalid_update"}')
                 return
 
-        try:
-            async with self._semaphore:
+            update_id = update.get("update_id")
+            if update_id is not None and self._seen_limit:
+                key = str(update_id)
+                if key in self._seen:
+                    self._seen.move_to_end(key)
+                    await self._respond(send, 200, b'{"ok":true,"duplicate":true}')
+                    return
+
+            try:
                 await self.bot._dispatch_update(update)
-        except Exception:
-            await self._respond(send, 500, b'{"error":"update_processing_failed"}')
-            return
+            except Exception:
+                await self._respond(send, 500, b'{"error":"update_processing_failed"}')
+                return
 
-        if update_id is not None and self._seen_limit:
-            key = str(update_id)
-            self._seen[key] = None
-            self._seen.move_to_end(key)
-            while len(self._seen) > self._seen_limit:
-                self._seen.popitem(last=False)
+            if update_id is not None and self._seen_limit:
+                key = str(update_id)
+                self._seen[key] = None
+                self._seen.move_to_end(key)
+                while len(self._seen) > self._seen_limit:
+                    self._seen.popitem(last=False)
 
-        await self._respond(send, 200, b'{"ok":true}')
+            await self._respond(send, 200, b'{"ok":true}')
+        finally:
+            self._semaphore.release()
