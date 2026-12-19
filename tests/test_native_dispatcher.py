@@ -45,3 +45,23 @@ def test_native_matcher_rejects_non_json_metadata():
 
     with pytest.raises(ValueError, match="JSON-compatible"):
         match_handler_indices({"type": "NewMessage"}, [{"kind": "message", "commands": [object()]}])
+
+import pytest
+
+
+@pytest.mark.parametrize(
+    "registration",
+    [
+        {"kind": "message", "commands": "hello"},
+        {"kind": "message", "commands": [1]},
+        {"kind": "callback", "button_id": 1},
+        {"kind": "event", "event_types": "ChatUpdated"},
+        {"kind": "event", "event_types": ["ChatUpdated", None]},
+        {"kind": "unknown"},
+        {"commands": []},
+        ["not", "an", "object"],
+    ],
+)
+def test_native_matcher_rejects_malformed_handler_metadata(registration):
+    with pytest.raises(ValueError, match="handler registration"):
+        match_handler_indices({"type": "NewMessage"}, [registration])
