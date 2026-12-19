@@ -66,3 +66,16 @@ def test_router_rejects_cycles_and_avoids_duplicate_inclusion():
         assert "cycle" in str(exc)
     else:
         raise AssertionError("router cycle must be rejected")
+
+
+def test_router_can_remove_bound_method_handler():
+    router = Router()
+
+    class Handlers:
+        async def message(self, bot, message):
+            return None
+
+    handlers = Handlers()
+    router.message()(handlers.message)
+    assert router.remove_handler(handlers.message)
+    assert not router.remove_handler(handlers.message)
