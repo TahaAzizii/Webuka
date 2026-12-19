@@ -202,6 +202,87 @@ class Webot:
     async def get_chat(self, chat_id: str) -> dict[str, Any]:
         return await self.api_call("getChat", chat_id=chat_id)
 
+    async def get_chat_info(self, **params: Any) -> dict[str, Any]:
+        return await self.api.get_chat_info(**params)
+
+    async def get_chat_type(self, **params: Any) -> dict[str, Any]:
+        return await self.api.get_chat_type(**params)
+
+    async def get_chat_members(self, **params: Any) -> dict[str, Any]:
+        return await self.api.get_chat_members(**params)
+
+    async def get_chat_member_count(self, **params: Any) -> dict[str, Any]:
+        return await self.api.get_chat_member_count(**params)
+
+    async def get_chat_admins(self, **params: Any) -> dict[str, Any]:
+        return await self.api.get_chat_admins(**params)
+
+    async def get_admin_chat(self, **params: Any) -> dict[str, Any]:
+        return await self.api.get_admin_chat(**params)
+
+    async def get_chat_member(self, **params: Any) -> dict[str, Any]:
+        return await self.api.get_chat_member(**params)
+
+    async def get_admin_permissions(self, **params: Any) -> dict[str, Any]:
+        return await self.api.get_admin_permissions(**params)
+
+    async def get_name(self, **params: Any) -> dict[str, Any]:
+        return await self.api.get_name(**params)
+
+    async def get_username(self, **params: Any) -> dict[str, Any]:
+        return await self.api.get_username(**params)
+
+    async def set_chat_title(self, **params: Any) -> dict[str, Any]:
+        return await self.api.set_chat_title(**params)
+
+    async def set_chat_description(self, **params: Any) -> dict[str, Any]:
+        return await self.api.set_chat_description(**params)
+
+    async def set_chat_photo(self, **params: Any) -> dict[str, Any]:
+        return await self.api.set_chat_photo(**params)
+
+    async def remove_chat_photo(self, **params: Any) -> dict[str, Any]:
+        return await self.api.remove_chat_photo(**params)
+
+    async def add_member_chat(self, **params: Any) -> dict[str, Any]:
+        return await self.api.add_member_chat(**params)
+
+    async def ban_members_chat(self, **params: Any) -> dict[str, Any]:
+        return await self.api.ban_members_chat(**params)
+
+    async def unban_chat_members(self, **params: Any) -> dict[str, Any]:
+        return await self.api.unban_chat_members(**params)
+
+    async def restrict_chat_member(self, **params: Any) -> dict[str, Any]:
+        return await self.api.restrict_chat_member(**params)
+
+    async def promote_chat_member(self, **params: Any) -> dict[str, Any]:
+        return await self.api.promote_chat_member(**params)
+
+    async def demote_chat_member(self, **params: Any) -> dict[str, Any]:
+        return await self.api.demote_chat_member(**params)
+
+    async def pin_chat_message(self, **params: Any) -> dict[str, Any]:
+        return await self.api.pin_chat_message(**params)
+
+    async def unpin_chat_message(self, **params: Any) -> dict[str, Any]:
+        return await self.api.unpin_chat_message(**params)
+
+    async def export_chat_invite_link(self, **params: Any) -> dict[str, Any]:
+        return await self.api.export_chat_invite_link(**params)
+
+    async def revoke_chat_invite_link(self, **params: Any) -> dict[str, Any]:
+        return await self.api.revoke_chat_invite_link(**params)
+
+    async def create_group(self, **params: Any) -> dict[str, Any]:
+        return await self.api.create_group(**params)
+
+    async def create_channel(self, **params: Any) -> dict[str, Any]:
+        return await self.api.create_channel(**params)
+
+    async def leave_chat(self, **params: Any) -> dict[str, Any]:
+        return await self.api.leave_chat(**params)
+
     async def forward_message(
         self, from_chat_id: str, message_id: str, to_chat_id: str, **params: Any
     ) -> dict[str, Any]:
