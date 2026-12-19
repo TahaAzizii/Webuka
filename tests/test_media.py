@@ -61,9 +61,11 @@ def test_native_download_streams_to_destination(tmp_path):
     destination = tmp_path / "nested" / "download.bin"
 
     try:
-        result = asyncio.run(bot._client.download_file(
-            f"http://{host}:{port}/download", str(destination), None
-        ))
+        async def download():
+            return await bot._client.download_file(
+                f"http://{host}:{port}/download", str(destination), None
+            )
+        result = asyncio.run(download())
         assert result == str(destination)
         assert destination.read_bytes() == server.download_body
     finally:
