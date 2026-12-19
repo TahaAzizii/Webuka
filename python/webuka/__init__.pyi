@@ -1,4 +1,4 @@
-from typing import Any
+from typing import Any, Iterable
 
 from ._native import NativeClient
 from .models import InlineMessage, Message

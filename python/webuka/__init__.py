@@ -461,7 +461,7 @@ class Webot:
             return []
         if concurrency < 1:
             raise ValueError("concurrency must be at least one")
-        concurrency = min(concurrency, self.max_concurrent_handlers, len(values))
+        concurrency = min(concurrency, self.max_concurrent_handlers, self._client.available_request_slots(), len(values))
         results: list[Any] = [None] * len(values)
         iterator = iter(enumerate(values))
 
@@ -485,9 +485,11 @@ class Webot:
     ) -> list[Any]:
         if not math.isfinite(delay_between) or delay_between < 0:
             raise ValueError("delay_between must be a finite non-negative number")
-        recipients = list(chat_ids)
-        if len(recipients) > 1000:
-            raise ValueError("send_bulk_message is limited to 1000 recipients per call")
+        recipients = []
+        for chat_id in chat_ids:
+            if len(recipients) >= 1000:
+                raise ValueError("send_bulk_message is limited to 1000 recipients per call")
+            recipients.append(chat_id)
         async def send(chat_id):
             if delay_between:
                 await asyncio.sleep(delay_between)
@@ -504,9 +506,11 @@ class Webot:
         return await self._bounded_map(items, edit, concurrency)
 
     async def delete_bulk_message(self, chat_id: str, message_ids: Iterable[str], *, concurrency: int = 5) -> list[Any]:
-        ids = list(message_ids)
-        if len(ids) > 1000:
-            raise ValueError("delete_bulk_message is limited to 1000 messages per call")
+        ids = []
+        for message_id in message_ids:
+            if len(ids) >= 1000:
+                raise ValueError("delete_bulk_message is limited to 1000 messages per call")
+            ids.append(message_id)
         async def delete(message_id):
             return await self.delete_message(chat_id, message_id)
         return await self._bounded_map(ids, delete, concurrency)

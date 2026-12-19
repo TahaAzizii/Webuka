@@ -4,6 +4,7 @@ class Message:
     bot: Any
     raw_data: dict[str, Any]
     chat_id: str
+    chat_type: str
     message_id: str
     sender_id: str
     text: str
@@ -34,6 +35,8 @@ class Message:
     def is_location(self) -> bool: ...
     @property
     def is_group(self) -> bool: ...
+    @property
+    def is_private(self) -> bool: ...
     @property
     def is_channel(self) -> bool: ...
     async def reply(self, text: str, **options: Any) -> dict[str, Any]: ...
