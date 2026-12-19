@@ -81,6 +81,8 @@ class Webot:
         max_concurrent_handlers: int = 32,
         state_store: Any = None,
         state_db: str | None = None,
+        persist_offset: bool = False,
+        offset_key: str = "polling",
     ) -> None:
         if not math.isfinite(timeout) or timeout <= 0:
             raise ValueError("timeout must be a finite number greater than zero")
@@ -132,6 +134,10 @@ class Webot:
         self._ready_event = asyncio.Event()
         self._background_tasks: set[asyncio.Task] = set()
         self._offset_id: str | None = None
+        if not isinstance(offset_key, str) or not offset_key.strip():
+            raise ValueError("offset_key must be a non-empty string")
+        self.persist_offset = bool(persist_offset)
+        self.offset_key = offset_key
 
         self.api = _APIProxy(self)
         self._client = NativeClient(
@@ -443,6 +449,23 @@ class Webot:
 
     async def dispatch_event(self, event_type: str, **payload: Any) -> None:
         await self._dispatch_update({"type": event_type, **payload})
+
+    async def save_offset_id(self) -> bool:
+        """Save the current polling offset through the configured state backend."""
+        if self._offset_id is None:
+            return False
+        await self.state.set(
+            self.offset_key, self._offset_id, namespace="webuka.runtime"
+        )
+        return True
+
+    async def load_offset_id(self) -> str | None:
+        """Restore the last saved polling offset from the configured state backend."""
+        saved = await self.state.get(
+            self.offset_key, namespace="webuka.runtime", default=None
+        )
+        self._offset_id = None if saved is None else str(saved)
+        return self._offset_id
 
     async def wait_until_ready(self, timeout: float | None = None) -> None:
         if timeout is None:
@@ -789,6 +812,8 @@ class Webot:
         self._running = True
         self._started_at = time.monotonic()
         try:
+            if self.persist_offset and self._offset_id is None:
+                await self.load_offset_id()
             await self.plugins.setup_all()
             for handler in tuple(self._startup_handlers):
                 await self._invoke(handler)
@@ -822,6 +847,8 @@ class Webot:
                     next_offset = data.get("next_offset_id")
                     if next_offset is not None:
                         self._offset_id = str(next_offset)
+                        if self.persist_offset:
+                            await self.save_offset_id()
                 else:
                     await asyncio.sleep(poll_interval)
         finally:
