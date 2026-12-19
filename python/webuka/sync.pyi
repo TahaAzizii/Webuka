@@ -6,6 +6,18 @@ class SyncMessage:
     sender_id: str
     text: str
     args: list[str]
+    is_text: bool
+    is_command: bool
+    is_reply: bool
+    is_forwarded: bool
+    has_file: bool
+    is_media: bool
+    is_sticker: bool
+    is_poll: bool
+    is_contact: bool
+    is_location: bool
+    is_group: bool
+    is_channel: bool
     def reply(self, text: str, **options: Any) -> dict[str, Any]: ...
     def edit(self, text: str, **options: Any) -> dict[str, Any]: ...
     def delete(self) -> dict[str, Any]: ...
