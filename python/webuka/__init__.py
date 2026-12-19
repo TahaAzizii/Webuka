@@ -84,12 +84,20 @@ class Webot:
         persist_offset: bool = False,
         offset_key: str = "polling",
     ) -> None:
-        if not math.isfinite(timeout) or timeout <= 0 or timeout > 31_536_000:
+        if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or timeout <= 0 or timeout > 31_536_000:
             raise ValueError("timeout must be finite and between zero and one year")
-        if max_concurrent_requests < 1:
-            raise ValueError("max_concurrent_requests must be at least one")
+        for name, value in (
+            ("max_concurrent_requests", max_concurrent_requests),
+            ("max_response_bytes", max_response_bytes),
+            ("max_upload_bytes", max_upload_bytes),
+            ("max_concurrent_handlers", max_concurrent_handlers),
+        ):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise ValueError(f"{name} must be a positive integer")
         if (
-            not math.isfinite(max_requests_per_second)
+            isinstance(max_requests_per_second, bool)
+            or not isinstance(max_requests_per_second, (int, float))
+            or not math.isfinite(max_requests_per_second)
             or max_requests_per_second < 0
             or max_requests_per_second > 1_000_000
             or (0 < max_requests_per_second < 1 / 86_400)
@@ -97,11 +105,7 @@ class Webot:
             raise ValueError(
                 "max_requests_per_second must be zero or between 1/day and 1,000,000/second"
             )
-        if max_upload_bytes < 1:
-            raise ValueError("max_upload_bytes must be at least one")
-        if max_response_bytes < 1:
-            raise ValueError("max_response_bytes must be at least one")
-        if max_concurrent_handlers < 1 or max_concurrent_handlers > 4096:
+        if max_concurrent_handlers > 4096:
             raise ValueError("max_concurrent_handlers must be between 1 and 4096")
 
         self.max_concurrent_handlers = max_concurrent_handlers
@@ -1017,13 +1021,13 @@ class Webot:
         retry_initial_delay: float = 0.5, retry_max_delay: float = 30.0,
     ) -> None:
         """Poll updates with bounded exponential retry for transient network failures."""
-        if not math.isfinite(poll_interval) or poll_interval <= 0:
+        if isinstance(poll_interval, bool) or not isinstance(poll_interval, (int, float)) or not math.isfinite(poll_interval) or poll_interval <= 0:
             raise ValueError("poll_interval must be a finite number greater than zero")
-        if not 1 <= update_limit <= 100:
+        if isinstance(update_limit, bool) or not isinstance(update_limit, int) or not 1 <= update_limit <= 100:
             raise ValueError("update_limit must be between 1 and 100")
-        if not math.isfinite(retry_initial_delay) or retry_initial_delay <= 0:
+        if isinstance(retry_initial_delay, bool) or not isinstance(retry_initial_delay, (int, float)) or not math.isfinite(retry_initial_delay) or retry_initial_delay <= 0:
             raise ValueError("retry_initial_delay must be a finite number greater than zero")
-        if not math.isfinite(retry_max_delay) or retry_max_delay < retry_initial_delay:
+        if isinstance(retry_max_delay, bool) or not isinstance(retry_max_delay, (int, float)) or not math.isfinite(retry_max_delay) or retry_max_delay < retry_initial_delay:
             raise ValueError("retry_max_delay must be finite and at least retry_initial_delay")
         if self._running:
             raise RuntimeError("This Webot instance is already running")
