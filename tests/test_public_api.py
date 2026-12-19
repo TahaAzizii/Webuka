@@ -116,8 +116,8 @@ def test_rubka_callback_decorator_aliases_are_available_on_both_clients():
     from webuka import Bot, Webot
 
     assert Webot.on_callback_query is Webot.on_callback
-    assert Webot.callback_query_handler is Robot.on_callback
-    assert Webot.callback_query is Robot.on_callback
+    assert Webot.callback_query_handler is Webot.on_callback
+    assert Webot.callback_query is Webot.on_callback
     assert Bot.on_callback_query is Bot.on_callback
     assert Bot.callback_query_handler is Bot.on_callback
     assert Bot.callback_query is Bot.on_callback
@@ -167,7 +167,7 @@ def test_sync_inline_query_prefix_uses_regular_handler():
 
 
 def test_robot_run_is_awaitable_inside_async_application():
-    bot = webuka.Robot("test-token")
+    bot = webuka.Webot("test-token")
     calls = []
 
     async def fake_start(**options):
