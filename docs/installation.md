@@ -20,7 +20,7 @@ python -c "import webuka; print(webuka.__version__)"
 
 ## Build from source
 
-If no compatible wheel exists for the current Python/platform combination, pip may need to build the extension from source. Source builds require a supported Rust stable toolchain and the platform's native build prerequisites.
+If no compatible wheel exists for the current Python/platform combination, pip may need to build the extension from source. Source builds require a Rust 1.85 or newer and the platform's native build prerequisites.
 
 For a local development checkout:
 
