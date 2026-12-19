@@ -20,6 +20,9 @@ def test_polling_stages_updates_through_native_fifo_queue(monkeypatch):
         def try_pop(self):
             return self.inner.try_pop()
 
+        def drain(self, max_items=None):
+            return self.inner.drain(max_items)
+
     monkeypatch.setattr(webuka, "NativeUpdateQueue", ObservedQueue)
     bot = webuka.Webot("test-token")
     received = []
