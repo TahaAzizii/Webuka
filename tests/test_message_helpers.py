@@ -88,3 +88,18 @@ def test_message_copy_uses_current_source_context():
         "message_id": "message-9",
         "to_chat_id": "target-chat",
     })]
+
+
+def test_message_forward_uses_current_source_context():
+    bot = Webot("test-token")
+    calls = []
+
+    async def forward_message(from_chat_id, message_id, to_chat_id, **params):
+        calls.append((from_chat_id, message_id, to_chat_id, params))
+        return {"ok": True}
+
+    bot.forward_message = forward_message
+    message = make_message(bot)
+
+    assert asyncio.run(message.forward("target-chat", disable_notification=True)) == {"ok": True}
+    assert calls == [("current-chat", "message-9", "target-chat", {"disable_notification": True})]
