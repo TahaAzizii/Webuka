@@ -55,3 +55,41 @@ def test_sqlite_busy_timeout_uses_configured_value(tmp_path):
         assert connection.execute("PRAGMA busy_timeout").fetchone()[0] == 1250
     finally:
         connection.close()
+
+
+
+def test_state_stores_reject_invalid_ttl_values(tmp_path):
+    stores = [
+        MemoryStateStore(),
+        SQLiteStateStore(str(tmp_path / "invalid-ttl.sqlite3")),
+    ]
+    invalid_values = (True, False, "1", 0, -1, float("nan"), float("inf"), float("-inf"))
+    async def run():
+        for store in stores:
+            for ttl in invalid_values:
+                try:
+                    await store.set("key", "value", ttl=ttl)
+                except ValueError:
+                    pass
+                else:
+                    raise AssertionError(f"invalid ttl {ttl!r} should be rejected")
+
+    asyncio.run(run())
+
+
+def test_state_stores_reject_non_json_nan_values(tmp_path):
+    stores = [
+        MemoryStateStore(),
+        SQLiteStateStore(str(tmp_path / "nan-state.sqlite3")),
+    ]
+    async def run():
+        for store in stores:
+            for value in (float("nan"), float("inf"), float("-inf")):
+                try:
+                    await store.set("key", value)
+                except ValueError:
+                    pass
+                else:
+                    raise AssertionError(f"non-standard JSON value {value!r} should be rejected")
+
+    asyncio.run(run())
