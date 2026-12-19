@@ -926,6 +926,40 @@ fn match_handler_indices(
     }
     Ok(matched)
 }
+/// Reusable native handler-registration table for router dispatch.
+#[pyclass]
+struct NativeHandlerTable {
+    registrations: Py<PyList>,
+}
+
+#[pymethods]
+impl NativeHandlerTable {
+    #[new]
+    fn new(py: Python<'_>, handlers: &Bound<'_, PyList>) -> PyResult<Self> {
+        // Validate metadata once at registration-table construction time.
+        let probe = PyDict::new(py);
+        probe.set_item("type", "NewMessage")?;
+        match_handler_indices(&probe, handlers)?;
+        Ok(Self {
+            registrations: handlers.clone().unbind(),
+        })
+    }
+
+    /// Match an update against the validated registration table.
+    fn match_indices(
+        &self,
+        py: Python<'_>,
+        update: &Bound<'_, PyDict>,
+    ) -> PyResult<Vec<usize>> {
+        match_handler_indices(update, &self.registrations.bind(py))
+    }
+
+    #[getter]
+    fn len(&self, py: Python<'_>) -> usize {
+        self.registrations.bind(py).len()
+    }
+}
+
 /// Parse and validate the official getUpdates response envelope natively.
 #[pyfunction]
 fn parse_poll_response<'py>(
@@ -1116,6 +1150,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<NativeRetryPolicy>()?;
     module.add_class::<NativePollingOffset>()?;
     module.add_class::<NativePollScheduler>()?;
+    module.add_class::<NativeHandlerTable>()?;
     module.add_function(wrap_pyfunction!(parse_poll_response, module)?)?;
     module.add_function(wrap_pyfunction!(match_handler_indices, module)?)?;
     module.add_function(wrap_pyfunction!(evaluate_message_filter, module)?)?;
