@@ -60,3 +60,40 @@ def test_plugin_loaded_while_running_is_activated_immediately():
         await bot.unload_plugin("live")
     asyncio.run(run())
     assert calls == ["setup", "shutdown"]
+
+
+def test_shutdown_all_attempts_every_plugin_when_one_fails():
+    bot = Webot("test-token")
+    calls = []
+
+    class Plugin:
+        def __init__(self, name, fail=False):
+            self.name = name
+            self.fail = fail
+
+        async def setup(self, bot):
+            calls.append(("setup", self.name))
+
+        async def shutdown(self, bot):
+            calls.append(("shutdown", self.name))
+            if self.fail:
+                raise RuntimeError(f"{self.name} shutdown failed")
+
+    async def run():
+        await bot.plugins.load(Plugin("first"))
+        await bot.plugins.load(Plugin("second", fail=True))
+        bot._running = True
+        await bot.plugins.setup_all()
+        bot._running = False
+        try:
+            await bot.plugins.shutdown_all()
+        except RuntimeError as exc:
+            assert str(exc) == "second shutdown failed"
+        else:
+            raise AssertionError("plugin shutdown failure must propagate")
+        assert ("shutdown", "second") in calls
+        assert ("shutdown", "first") in calls
+        assert not bot.plugins.is_active("first")
+        assert not bot.plugins.is_active("second")
+
+    asyncio.run(run())
