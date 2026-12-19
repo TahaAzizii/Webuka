@@ -77,3 +77,8 @@ def test_transfer_errors_are_categorized():
         translate_native_error(RuntimeError("Upload file is 100 bytes; configured maximum is 10 bytes")),
         TransferLimitError,
     )
+
+
+def test_robot_rejects_timeout_above_one_year():
+    with pytest.raises(ValueError, match="one year"):
+        webuka.Webot("test-token", timeout=31_536_001)
