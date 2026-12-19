@@ -257,9 +257,31 @@ class Webot:
     async def translate_message(self, **params: Any) -> dict[str, Any]:
         return await self.api.translate_message(**params)
 
-    async def send_location(self, chat_id: str, latitude: float, longitude: float, **params: Any) -> dict[str, Any]:
+    async def send_location(
+        self, chat_id: str, latitude: str | float, longitude: str | float,
+        **params: Any,
+    ) -> dict[str, Any]:
+        """Send coordinates using Rubika's string-valued wire fields."""
+        def coordinate(value: str | float, name: str, minimum: float, maximum: float) -> str:
+            if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+                raise ValueError(f"{name} must be a numeric coordinate")
+            result = value.strip() if isinstance(value, str) else str(value)
+            try:
+                number = float(result)
+            except ValueError:
+                raise ValueError(f"{name} must be a numeric coordinate") from None
+            if not math.isfinite(number) or not minimum <= number <= maximum:
+                raise ValueError(f"{name} must be between {minimum} and {maximum}")
+            return result
+
+        latitude_value = coordinate(latitude, "latitude", -90.0, 90.0)
+        longitude_value = coordinate(longitude, "longitude", -180.0, 180.0)
         return await self.api_call(
-            "sendLocation", chat_id=chat_id, latitude=latitude, longitude=longitude, **params
+            "sendLocation",
+            chat_id=chat_id,
+            latitude=latitude_value,
+            longitude=longitude_value,
+            **params,
         )
 
     async def send_contact(
@@ -277,8 +299,9 @@ class Webot:
     async def get_chat(self, chat_id: str) -> dict[str, Any]:
         return await self.api_call("getChat", chat_id=chat_id)
 
-    async def get_chat_info(self, **params: Any) -> dict[str, Any]:
-        return await self.api.get_chat_info(**params)
+    async def get_chat_info(self, chat_id: str) -> dict[str, Any]:
+        """Alias for the documented getChat endpoint."""
+        return await self.get_chat(chat_id)
 
     async def get_chat_type(self, **params: Any) -> dict[str, Any]:
         return await self.api.get_chat_type(**params)
@@ -431,16 +454,39 @@ class Webot:
         return await self.api_call("setCommands", bot_commands=commands)
 
     async def update_bot_endpoints(self, url: str, endpoint_type: str) -> dict[str, Any]:
+        allowed_types = {
+            "ReceiveUpdate", "ReceiveInlineMessage", "ReceiveQuery",
+            "GetSelectionItem", "SearchSelectionItems",
+        }
+        if not isinstance(url, str) or not url.startswith("https://"):
+            raise ValueError("url must be an HTTPS endpoint URL")
+        if endpoint_type not in allowed_types:
+            raise ValueError(
+                "endpoint_type must be one of: " + ", ".join(sorted(allowed_types))
+            )
         return await self.api_call("updateBotEndpoints", url=url, type=endpoint_type)
 
     async def update_bot_endpoint(self, **params: Any) -> dict[str, Any]:
-        return await self.api.update_bot_endpoint(**params)
+        """Compatibility alias routed to the documented updateBotEndpoints method."""
+        url = params.pop("url", None)
+        endpoint_type = params.pop("endpoint_type", params.pop("type", "ReceiveUpdate"))
+        if params:
+            raise TypeError(f"unexpected endpoint parameters: {', '.join(sorted(params))}")
+        if url is None:
+            raise TypeError("url is required")
+        return await self.update_bot_endpoints(url, endpoint_type)
 
-    async def update_webhook(self, **params: Any) -> dict[str, Any]:
-        return await self.api.update_webhook(**params)
+    async def update_webhook(
+        self, url: str, *, endpoint_type: str = "ReceiveUpdate"
+    ) -> dict[str, Any]:
+        """Compatibility helper for configuring a receiveUpdate endpoint."""
+        return await self.update_bot_endpoints(url, endpoint_type)
 
-    async def set_webhook(self, **params: Any) -> dict[str, Any]:
-        return await self.api.set_webhook(**params)
+    async def set_webhook(
+        self, url: str, *, endpoint_type: str = "ReceiveUpdate"
+    ) -> dict[str, Any]:
+        """Alias for update_webhook; uses the official updateBotEndpoints API."""
+        return await self.update_webhook(url, endpoint_type=endpoint_type)
 
     async def edit_chat_keypad(
         self,
