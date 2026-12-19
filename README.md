@@ -48,12 +48,12 @@ The primary async entry point follows the familiar Rubka naming:
 
 ```python
 import asyncio
-from webuka import Robot, Message, filters
+from webuka import Webot, Message, filters
 
-bot = Robot(token="YOUR_RUBIKA_BOT_TOKEN")
+bot = Webot(token="YOUR_RUBIKA_BOT_TOKEN")
 
 @bot.on_message(commands=["start"])
-async def start_handler(bot: Robot, message: Message):
+async def start_handler(bot: Webot, message: Message):
     await message.reply("سلام! به ربات خوش آمدید.")
 
 @bot.on_message(filters=filters.is_text)
@@ -68,7 +68,7 @@ if __name__ == "__main__":
     asyncio.run(main())
 ```
 
-`Robot` is an actual public compatibility alias of `Webot`, so both names use the same Rust-backed async runtime and behavior. Existing Webuka projects can keep importing `Webot`; Rubka-style projects can use `Robot`.
+`Webot` is the sole public name for the asynchronous client. The synchronous facade remains `Bot`.
 
 For blocking applications, use the matching synchronous facade:
 
@@ -88,7 +88,7 @@ if __name__ == "__main__":
         bot.close()
 ```
 
-Do not mix blocking `Bot` calls into an active asyncio event loop. Use `Robot` there.
+Do not mix blocking `Bot` calls into an active asyncio event loop. Use `Webot` there.
 
 The blocking `Bot` facade reuses one dedicated background event loop for all API and state calls. Sync handlers run outside that loop, and per-chat update order is preserved. Use `close()` or the context manager to shut the loop down cleanly. Use `Robot` in applications that already use asyncio.
 
