@@ -154,3 +154,14 @@ def test_sync_add_task_uses_persistent_loop_and_returns_thread_safe_future():
     future = bot.add_task(asyncio.sleep(0.01, result="finished"))
     assert future.result(timeout=2) == "finished"
     bot.close()
+
+
+
+def test_sync_scheduled_delay_and_close_reject_wrong_numeric_types():
+    bot = Bot("test-token")
+    for delay in ("1", True, 10**1000):
+        with pytest.raises(ValueError):
+            bot.send_scheduled_message("chat", "hello", delay=delay)
+    with pytest.raises(ValueError):
+        bot.close(timeout="1")
+    bot.close()
