@@ -1273,7 +1273,7 @@ class Webot:
                 if idle_delay is not None:
                     try:
                         await asyncio.wait_for(stop_event.wait(), timeout=idle_delay)
-                    except TimeoutError:
+                    except asyncio.TimeoutError:
                         pass
         finally:
             # A shutdown-hook failure must never replace the exception that
