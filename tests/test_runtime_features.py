@@ -145,3 +145,34 @@ def test_bulk_message_delay_between_spaces_global_send_starts():
     assert len(starts) == 3
     assert starts[1] - starts[0] >= 0.015
     assert starts[2] - starts[1] >= 0.015
+
+
+
+def test_add_task_closes_coroutine_when_called_without_running_loop():
+    bot = Webot("test-token")
+
+    async def work():
+        return "done"
+
+    coroutine = work()
+    try:
+        bot.add_task(coroutine)
+    except RuntimeError as error:
+        assert "running event loop" in str(error)
+    else:
+        raise AssertionError("add_task outside an event loop must fail")
+    assert coroutine.cr_frame is None
+
+
+def test_add_task_accepts_existing_future():
+    bot = Webot("test-token")
+
+    async def run():
+        future = asyncio.get_running_loop().create_future()
+        scheduled = bot.add_task(future)
+        assert scheduled is future
+        future.set_result("done")
+        assert await scheduled == "done"
+        assert bot.get_stats()["background_tasks"] == 1
+
+    asyncio.run(run())
