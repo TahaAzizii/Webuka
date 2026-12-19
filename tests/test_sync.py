@@ -248,3 +248,18 @@ def test_sync_close_is_safe_when_called_concurrently(monkeypatch):
     assert errors == []
     assert bot._loop is None
     assert bot._loop_thread is None
+
+
+def test_sync_run_closes_awaitable_when_submission_is_rejected(monkeypatch):
+    bot = Bot("test-token")
+    loop = asyncio.new_event_loop()
+    coroutine = asyncio.sleep(0)
+    monkeypatch.setattr(Bot, "_ensure_loop", lambda self: loop)
+
+    try:
+        with pytest.raises(RuntimeError, match="not accepting work"):
+            bot._run(coroutine)
+        assert coroutine.cr_frame is None
+    finally:
+        loop.close()
+        bot.close()
