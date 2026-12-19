@@ -110,7 +110,7 @@ def test_sync_message_wraps_new_async_reply_helpers(monkeypatch):
 def test_sync_facade_reuses_one_event_loop_and_closes_it(monkeypatch):
     bot = Bot("test-token")
 
-    async def get_me():
+    async def get_me(self):
         return id(asyncio.get_running_loop()), threading.get_ident()
 
     monkeypatch.setattr(type(bot._webot), "get_me", get_me)
