@@ -108,16 +108,19 @@ impl NativeClient {
             segments.push(&method);
         }
 
-        let client = self.client.clone();
-        let slots = Arc::clone(&self.request_slots);
-
-        pyo3_async_runtimes::tokio::future_into_py(py, async move {
-            let _permit = slots.try_acquire_owned().map_err(|_| {
+        // Acquire before creating the Python awaitable: overload is rejected immediately,
+        // so Webuka never accumulates an unbounded queue of waiting request futures.
+        let permit = Arc::clone(&self.request_slots)
+            .try_acquire_owned()
+            .map_err(|_| {
                 PyRuntimeError::new_err(
                     "Webuka request capacity reached; retry after an active request completes",
                 )
             })?;
+        let client = self.client.clone();
 
+        pyo3_async_runtimes::tokio::future_into_py(py, async move {
+            let _permit = permit;
             let response = client
                 .post(url)
                 .json(&body)
@@ -142,6 +145,17 @@ impl NativeClient {
                 return Err(PyRuntimeError::new_err(format!(
                     "Rubika API HTTP error: {status}"
                 )));
+            }
+            if let Some(api_status) = value.get("status").and_then(Value::as_str) {
+                if api_status != "OK" {
+                    let detail = value
+                        .get("status_det")
+                        .and_then(Value::as_str)
+                        .unwrap_or("API request rejected");
+                    return Err(PyRuntimeError::new_err(format!(
+                        "Rubika API error ({api_status}): {detail}"
+                    )));
+                }
             }
 
             Python::attach(|py| {
