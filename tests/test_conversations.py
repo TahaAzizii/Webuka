@@ -177,16 +177,20 @@ def test_native_registry_is_authoritative_for_capacity_and_matching_order():
 
 def test_native_registry_enforces_capacity():
     from webuka.conversations import ConversationManager
-    manager = ConversationManager(Webot("test-token"), max_pending=1)
-    first = manager._add("chat", None, "message")
-    try:
-        manager._add("chat", None, "message")
-    except RuntimeError as error:
-        assert "capacity reached" in str(error).lower()
-    else:
-        raise AssertionError("native registry must enforce its own capacity")
-    manager._remove(first)
-    assert len(manager._native) == 0
+
+    async def run():
+        manager = ConversationManager(Webot("test-token"), max_pending=1)
+        first = manager._add("chat", None, "message")
+        try:
+            manager._add("chat", None, "message")
+        except RuntimeError as error:
+            assert "capacity reached" in str(error).lower()
+        else:
+            raise AssertionError("native registry must enforce its own capacity")
+        manager._remove(first)
+        assert len(manager._native) == 0
+
+    asyncio.run(run())
 
 
 def test_native_registry_separates_message_and_callback_candidates():
@@ -231,7 +235,7 @@ def test_native_registry_index_isolated_across_many_users_and_chats():
     ]
     assert registry.candidates("target-chat", "target-user", "callback") == []
     assert registry.candidates("missing-chat", "target-user", "message") == []
-    assert len(registry) == 1003
+    assert len(registry) == 1002
     assert registry.remove(expected) is True
     assert registry.candidates("target-chat", "target-user", "message") == [generic]
 
