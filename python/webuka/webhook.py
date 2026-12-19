@@ -121,7 +121,26 @@ class WebhookApp:
             except (UnicodeDecodeError, json.JSONDecodeError):
                 await self._respond(send, 400, b'{"error":"invalid_json"}')
                 return
-            if not isinstance(update, dict) or not isinstance(update.get("type"), str):
+            if not isinstance(update, dict):
+                await self._respond(send, 400, b'{"error":"invalid_update"}')
+                return
+            # Rubika sends receiveUpdate as {"update": {...}} and
+            # receiveInlineMessage as {"inline_message": {...}}.
+            if "update" in update:
+                update = update["update"]
+                if not isinstance(update, dict) or not isinstance(update.get("type"), str):
+                    await self._respond(send, 400, b'{"error":"invalid_update"}')
+                    return
+            elif "inline_message" in update:
+                inline_message = update["inline_message"]
+                if not isinstance(inline_message, dict):
+                    await self._respond(send, 400, b'{"error":"invalid_update"}')
+                    return
+                update = {
+                    "type": "ReceiveQuery",
+                    "inline_message": inline_message,
+                }
+            elif not isinstance(update.get("type"), str):
                 await self._respond(send, 400, b'{"error":"invalid_update"}')
                 return
 
