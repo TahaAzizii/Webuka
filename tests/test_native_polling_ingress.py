@@ -134,3 +134,23 @@ def test_polling_delegates_retry_decisions_and_backoff_to_native_policy(monkeypa
     assert attempts == 2
     assert calls == {"should_retry": 1, "next_delay": 1, "reset": 1}
     assert bot._offset_id == "after-retry"
+
+
+
+def test_polling_commits_offset_even_when_response_batch_is_empty():
+    bot = webuka.Webot("test-token")
+
+    async def fake_get_updates(**kwargs):
+        asyncio.get_running_loop().call_soon(bot._request_stop)
+        return {
+            "data": {
+                "updates": [],
+                "next_offset_id": "empty-batch-cursor",
+            }
+        }
+
+    bot.get_updates = fake_get_updates
+
+    asyncio.run(bot.start(poll_interval=0.01))
+
+    assert bot._offset_id == "empty-batch-cursor"
