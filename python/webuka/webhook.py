@@ -56,7 +56,7 @@ class WebhookApp:
             return
 
         headers = {
-            key.lower(): value.decode("latin-1")
+            key.decode("latin-1").lower(): value.decode("latin-1")
             for key, value in scope.get("headers", ())
         }
         if self.secret_token is not None:
