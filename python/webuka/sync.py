@@ -404,9 +404,9 @@ class Bot:
     def stop(self) -> None:
         loop = self._loop
         if loop is not None and loop.is_running():
-            loop.call_soon_threadsafe(setattr, self._webot, "_running", False)
+            loop.call_soon_threadsafe(self._webot._request_stop)
         else:
-            self._webot._running = False
+            self._webot._request_stop()
 
     def close(self, timeout: float = 30.0) -> None:
         """Stop the bot, cancel remaining tasks and close its dedicated event loop."""
