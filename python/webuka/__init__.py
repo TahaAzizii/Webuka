@@ -129,6 +129,7 @@ class Webot:
             if not callable(getattr(self.state, required_method, None)):
                 raise TypeError(f"state_store must implement {required_method}()")
         self._running = False
+        self._stop_event: asyncio.Event | None = None
         self._created_at = time.monotonic()
         self._started_at: float | None = None
         self._ready_event = asyncio.Event()
@@ -1014,6 +1015,8 @@ class Webot:
             raise ValueError("retry_max_delay must be finite and at least retry_initial_delay")
         if self._running:
             raise RuntimeError("This Webot instance is already running")
+        self._stop_event = asyncio.Event()
+        stop_event = self._stop_event
         self._running = True
         self._started_at = time.monotonic()
         retry_delay = retry_initial_delay
@@ -1026,8 +1029,22 @@ class Webot:
             self._ready_event.set()
             semaphore = asyncio.Semaphore(self.max_concurrent_handlers)
             while self._running:
+                request_task = asyncio.create_task(
+                    self.get_updates(offset_id=self._offset_id, limit=update_limit)
+                )
+                stop_task = asyncio.create_task(stop_event.wait())
+                done, _ = await asyncio.wait(
+                    (request_task, stop_task),
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                if request_task not in done:
+                    request_task.cancel()
+                    await asyncio.gather(request_task, return_exceptions=True)
+                    break
+                stop_task.cancel()
+                await asyncio.gather(stop_task, return_exceptions=True)
                 try:
-                    response = await self.get_updates(offset_id=self._offset_id, limit=update_limit)
+                    response = request_task.result()
                 except (TransportError, HTTPError) as exc:
                     retryable = isinstance(exc, TransportError) or (
                         isinstance(exc, HTTPError)
@@ -1036,7 +1053,11 @@ class Webot:
                     )
                     if not retryable:
                         raise
-                    await asyncio.sleep(retry_delay)
+                    try:
+                        await asyncio.wait_for(stop_event.wait(), timeout=retry_delay)
+                        break
+                    except TimeoutError:
+                        pass
                     retry_delay = min(retry_delay * 2, retry_max_delay)
                     continue
                 retry_delay = retry_initial_delay
@@ -1074,7 +1095,10 @@ class Webot:
                         if self.persist_offset:
                             await self.save_offset_id()
                 else:
-                    await asyncio.sleep(poll_interval)
+                    try:
+                        await asyncio.wait_for(stop_event.wait(), timeout=poll_interval)
+                    except TimeoutError:
+                        pass
         finally:
             self._running = False
             self._ready_event.clear()
@@ -1086,10 +1110,16 @@ class Webot:
             for handler in tuple(self._shutdown_handlers):
                 await self._invoke(handler)
             await self.plugins.shutdown_all()
+            self._stop_event = None
+
+    def _request_stop(self) -> None:
+        self._running = False
+        if self._stop_event is not None:
+            self._stop_event.set()
 
     async def stop(self) -> None:
-        """Request a graceful stop after the current update batch finishes."""
-        self._running = False
+        """Request a graceful stop and interrupt an idle/in-flight poll."""
+        self._request_stop()
 
     def run(self, *, poll_interval: float = 1.0, update_limit: int = 100):
         """Start polling; return a Task inside asyncio or block outside it."""
