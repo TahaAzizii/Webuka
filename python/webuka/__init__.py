@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import math
+import sys
 import mimetypes
 import time
 from typing import Any, Iterable
@@ -1182,6 +1183,9 @@ class Webot:
                     except TimeoutError:
                         pass
         finally:
+            # A shutdown-hook failure must never replace the exception that
+            # caused polling to exit. It is still propagated on normal shutdown.
+            active_exception = sys.exc_info()[0] is not None
             self._running = False
             self._ready_event.clear()
             pending_tasks = tuple(self._background_tasks)
@@ -1203,7 +1207,7 @@ class Webot:
                     shutdown_error = exc
             finally:
                 self._stop_event = None
-            if shutdown_error is not None:
+            if shutdown_error is not None and not active_exception:
                 raise shutdown_error
 
     def _request_stop(self) -> None:
