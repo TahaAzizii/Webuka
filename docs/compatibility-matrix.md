@@ -92,7 +92,7 @@ A method name alone is not proof of compatibility. Before marking a feature comp
 - [x] Retry classification for idempotent `getUpdates` polling only
 - [ ] Idempotency keys and safe retries for side-effecting API calls
 - [ ] Metrics/tracing hooks and performance benchmark suite
-- [ ] Rust-native update dispatcher and bounded queue
+- [~] Rust-native bounded update queue, chat grouping and handler matching; Python still orchestrates callback execution
 - [ ] Redis adapter and multi-process shared state
 - [ ] Multi-bot runtime isolation
 - [ ] Complete OS/architecture wheel matrix and release pipeline
