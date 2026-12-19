@@ -13,6 +13,14 @@ from .keyboards import InlineBuilder
 from .validation import finite_number
 
 
+if asyncio.TimeoutError is TimeoutError:
+    class _ConversationTimeoutError(TimeoutError):
+        """Timeout type compatible with asyncio and built-in handlers."""
+else:
+    class _ConversationTimeoutError(TimeoutError, asyncio.TimeoutError):
+        """Timeout type compatible with asyncio and built-in handlers."""
+
+
 def _validate_timeout(timeout: float | None) -> None:
     if timeout is None:
         return
@@ -97,7 +105,7 @@ class ConversationManager:
                 raise asyncio.TimeoutError
             return await asyncio.wait_for(waiter.future, remaining)
         except asyncio.TimeoutError as exc:
-            raise asyncio.TimeoutError("conversation timed out") from exc
+            raise _ConversationTimeoutError("conversation timed out") from exc
         finally:
             self._remove(waiter)
             if not waiter.future.done():
