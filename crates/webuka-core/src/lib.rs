@@ -954,8 +954,7 @@ impl NativeHandlerTable {
         match_handler_indices(update, &self.registrations.bind(py))
     }
 
-    #[getter]
-    fn len(&self, py: Python<'_>) -> usize {
+    fn __len__(&self, py: Python<'_>) -> usize {
         self.registrations.bind(py).len()
     }
 }
