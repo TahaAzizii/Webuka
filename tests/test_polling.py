@@ -233,3 +233,43 @@ def test_cancelling_start_cleans_up_polling_child_tasks():
         assert bot._stop_event is None
 
     asyncio.run(run())
+
+
+def test_plugin_shutdown_runs_even_if_shutdown_handler_raises():
+    bot = Webot("test-token")
+    shutdown_called = []
+
+    async def fake_get_updates(**kwargs):
+        return {
+            "data": {
+                "updates": [{
+                    "type": "NewMessage",
+                    "chat_id": "c",
+                    "new_message": {"message_id": "m", "sender_id": "u", "text": "/stop"},
+                }]
+            }
+        }
+
+    async def plugin_shutdown():
+        shutdown_called.append(True)
+
+    bot.get_updates = fake_get_updates
+    bot.plugins.shutdown_all = plugin_shutdown
+
+    @bot.on_message(commands=["stop"])
+    async def stop_handler(instance, message):
+        await instance.stop()
+
+    @bot.on_shutdown()
+    async def broken_shutdown():
+        raise RuntimeError("shutdown callback failed")
+
+    try:
+        asyncio.run(bot.start())
+    except RuntimeError as exc:
+        assert str(exc) == "shutdown callback failed"
+    else:
+        raise AssertionError("shutdown callback error must propagate")
+
+    assert shutdown_called == [True]
+    assert bot._stop_event is None
