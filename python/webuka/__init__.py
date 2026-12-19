@@ -27,6 +27,7 @@ from .webhook import WebhookApp
 from .plugins import PluginManager
 from .storage import MemoryStateStore, SQLiteStateStore, StateCapacityError
 from . import filters
+from .validation import finite_number as _finite_number
 from .errors import (
     APIError,
     CapacityError,
@@ -89,7 +90,8 @@ class Webot:
         persist_offset: bool = False,
         offset_key: str = "polling",
     ) -> None:
-        if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or timeout <= 0 or timeout > 31_536_000:
+        timeout = _finite_number(timeout, "timeout")
+        if timeout <= 0 or timeout > 31_536_000:
             raise ValueError("timeout must be finite and between zero and one year")
         for name, value in (
             ("max_concurrent_requests", max_concurrent_requests),
@@ -100,11 +102,11 @@ class Webot:
         ):
             if isinstance(value, bool) or not isinstance(value, int) or value < 1:
                 raise ValueError(f"{name} must be a positive integer")
+        max_requests_per_second = _finite_number(
+            max_requests_per_second, "max_requests_per_second"
+        )
         if (
-            isinstance(max_requests_per_second, bool)
-            or not isinstance(max_requests_per_second, (int, float))
-            or not math.isfinite(max_requests_per_second)
-            or max_requests_per_second < 0
+            max_requests_per_second < 0
             or max_requests_per_second > 1_000_000
             or (0 < max_requests_per_second < 1 / 86_400)
         ):
@@ -754,6 +756,9 @@ class Webot:
         if timeout is None:
             await self._ready_event.wait()
         else:
+            timeout = _finite_number(timeout, "timeout")
+            if timeout < 0:
+                raise ValueError("timeout must be non-negative")
             await asyncio.wait_for(self._ready_event.wait(), timeout)
 
     def add_task(self, awaitable):
@@ -827,7 +832,8 @@ class Webot:
     ) -> list[Any]:
         if isinstance(chat_ids, (str, bytes)):
             raise TypeError("chat_ids must be an iterable of chat ID strings, not a single string")
-        if isinstance(delay_between, bool) or not math.isfinite(delay_between) or delay_between < 0:
+        delay_between = _finite_number(delay_between, "delay_between")
+        if delay_between < 0:
             raise ValueError("delay_between must be a finite non-negative number")
         recipients = []
         for chat_id in chat_ids:
@@ -868,7 +874,8 @@ class Webot:
         return await self._bounded_map(ids, delete, concurrency)
 
     def send_scheduled_message(self, chat_id: str, text: str, *, delay: float, **options: Any):
-        if not math.isfinite(delay) or delay < 0:
+        delay = _finite_number(delay, "delay")
+        if delay < 0:
             raise ValueError("delay must be a finite non-negative number")
         async def scheduled():
             await asyncio.sleep(delay)
@@ -876,13 +883,15 @@ class Webot:
         return self.add_task(scheduled())
 
     async def delete_after(self, chat_id: str, message_id: str, *, delay: float):
-        if not math.isfinite(delay) or delay < 0:
+        delay = _finite_number(delay, "delay")
+        if delay < 0:
             raise ValueError("delay must be a finite non-negative number")
         await asyncio.sleep(delay)
         return await self.delete_message(chat_id, message_id)
 
     async def edit_after(self, chat_id: str, message_id: str, text: str, *, delay: float):
-        if not math.isfinite(delay) or delay < 0:
+        delay = _finite_number(delay, "delay")
+        if delay < 0:
             raise ValueError("delay must be a finite non-negative number")
         await asyncio.sleep(delay)
         return await self.edit_message_text(chat_id, message_id, text)
@@ -1132,13 +1141,18 @@ class Webot:
         retry_initial_delay: float = 0.5, retry_max_delay: float = 30.0,
     ) -> None:
         """Poll updates with bounded exponential retry for transient network failures."""
-        if isinstance(poll_interval, bool) or not isinstance(poll_interval, (int, float)) or not math.isfinite(poll_interval) or poll_interval <= 0:
+        poll_interval = _finite_number(poll_interval, "poll_interval")
+        if poll_interval <= 0:
             raise ValueError("poll_interval must be a finite number greater than zero")
         if isinstance(update_limit, bool) or not isinstance(update_limit, int) or not 1 <= update_limit <= 100:
             raise ValueError("update_limit must be between 1 and 100")
-        if isinstance(retry_initial_delay, bool) or not isinstance(retry_initial_delay, (int, float)) or not math.isfinite(retry_initial_delay) or retry_initial_delay <= 0:
+        retry_initial_delay = _finite_number(
+            retry_initial_delay, "retry_initial_delay"
+        )
+        retry_max_delay = _finite_number(retry_max_delay, "retry_max_delay")
+        if retry_initial_delay <= 0:
             raise ValueError("retry_initial_delay must be a finite number greater than zero")
-        if isinstance(retry_max_delay, bool) or not isinstance(retry_max_delay, (int, float)) or not math.isfinite(retry_max_delay) or retry_max_delay < retry_initial_delay:
+        if retry_max_delay < retry_initial_delay:
             raise ValueError("retry_max_delay must be finite and at least retry_initial_delay")
         if self._running:
             raise RuntimeError("This Webot instance is already running")
