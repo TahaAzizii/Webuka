@@ -5,7 +5,7 @@ class NativeClient:
         self,
         token: str,
         base_url: str = ...,
-        timeout_seconds: int = ...,
+        timeout_seconds: float = ...,
         max_concurrent_requests: int = ...,
         max_requests_per_second: float = ...,
         max_response_bytes: int = ...,
