@@ -75,10 +75,11 @@ def test_native_filter_rejects_invalid_command_value_type():
     with pytest.raises(TypeError):
         filters.contains(42)
 
+
 def test_regex_filter_uses_native_rust_engine():
     import re
 
-    item = message(text="Hello\\nWebuka")
+    item = message(text="Hello\nWebuka")
     assert filters.regex(r"^hello", re.IGNORECASE)(item)
     assert filters.regex(r"Webuka$")(item)
     assert filters.regex(r"Hello.*Webuka", re.DOTALL)(item)
