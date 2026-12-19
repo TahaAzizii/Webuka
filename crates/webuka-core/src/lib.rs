@@ -942,7 +942,8 @@ fn parse_poll_response<'py>(
     let payload = data.as_object().ok_or_else(|| {
         PyValueError::new_err("getUpdates response data must be a JSON object")
     })?;
-    let updates_value = payload.get("updates").unwrap_or(&Value::Array(Vec::new()));
+    let empty_updates = Value::Array(Vec::new());
+    let updates_value = payload.get("updates").unwrap_or(&empty_updates);
     let updates = updates_value.as_array().ok_or_else(|| {
         PyValueError::new_err("getUpdates returned a non-list 'updates' field")
     })?;
