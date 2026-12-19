@@ -112,6 +112,43 @@ def test_configuration_rejects_booleans_and_non_integer_limits():
             webuka.Webot("test-token", **options)
 
 
+def test_rubka_callback_decorator_aliases_are_available_on_both_clients():
+    from webuka import Bot, Robot
+
+    assert Robot.on_callback_query is Robot.on_callback
+    assert Bot.on_callback_query is Bot.on_callback
+    assert Bot.callback_query_handler is Bot.on_callback
+    assert Bot.callback_query is Bot.on_callback
+
+
+def test_inline_query_prefix_handler_filters_and_normalizes_prefix():
+    bot = webuka.Robot("test-token")
+    seen = []
+
+    @bot.on_inline_query_prefix("search")
+    async def search_handler(instance, message):
+        seen.append(message.text)
+
+    async def run():
+        await bot._dispatch_update({
+            "type": "ReceiveQuery",
+            "inline_message": {"text": "/search cats", "chat_id": "chat-1"},
+        })
+        await bot._dispatch_update({
+            "type": "ReceiveQuery",
+            "inline_message": {"text": "/other cats", "chat_id": "chat-1"},
+        })
+
+    asyncio.run(run())
+    assert seen == ["/search cats"]
+
+
+def test_inline_query_prefix_rejects_empty_prefix():
+    bot = webuka.Robot("test-token")
+    with pytest.raises(ValueError, match="non-empty"):
+        bot.on_inline_query_prefix("")
+
+
 def test_robot_run_is_awaitable_inside_async_application():
     bot = webuka.Robot("test-token")
     calls = []
