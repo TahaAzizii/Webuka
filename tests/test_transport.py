@@ -126,3 +126,19 @@ def test_fractional_timeout_is_not_rounded_up(mock_api):
     with pytest.raises(RuntimeError, match="transport error"):
         asyncio.run(bot.api_call("slow"))
     assert time.monotonic() - started < 0.22
+
+
+def test_http_error_status_wins_over_response_body_size_limit(mock_api):
+    from webuka.errors import HTTPError, translate_native_error
+
+    base_url, server = mock_api
+    server.status_code = 429
+    server.response_body = b"x" * 2048
+    bot = Robot("local-token", base_url=base_url, max_response_bytes=32)
+
+    with pytest.raises(RuntimeError, match=r"HTTP error: 429") as caught:
+        asyncio.run(bot.api_call("echo"))
+
+    translated = translate_native_error(caught.value)
+    assert isinstance(translated, HTTPError)
+    assert translated.status_code == 429
