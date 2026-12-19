@@ -38,8 +38,8 @@ class MemoryStateStore:
     __slots__ = ("max_entries", "_data", "_lock")
 
     def __init__(self, *, max_entries: int = 10000) -> None:
-        if max_entries < 1:
-            raise ValueError("max_entries must be at least one")
+        if isinstance(max_entries, bool) or not isinstance(max_entries, int) or max_entries < 1:
+            raise ValueError("max_entries must be a positive integer")
         self.max_entries = max_entries
         self._data: dict[tuple[str, str], tuple[float | None, str]] = {}
         self._lock = threading.RLock()
@@ -118,8 +118,8 @@ class SQLiteStateStore:
     def __init__(self, path: str, *, timeout: float = 5.0) -> None:
         if not isinstance(path, str) or not path:
             raise ValueError("SQLite state path must be a non-empty string")
-        if not math.isfinite(timeout) or timeout <= 0:
-            raise ValueError("SQLite timeout must be greater than zero")
+        if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or timeout <= 0 or timeout > 3600:
+            raise ValueError("SQLite timeout must be finite and between zero and one hour")
         if path == ":memory:":
             raise ValueError("use MemoryStateStore for in-memory state; SQLite requires a persistent file path")
         self.path = path
