@@ -36,16 +36,16 @@ This file is a roadmap; the detailed branch status is maintained in [compatibili
 
 ## 3. Message model and responses
 
-- [x] Message context, reply/edit/delete and command arguments
+- [x] Message context, reply/edit/delete, copy/forward and command arguments
 - [x] Poll, location, contact and media reply helpers
 - [x] Sticker send/reply helper
-- [~] Complete Message media metadata, sender information and all documented type predicates
-- [ ] Copy/forward context helpers and complete InlineMessage response surface
+- [~] Message author info/name/username and membership/admin/owner checks; full media metadata and all update predicates remain
+- [ ] Complete InlineMessage response surface
 - [ ] Markdown/HTML formatting helpers with safe escaping
 
 ## 4. Keyboards and callbacks
 
-- [x] ChatKeypad and InlineBuilder row-based APIs
+- [x] ChatKeypad and InlineBuilder row-based APIs, including send-button join/URL helpers
 - [x] Generic custom-button escape hatch
 - [~] Named builders generate structured payloads for documented inline button families; live API integration tests remain
 - [ ] Validate every button payload against live API schemas
