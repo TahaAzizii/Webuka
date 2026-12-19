@@ -57,7 +57,7 @@ async def start_handler(bot: Webot, message: Message):
     await message.reply("سلام! به ربات خوش آمدید.")
 
 @bot.on_message(filters=filters.is_text)
-async def text_handler(bot: Robot, message: Message):
+async def text_handler(bot: Webot, message: Message):
     if message.text and message.text.strip():
         await message.reply(f"پیام شما: {message.text}")
 
@@ -90,7 +90,7 @@ if __name__ == "__main__":
 
 Do not mix blocking `Bot` calls into an active asyncio event loop. Use `Webot` there.
 
-The blocking `Bot` facade reuses one dedicated background event loop for all API and state calls. Sync handlers run outside that loop, and per-chat update order is preserved. Use `close()` or the context manager to shut the loop down cleanly. Use `Robot` in applications that already use asyncio.
+The blocking `Bot` facade reuses one dedicated background event loop for all API and state calls. Sync handlers run outside that loop, and per-chat update order is preserved. Use `close()` or the context manager to shut the loop down cleanly. Use `Webot` in applications that already use asyncio.
 
 
 ```python
