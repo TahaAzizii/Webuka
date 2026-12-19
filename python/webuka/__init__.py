@@ -12,7 +12,7 @@ import math
 from typing import Any
 
 from ._native import NativeClient, version
-from .models import Message
+from .models import InlineMessage, Message
 from . import filters
 from .errors import (
     APIError,
@@ -66,6 +66,9 @@ class Webot:
         self._startup_handlers: list[Any] = []
         self._shutdown_handlers: list[Any] = []
         self._error_handlers: list[Any] = []
+        self._callback_handlers: list[dict[str, Any]] = []
+        self._inline_query_handlers: list[dict[str, Any]] = []
+        self._event_handlers: list[dict[str, Any]] = []
         self._running = False
         self._offset_id: str | None = None
 
@@ -244,6 +247,41 @@ class Webot:
             return function
         return decorator
 
+    def on_callback(self, button_id: str | None = None):
+        """Register a callback handler, optionally for one inline button ID."""
+        def decorator(function):
+            self._callback_handlers.append({"function": function, "button_id": button_id})
+            return function
+        return decorator
+
+    on_callback_query = on_callback
+
+    def on_inline_query(self, button_id: str | None = None):
+        """Register a handler for Rubika inline interaction updates."""
+        def decorator(function):
+            self._inline_query_handlers.append({"function": function, "button_id": button_id})
+            return function
+        return decorator
+
+    def on_event(self, event_type: Any = None):
+        """Register a handler for non-message update events."""
+        allowed = None if event_type is None else (
+            {event_type} if isinstance(event_type, str) else set(event_type)
+        )
+        def decorator(function):
+            self._event_handlers.append({"function": function, "event_types": allowed})
+            return function
+        return decorator
+
+    def on_update(self, event_type: Any = None):
+        return self.on_event(event_type)
+
+    async def _report_handler_error(self, error: BaseException) -> None:
+        if not self._error_handlers:
+            raise error
+        for error_handler in tuple(self._error_handlers):
+            await self._invoke(error_handler, self, error)
+
     async def _invoke(self, function, *args):
         result = function(*args)
         if inspect.isawaitable(result):
@@ -251,7 +289,31 @@ class Webot:
         return result
 
     async def _dispatch_update(self, update: dict[str, Any]) -> None:
+        if not isinstance(update, dict):
+            raise ProtocolError("getUpdates returned an update that is not an object")
         update_type = update.get("type")
+        if update_type == "ReceiveQuery":
+            inline_message = InlineMessage(self, update.get("inline_message") or {})
+            for registry in (self._callback_handlers, self._inline_query_handlers):
+                for entry in tuple(registry):
+                    button_id = entry["button_id"]
+                    if button_id is not None and button_id != inline_message.button_id:
+                        continue
+                    try:
+                        await self._invoke(entry["function"], self, inline_message)
+                    except Exception as exc:
+                        await self._report_handler_error(exc)
+            return
+        if update_type not in {"NewMessage", "UpdatedMessage"}:
+            for entry in tuple(self._event_handlers):
+                event_types = entry["event_types"]
+                if event_types is not None and update_type not in event_types:
+                    continue
+                try:
+                    await self._invoke(entry["function"], self, update)
+                except Exception as exc:
+                    await self._report_handler_error(exc)
+            return
         if update_type == "NewMessage":
             message = Message(self, update)
             handlers = self._message_handlers
@@ -280,10 +342,7 @@ class Webot:
             try:
                 await self._invoke(entry["function"], self, message)
             except Exception as exc:
-                if not self._error_handlers:
-                    raise
-                for error_handler in tuple(self._error_handlers):
-                    await self._invoke(error_handler, self, exc)
+                await self._report_handler_error(exc)
 
     async def start(self, *, poll_interval: float = 1.0, update_limit: int = 100) -> None:
         """Run bounded polling until stop() is called."""
@@ -352,5 +411,5 @@ from .sync import Bot
 __all__ = [
     "APIError", "Bot", "CapacityError", "HTTPError", "NativeClient",
     "ProtocolError", "ResponseLimitError", "Robot", "TransportError",
-    "Message", "Webot", "WebukaError", "__version__", "filters", "version",
+    "InlineMessage", "Message", "Webot", "WebukaError", "__version__", "filters", "version",
 ]

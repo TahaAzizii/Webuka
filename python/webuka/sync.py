@@ -89,6 +89,41 @@ class Bot:
             return function
         return decorator
 
+    def on_callback(self, button_id: str | None = None):
+        def decorator(function: Callable[..., Any]):
+            if inspect.iscoroutinefunction(function):
+                raise TypeError("Bot handlers must be regular def functions; use Webot for async handlers")
+            async def dispatch(_webot: Any, message: Any) -> None:
+                await asyncio.to_thread(function, self, SyncMessage(self, message))
+            self._webot.on_callback(button_id)(dispatch)
+            return function
+        return decorator
+
+    on_callback_query = on_callback
+
+    def on_inline_query(self, button_id: str | None = None):
+        def decorator(function: Callable[..., Any]):
+            if inspect.iscoroutinefunction(function):
+                raise TypeError("Bot handlers must be regular def functions; use Webot for async handlers")
+            async def dispatch(_webot: Any, message: Any) -> None:
+                await asyncio.to_thread(function, self, SyncMessage(self, message))
+            self._webot.on_inline_query(button_id)(dispatch)
+            return function
+        return decorator
+
+    def on_event(self, event_type: Any = None):
+        def decorator(function: Callable[..., Any]):
+            if inspect.iscoroutinefunction(function):
+                raise TypeError("Bot handlers must be regular def functions; use Webot for async handlers")
+            async def dispatch(_webot: Any, update: dict[str, Any]) -> None:
+                await asyncio.to_thread(function, self, update)
+            self._webot.on_event(event_type)(dispatch)
+            return function
+        return decorator
+
+    def on_update(self, event_type: Any = None):
+        return self.on_event(event_type)
+
     def on_startup(self):
         def decorator(function: Callable[..., Any]):
             async def dispatch() -> None:

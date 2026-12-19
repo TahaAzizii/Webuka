@@ -98,3 +98,42 @@ class Message:
             f"Message(chat_id={self.chat_id!r}, message_id={self.message_id!r}, "
             f"sender_id={self.sender_id!r}, text={self.text[:40]!r})"
         )
+
+
+class InlineMessage:
+    """Callback/inline interaction context received from a Rubika update."""
+
+    __slots__ = (
+        "bot", "raw_data", "chat_id", "message_id", "sender_id",
+        "text", "file", "location", "aux_data", "button_id",
+    )
+
+    def __init__(self, bot: Any, raw_data: dict[str, Any]) -> None:
+        self.bot = bot
+        self.raw_data = raw_data
+        self.chat_id = str(raw_data.get("chat_id") or "")
+        self.message_id = str(raw_data.get("message_id") or "")
+        self.sender_id = str(raw_data.get("sender_id") or "")
+        self.text = str(raw_data.get("text") or "")
+        self.file = raw_data.get("file")
+        self.location = raw_data.get("location")
+        self.aux_data = raw_data.get("aux_data")
+        if isinstance(self.aux_data, dict):
+            self.button_id = self.aux_data.get("button_id")
+        else:
+            self.button_id = getattr(self.aux_data, "button_id", None)
+
+    async def reply(self, text: str, **options: Any) -> dict[str, Any]:
+        if not self.chat_id:
+            raise ValueError("Cannot reply to inline interaction: chat_id is missing")
+        return await self.bot.send_message(
+            self.chat_id, text, reply_to_message_id=self.message_id or None, **options
+        )
+
+    answer = reply
+
+    def __repr__(self) -> str:
+        return (
+            f"InlineMessage(chat_id={self.chat_id!r}, message_id={self.message_id!r}, "
+            f"button_id={self.button_id!r})"
+        )

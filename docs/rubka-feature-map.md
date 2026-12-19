@@ -19,9 +19,9 @@ Webuka is an independent implementation. Do not copy Rubka source files, impleme
 - [x] Polling
 - [ ] Webhook delivery
 - [x] Message handlers and command matching
-- [ ] Callback handlers
-- [ ] Inline-query handlers and InlineMessage response API
-- [ ] Event handler registration, removal and dispatch
+- [x] Callback handlers
+- [~] Inline interaction handlers and InlineMessage response API; full inline query contract remains
+- [~] Event handler registration and dispatch; removal API remains
 - [ ] Update normalization and typed update models
 - [ ] Handler groups, ordering and propagation/stop rules
 - [x] Error handlers and structured error context

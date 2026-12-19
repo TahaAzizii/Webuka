@@ -39,3 +39,19 @@ class Message:
     async def reply(self, text: str, **options: Any) -> dict[str, Any]: ...
     async def edit(self, text: str, **options: Any) -> dict[str, Any]: ...
     async def delete(self) -> dict[str, Any]: ...
+
+
+class InlineMessage:
+    bot: Any
+    raw_data: dict[str, Any]
+    chat_id: str
+    message_id: str
+    sender_id: str
+    text: str
+    file: Any
+    location: Any
+    aux_data: Any
+    button_id: str | None
+    def __init__(self, bot: Any, raw_data: dict[str, Any]) -> None: ...
+    async def reply(self, text: str, **options: Any) -> dict[str, Any]: ...
+    async def answer(self, text: str, **options: Any) -> dict[str, Any]: ...
