@@ -1033,10 +1033,18 @@ class Webot:
                     self.get_updates(offset_id=self._offset_id, limit=update_limit)
                 )
                 stop_task = asyncio.create_task(stop_event.wait())
-                done, _ = await asyncio.wait(
-                    (request_task, stop_task),
-                    return_when=asyncio.FIRST_COMPLETED,
-                )
+                try:
+                    done, _ = await asyncio.wait(
+                        (request_task, stop_task),
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+                except BaseException:
+                    request_task.cancel()
+                    stop_task.cancel()
+                    await asyncio.gather(
+                        request_task, stop_task, return_exceptions=True
+                    )
+                    raise
                 if request_task not in done:
                     request_task.cancel()
                     await asyncio.gather(request_task, return_exceptions=True)
@@ -1109,8 +1117,10 @@ class Webot:
                 await asyncio.gather(*pending_tasks, return_exceptions=True)
             for handler in tuple(self._shutdown_handlers):
                 await self._invoke(handler)
-            await self.plugins.shutdown_all()
-            self._stop_event = None
+            try:
+                await self.plugins.shutdown_all()
+            finally:
+                self._stop_event = None
 
     def _request_stop(self) -> None:
         self._running = False
