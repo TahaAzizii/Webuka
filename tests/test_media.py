@@ -1,6 +1,7 @@
 import asyncio
 import json
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from webuka import Webot
@@ -86,3 +87,50 @@ def test_upload_size_limit_is_validated(tmp_path):
         else:
             raise AssertionError("oversized file should be rejected")
     asyncio.run(run())
+
+
+def test_upload_and_download_share_global_rate_limit(tmp_path):
+    server = ThreadingHTTPServer(("127.0.0.1", 0), TransferHandler)
+    server.download_body = b"rate-limited-download"
+    server.request_times = []
+    original_post = TransferHandler.do_POST
+    original_get = TransferHandler.do_GET
+
+    def timed_post(self):
+        self.server.request_times.append(time.monotonic())
+        original_post(self)
+
+    def timed_get(self):
+        self.server.request_times.append(time.monotonic())
+        original_get(self)
+
+    TransferHandler.do_POST = timed_post
+    TransferHandler.do_GET = timed_get
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address
+    bot = Webot(
+        "test-token", base_url=f"http://{host}:{port}/v3",
+        max_requests_per_second=10,
+    )
+    source = tmp_path / "upload.txt"
+    source.write_bytes(b"rate-limit-upload")
+    destination = tmp_path / "download.txt"
+
+    try:
+        async def run():
+            await bot._client.upload_file(
+                f"http://{host}:{port}/upload", str(source), None, "text/plain"
+            )
+            await bot._client.download_file(
+                f"http://{host}:{port}/download", str(destination), None
+            )
+        asyncio.run(run())
+        assert len(server.request_times) == 2
+        assert server.request_times[1] - server.request_times[0] >= 0.07
+    finally:
+        TransferHandler.do_POST = original_post
+        TransferHandler.do_GET = original_get
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
