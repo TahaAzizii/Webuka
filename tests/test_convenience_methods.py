@@ -157,3 +157,39 @@ def test_bot_membership_and_permission_helpers():
         assert await bot.member_is_owner("owner", "u") is True
 
     asyncio.run(run())
+
+
+def test_quiz_close_poll_and_translation_helpers():
+    bot = Webot("test-token")
+    calls = []
+
+    async def api_call(method, **params):
+        calls.append((method, params))
+        return {"ok": True}
+
+    bot.api_call = api_call
+
+    async def run():
+        await bot.send_quiz("chat", "Question?", ["A", "B"], 1, hint="Why")
+        await bot.close_poll("chat", "poll-message")
+        await bot.translate_message(message_id="m1", target_language="en")
+
+    asyncio.run(run())
+    assert calls == [
+        ("sendPoll", {
+            "chat_id": "chat", "question": "Question?", "options": ["A", "B"],
+            "type": "Quiz", "correct_option_index": 1, "hint": "Why",
+        }),
+        ("closePoll", {"chat_id": "chat", "message_id": "poll-message"}),
+        ("translateMessage", {"message_id": "m1", "target_language": "en"}),
+    ]
+
+
+def test_send_quiz_rejects_invalid_correct_option_index():
+    bot = Webot("test-token")
+    try:
+        asyncio.run(bot.send_quiz("chat", "Q", ["A"], 2))
+    except ValueError as exc:
+        assert "outside the options list" in str(exc)
+    else:
+        raise AssertionError("invalid quiz answer index must be rejected")
