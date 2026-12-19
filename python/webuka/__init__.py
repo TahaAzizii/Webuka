@@ -6,10 +6,14 @@ while HTTP, concurrency control and serialization belong to the Rust core.
 
 from __future__ import annotations
 
+import asyncio
+import inspect
 import math
 from typing import Any
 
 from ._native import NativeClient, version
+from .models import Message
+from . import filters
 from .errors import (
     APIError,
     CapacityError,
@@ -36,6 +40,7 @@ class Webot:
         max_concurrent_requests: int = 16,
         max_requests_per_second: float = 0,
         max_response_bytes: int = 4 * 1024 * 1024,
+        max_concurrent_handlers: int = 32,
     ) -> None:
         if not math.isfinite(timeout) or timeout <= 0:
             raise ValueError("timeout must be a finite number greater than zero")
@@ -52,6 +57,16 @@ class Webot:
             )
         if max_response_bytes < 1:
             raise ValueError("max_response_bytes must be at least one")
+        if max_concurrent_handlers < 1 or max_concurrent_handlers > 4096:
+            raise ValueError("max_concurrent_handlers must be between 1 and 4096")
+
+        self.max_concurrent_handlers = max_concurrent_handlers
+        self._message_handlers: list[dict[str, Any]] = []
+        self._edited_message_handlers: list[dict[str, Any]] = []
+        self._startup_handlers: list[Any] = []
+        self._shutdown_handlers: list[Any] = []
+        self._error_handlers: list[Any] = []
+        self._running = False
 
         self._client = NativeClient(
             token=token,
@@ -182,6 +197,142 @@ class Webot:
             "unbanChatMember", chat_id=chat_id, user_id=user_id, **params
         )
 
+    def on_message(self, filters: Any = None, commands: Any = None):
+        """Register a NewMessage handler. Supports commands and composable callables."""
+        normalized = None if commands is None else (
+            {commands} if isinstance(commands, str) else set(commands)
+        )
+        if filters is not None and not callable(filters):
+            raise TypeError("filters must be a callable predicate")
+        def decorator(function):
+            self._message_handlers.append({
+                "function": function, "filters": filters, "commands": normalized
+            })
+            return function
+        return decorator
+
+    def on_edited_message(self, filters: Any = None, commands: Any = None):
+        """Register an UpdatedMessage handler."""
+        normalized = None if commands is None else (
+            {commands} if isinstance(commands, str) else set(commands)
+        )
+        if filters is not None and not callable(filters):
+            raise TypeError("filters must be a callable predicate")
+        def decorator(function):
+            self._edited_message_handlers.append({
+                "function": function, "filters": filters, "commands": normalized
+            })
+            return function
+        return decorator
+
+    def on_startup(self):
+        def decorator(function):
+            self._startup_handlers.append(function)
+            return function
+        return decorator
+
+    def on_shutdown(self):
+        def decorator(function):
+            self._shutdown_handlers.append(function)
+            return function
+        return decorator
+
+    def on_error(self):
+        def decorator(function):
+            self._error_handlers.append(function)
+            return function
+        return decorator
+
+    async def _invoke(self, function, *args):
+        result = function(*args)
+        if inspect.isawaitable(result):
+            return await result
+        return result
+
+    async def _dispatch_update(self, update: dict[str, Any]) -> None:
+        update_type = update.get("type")
+        if update_type == "NewMessage":
+            message = Message(self, update)
+            handlers = self._message_handlers
+        elif update_type == "UpdatedMessage":
+            message = Message(self, update)
+            handlers = self._edited_message_handlers
+        else:
+            return
+
+        for entry in tuple(handlers):
+            if entry["commands"] is not None:
+                if not message.text.startswith("/"):
+                    continue
+                command = message.text[1:].split(maxsplit=1)[0].split("@", 1)[0]
+                if command not in entry["commands"]:
+                    continue
+                message.args = message.text.split()[1:]
+            predicate = entry["filters"]
+            if predicate is not None and not predicate(message):
+                continue
+            try:
+                await self._invoke(entry["function"], self, message)
+            except Exception as exc:
+                if not self._error_handlers:
+                    raise
+                for error_handler in tuple(self._error_handlers):
+                    await self._invoke(error_handler, self, exc)
+
+    async def start(self, *, poll_interval: float = 1.0, update_limit: int = 100) -> None:
+        """Run bounded polling until stop() is called."""
+        if not math.isfinite(poll_interval) or poll_interval <= 0:
+            raise ValueError("poll_interval must be a finite number greater than zero")
+        if not 1 <= update_limit <= 100:
+            raise ValueError("update_limit must be between 1 and 100")
+        if self._running:
+            raise RuntimeError("This Webot instance is already running")
+        self._running = True
+        try:
+            for handler in tuple(self._startup_handlers):
+                await self._invoke(handler, self)
+            semaphore = asyncio.Semaphore(self.max_concurrent_handlers)
+            while self._running:
+                response = await self.get_updates(limit=update_limit)
+                data = response.get("data", response)
+                updates = data.get("updates", []) if isinstance(data, dict) else []
+                if not isinstance(updates, list):
+                    raise ProtocolError("getUpdates returned a non-list 'updates' field")
+                async def dispatch_bounded(update):
+                    async with semaphore:
+                        await self._dispatch_update(update)
+                if updates:
+                    await asyncio.gather(*(dispatch_bounded(item) for item in updates))
+                    next_offset = data.get("next_offset_id")
+                    if next_offset is not None:
+                        self._offset_id = str(next_offset)
+                else:
+                    await asyncio.sleep(poll_interval)
+        finally:
+            self._running = False
+            for handler in tuple(self._shutdown_handlers):
+                await self._invoke(handler, self)
+
+    async def stop(self) -> None:
+        """Request a graceful stop after the current update batch finishes."""
+        self._running = False
+
+    def run(self, *, poll_interval: float = 1.0, update_limit: int = 100):
+        """Start polling; return a Task inside asyncio or block outside it."""
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return asyncio.run(self.start(
+                poll_interval=poll_interval, update_limit=update_limit
+            ))
+        return loop.create_task(self.start(
+            poll_interval=poll_interval, update_limit=update_limit
+        ))
+
+    @property
+    def is_running(self) -> bool:
+        return self._running
+
     @property
     def available_request_slots(self) -> int:
         """Number of immediately available native request slots."""
@@ -195,5 +346,5 @@ Bot = Webot
 __all__ = [
     "APIError", "Bot", "CapacityError", "HTTPError", "NativeClient",
     "ProtocolError", "ResponseLimitError", "Robot", "TransportError",
-    "Webot", "WebukaError", "__version__", "version",
+    "Message", "Webot", "WebukaError", "__version__", "filters", "version",
 ]
