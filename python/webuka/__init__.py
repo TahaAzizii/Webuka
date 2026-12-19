@@ -107,6 +107,12 @@ class Webot:
         ):
             if isinstance(value, bool) or not isinstance(value, int) or value < 1:
                 raise ValueError(f"{name} must be a positive integer")
+        if max_concurrent_requests > 1024:
+            raise ValueError("max_concurrent_requests must not exceed 1024")
+        if max_response_bytes > 1024 * 1024 * 1024:
+            raise ValueError("max_response_bytes must not exceed 1 GiB")
+        if max_upload_bytes > 1024 * 1024 * 1024:
+            raise ValueError("max_upload_bytes must not exceed 1 GiB")
         max_requests_per_second = _finite_number(
             max_requests_per_second, "max_requests_per_second"
         )
@@ -139,7 +145,13 @@ class Webot:
         self.conversations = ConversationManager(self)
         self.plugins = PluginManager(self)
         if state_store is not None and state_db is not None:
-            raise ValueError('pass either state_store or state_db, not both')
+            raise ValueError("pass either state_store or state_db, not both")
+        if state_db is not None and (
+            not isinstance(state_db, str) or not state_db.strip()
+        ):
+            raise ValueError("state_db must be None or a non-empty path string")
+        if not isinstance(persist_offset, bool):
+            raise TypeError("persist_offset must be a boolean")
         self.state = (
             state_store
             if state_store is not None
@@ -153,12 +165,12 @@ class Webot:
         self._created_at = time.monotonic()
         self._started_at: float | None = None
         self._ready_event = asyncio.Event()
-        self._background_tasks: set[asyncio.Task] = set()
+        self._background_tasks: set[asyncio.Future[Any]] = set()
         self._native_offset = NativePollingOffset()
         if not isinstance(offset_key, str) or not offset_key.strip():
             raise ValueError("offset_key must be a non-empty string")
-        self.persist_offset = bool(persist_offset)
-        self.offset_key = offset_key
+        self.persist_offset = persist_offset
+        self.offset_key = offset_key.strip()
 
         self.api = _APIProxy(self)
         self._client = NativeClient(
