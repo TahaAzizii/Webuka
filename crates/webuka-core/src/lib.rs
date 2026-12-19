@@ -516,7 +516,6 @@ impl NativeClient {
     }
 }
 
-
 /// Bounded, thread-safe ingress buffer for the native update dispatcher.
 ///
 /// Python remains the public API layer; this primitive owns queue capacity,
@@ -540,7 +539,9 @@ impl NativeUpdateQueue {
         }
         Ok(Self {
             capacity,
-            items: std::sync::Mutex::new(std::collections::VecDeque::with_capacity(capacity.min(4096))),
+            items: std::sync::Mutex::new(std::collections::VecDeque::with_capacity(
+                capacity.min(4096),
+            )),
             closed: std::sync::atomic::AtomicBool::new(false),
         })
     }
@@ -553,9 +554,10 @@ impl NativeUpdateQueue {
         let value: Value = pythonize::depythonize(update).map_err(|err| {
             PyValueError::new_err(format!("update must be JSON-compatible: {err}"))
         })?;
-        let mut items = self.items.lock().map_err(|_| {
-            PyRuntimeError::new_err("native update queue lock was poisoned")
-        })?;
+        let mut items = self
+            .items
+            .lock()
+            .map_err(|_| PyRuntimeError::new_err("native update queue lock was poisoned"))?;
         if self.closed.load(Ordering::Acquire) || items.len() >= self.capacity {
             return Ok(false);
         }
@@ -578,9 +580,10 @@ impl NativeUpdateQueue {
             }
             batch.push(value);
         }
-        let mut items = self.items.lock().map_err(|_| {
-            PyRuntimeError::new_err("native update queue lock was poisoned")
-        })?;
+        let mut items = self
+            .items
+            .lock()
+            .map_err(|_| PyRuntimeError::new_err("native update queue lock was poisoned"))?;
         if self.closed.load(Ordering::Acquire)
             || batch.len() > self.capacity.saturating_sub(items.len())
         {
@@ -592,22 +595,32 @@ impl NativeUpdateQueue {
 
     /// Remove the oldest update, or return None when currently empty.
     fn try_pop<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyAny>>> {
-        let value = self.items.lock().map_err(|_| {
-            PyRuntimeError::new_err("native update queue lock was poisoned")
-        })?.pop_front();
-        value.map(|item| {
-            pythonize::pythonize(py, &item)
-                .map_err(|err| PyRuntimeError::new_err(format!("Could not decode queued update: {err}")))
-        }).transpose()
+        let value = self
+            .items
+            .lock()
+            .map_err(|_| PyRuntimeError::new_err("native update queue lock was poisoned"))?
+            .pop_front();
+        value
+            .map(|item| {
+                pythonize::pythonize(py, &item).map_err(|err| {
+                    PyRuntimeError::new_err(format!("Could not decode queued update: {err}"))
+                })
+            })
+            .transpose()
     }
 
     /// Drain up to max_items updates in FIFO order in one Python boundary crossing.
     #[pyo3(signature = (max_items = None))]
-    fn drain<'py>(&self, py: Python<'py>, max_items: Option<usize>) -> PyResult<Bound<'py, PyList>> {
+    fn drain<'py>(
+        &self,
+        py: Python<'py>,
+        max_items: Option<usize>,
+    ) -> PyResult<Bound<'py, PyList>> {
         let values = {
-            let mut items = self.items.lock().map_err(|_| {
-                PyRuntimeError::new_err("native update queue lock was poisoned")
-            })?;
+            let mut items = self
+                .items
+                .lock()
+                .map_err(|_| PyRuntimeError::new_err("native update queue lock was poisoned"))?;
             let count = max_items.unwrap_or(items.len()).min(items.len());
             items.drain(..count).collect::<Vec<_>>()
         };
@@ -624,25 +637,30 @@ impl NativeUpdateQueue {
     /// Drain updates grouped by chat in first-seen order, preserving FIFO within each group.
     fn drain_grouped<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
         let values = {
-            let mut items = self.items.lock().map_err(|_| {
-                PyRuntimeError::new_err("native update queue lock was poisoned")
-            })?;
+            let mut items = self
+                .items
+                .lock()
+                .map_err(|_| PyRuntimeError::new_err("native update queue lock was poisoned"))?;
             items.drain(..).collect::<Vec<_>>()
         };
 
         let mut group_positions = std::collections::HashMap::<String, usize>::new();
         let mut groups = Vec::<Vec<Value>>::new();
         for (index, update) in values.into_iter().enumerate() {
-            let chat_id = update.get("chat_id")
+            let chat_id = update
+                .get("chat_id")
                 .or_else(|| update.get("inline_message").and_then(|v| v.get("chat_id")))
                 .or_else(|| update.get("new_message").and_then(|v| v.get("chat_id")))
                 .or_else(|| update.get("updated_message").and_then(|v| v.get("chat_id")))
                 .and_then(|value| {
-                    value.as_str().map(str::to_owned)
+                    value
+                        .as_str()
+                        .map(str::to_owned)
                         .or_else(|| value.as_i64().map(|id| id.to_string()))
                         .or_else(|| value.as_u64().map(|id| id.to_string()))
                 });
-            let key = chat_id.map(|id| format!("chat:{id}"))
+            let key = chat_id
+                .map(|id| format!("chat:{id}"))
                 .unwrap_or_else(|| format!("update:{index}"));
             let position = *group_positions.entry(key).or_insert_with(|| {
                 groups.push(Vec::new());
@@ -676,16 +694,20 @@ impl NativeUpdateQueue {
     }
 
     fn __len__(&self) -> PyResult<usize> {
-        Ok(self.items.lock().map_err(|_| {
-            PyRuntimeError::new_err("native update queue lock was poisoned")
-        })?.len())
+        Ok(self
+            .items
+            .lock()
+            .map_err(|_| PyRuntimeError::new_err("native update queue lock was poisoned"))?
+            .len())
     }
 
     #[getter]
     fn remaining_capacity(&self) -> PyResult<usize> {
-        let len = self.items.lock().map_err(|_| {
-            PyRuntimeError::new_err("native update queue lock was poisoned")
-        })?.len();
+        let len = self
+            .items
+            .lock()
+            .map_err(|_| PyRuntimeError::new_err("native update queue lock was poisoned"))?
+            .len();
         Ok(self.capacity.saturating_sub(len))
     }
 }
@@ -779,14 +801,24 @@ fn evaluate_message_filter(
                 .map(|value| value.split('@').next().unwrap_or(value));
             match command {
                 Some(command) if values.is_empty() => true,
-                Some(command) => values.iter().any(|value| value.trim_start_matches('/') == command),
+                Some(command) => values
+                    .iter()
+                    .any(|value| value.trim_start_matches('/') == command),
                 None => false,
             }
         }
         "contains" => {
-            let haystack = if case_sensitive { text.clone() } else { text.to_lowercase() };
+            let haystack = if case_sensitive {
+                text.clone()
+            } else {
+                text.to_lowercase()
+            };
             values.first().is_some_and(|needle| {
-                let needle = if case_sensitive { needle.clone() } else { needle.to_lowercase() };
+                let needle = if case_sensitive {
+                    needle.clone()
+                } else {
+                    needle.to_lowercase()
+                };
                 haystack.contains(&needle)
             })
         }
@@ -804,7 +836,11 @@ fn evaluate_message_filter(
         "is_location" => message_bool_field(message, "is_location"),
         "is_reply" => message_bool_field(message, "is_reply"),
         "is_forwarded" => message_bool_field(message, "is_forwarded"),
-        _ => return Err(PyValueError::new_err(format!("unsupported native message filter '{kind}'"))),
+        _ => {
+            return Err(PyValueError::new_err(format!(
+                "unsupported native message filter '{kind}'"
+            )))
+        }
     };
     Ok(result)
 }
@@ -815,9 +851,8 @@ fn match_handler_indices(
     update: &Bound<'_, PyDict>,
     handlers: &Bound<'_, PyList>,
 ) -> PyResult<Vec<usize>> {
-    let update_value: Value = pythonize::depythonize(update).map_err(|err| {
-        PyValueError::new_err(format!("update must be JSON-compatible: {err}"))
-    })?;
+    let update_value: Value = pythonize::depythonize(update)
+        .map_err(|err| PyValueError::new_err(format!("update must be JSON-compatible: {err}")))?;
     let registrations: Vec<Value> = pythonize::depythonize(handlers).map_err(|err| {
         PyValueError::new_err(format!("handler metadata must be JSON-compatible: {err}"))
     })?;
@@ -838,15 +873,12 @@ fn match_handler_indices(
         .and_then(|value| value.split_whitespace().next())
         .map(|value| value.split('@').next().unwrap_or(value));
 
-    let button_id = inline
-        .get("button_id")
-        .and_then(Value::as_str)
-        .or_else(|| {
-            inline
-                .get("aux_data")
-                .and_then(|value| value.get("button_id"))
-                .and_then(Value::as_str)
-        });
+    let button_id = inline.get("button_id").and_then(Value::as_str).or_else(|| {
+        inline
+            .get("aux_data")
+            .and_then(|value| value.get("button_id"))
+            .and_then(Value::as_str)
+    });
 
     let mut matched = Vec::new();
     for (index, registration) in registrations.iter().enumerate() {
@@ -948,11 +980,7 @@ impl NativeHandlerTable {
     }
 
     /// Match an update against the validated registration table.
-    fn match_indices(
-        &self,
-        py: Python<'_>,
-        update: &Bound<'_, PyDict>,
-    ) -> PyResult<Vec<usize>> {
+    fn match_indices(&self, py: Python<'_>, update: &Bound<'_, PyDict>) -> PyResult<Vec<usize>> {
         match_handler_indices(update, &self.registrations.bind(py))
     }
 
@@ -968,7 +996,9 @@ fn parse_poll_response<'py>(
     response: &Bound<'py, PyAny>,
 ) -> PyResult<(Bound<'py, PyList>, Option<String>)> {
     let value: Value = pythonize::depythonize(response).map_err(|err| {
-        PyValueError::new_err(format!("getUpdates response must be JSON-compatible: {err}"))
+        PyValueError::new_err(format!(
+            "getUpdates response must be JSON-compatible: {err}"
+        ))
     })?;
     let root = value
         .as_object()
@@ -1016,11 +1046,7 @@ struct NativePollScheduler {
 impl NativePollScheduler {
     #[new]
     #[pyo3(signature = (poll_interval = 1.0, retry_initial_delay = 0.5, retry_max_delay = 30.0))]
-    fn new(
-        poll_interval: f64,
-        retry_initial_delay: f64,
-        retry_max_delay: f64,
-    ) -> PyResult<Self> {
+    fn new(poll_interval: f64, retry_initial_delay: f64, retry_max_delay: f64) -> PyResult<Self> {
         if !poll_interval.is_finite() || poll_interval <= 0.0 {
             return Err(PyValueError::new_err(
                 "poll_interval must be finite and greater than zero",
@@ -1165,21 +1191,27 @@ impl NativeMiddlewareTable {
                 .ok_or_else(|| PyValueError::new_err("middleware registration requires phase"))?
                 .extract()?;
             if !matches!(phase.as_str(), "before" | "after" | "error") {
-                return Err(PyValueError::new_err("middleware phase must be before, after, or error"));
+                return Err(PyValueError::new_err(
+                    "middleware phase must be before, after, or error",
+                ));
             }
             let priority: u8 = registration
                 .get_item("priority")?
                 .ok_or_else(|| PyValueError::new_err("middleware registration requires priority"))?
                 .extract()?;
             if priority > 4 {
-                return Err(PyValueError::new_err("middleware priority must be between 0 and 4"));
+                return Err(PyValueError::new_err(
+                    "middleware priority must be between 0 and 4",
+                ));
             }
             let sequence: u64 = registration
                 .get_item("sequence")?
                 .ok_or_else(|| PyValueError::new_err("middleware registration requires sequence"))?
                 .extract()?;
             if sequence == 0 {
-                return Err(PyValueError::new_err("middleware sequence must be greater than zero"));
+                return Err(PyValueError::new_err(
+                    "middleware sequence must be greater than zero",
+                ));
             }
             match phase.as_str() {
                 "before" => before.push((index, priority, sequence)),
@@ -1190,7 +1222,8 @@ impl NativeMiddlewareTable {
             entries.push((phase, priority, sequence));
         }
         let sort_indices = |items: &mut Vec<(usize, u8, u64)>| {
-            items.sort_unstable_by_key(|(index, priority, sequence)| (*priority, *sequence, *index));
+            items
+                .sort_unstable_by_key(|(index, priority, sequence)| (*priority, *sequence, *index));
         };
         sort_indices(&mut before);
         sort_indices(&mut after);
@@ -1209,7 +1242,9 @@ impl NativeMiddlewareTable {
             "before" => Ok(self.before.clone()),
             "after" => Ok(self.after.clone()),
             "error" => Ok(self.error.clone()),
-            _ => Err(PyValueError::new_err("middleware phase must be before, after, or error")),
+            _ => Err(PyValueError::new_err(
+                "middleware phase must be before, after, or error",
+            )),
         }
     }
 
@@ -1217,7 +1252,6 @@ impl NativeMiddlewareTable {
         self.entries.len()
     }
 }
-
 
 #[derive(Clone)]
 struct ConversationEntry {
@@ -1244,23 +1278,32 @@ struct NativeConversationRegistry {
 
 impl NativeConversationRegistry {
     fn compact_deadlines(state: &mut ConversationState) {
-        let active = state.by_id.values().filter(|entry| entry.deadline.is_some()).count();
+        let active = state
+            .by_id
+            .values()
+            .filter(|entry| entry.deadline.is_some())
+            .count();
         let threshold = active.saturating_mul(4).saturating_add(64);
         if state.deadlines.len() > threshold {
-            state.deadlines = state.by_id.iter().filter_map(|(id, entry)| {
-                entry.deadline.map(|deadline| Reverse((deadline, *id)))
-            }).collect();
+            state.deadlines = state
+                .by_id
+                .iter()
+                .filter_map(|(id, entry)| entry.deadline.map(|deadline| Reverse((deadline, *id))))
+                .collect();
         }
     }
 
     fn deadline_from_seconds(seconds: f64) -> PyResult<Instant> {
         if !seconds.is_finite() || seconds <= 0.0 {
-            return Err(PyValueError::new_err("timeout_seconds must be finite and greater than zero"));
+            return Err(PyValueError::new_err(
+                "timeout_seconds must be finite and greater than zero",
+            ));
         }
         let duration = Duration::try_from_secs_f64(seconds)
             .map_err(|_| PyValueError::new_err("timeout_seconds is outside the supported range"))?;
-        Instant::now().checked_add(duration)
-            .ok_or_else(|| PyValueError::new_err("timeout_seconds exceeds the supported deadline range"))
+        Instant::now().checked_add(duration).ok_or_else(|| {
+            PyValueError::new_err("timeout_seconds exceeds the supported deadline range")
+        })
     }
 
     fn remove_many_locked(state: &mut ConversationState, waiter_ids: &[u64]) {
@@ -1307,7 +1350,11 @@ impl NativeConversationRegistry {
         let Some(entry) = state.by_id.remove(&waiter_id) else {
             return false;
         };
-        let key = (entry.chat_id.clone(), entry.user_id.clone(), entry.kind.clone());
+        let key = (
+            entry.chat_id.clone(),
+            entry.user_id.clone(),
+            entry.kind.clone(),
+        );
         let remove_key = if let Some(ids) = state.by_key.get_mut(&key) {
             if let Some(position) = ids.iter().position(|id| *id == waiter_id) {
                 ids.remove(position);
@@ -1340,7 +1387,9 @@ impl NativeConversationRegistry {
     #[pyo3(signature = (capacity = 1024))]
     fn new(capacity: usize) -> PyResult<Self> {
         if capacity == 0 || capacity > 1_000_000 {
-            return Err(PyValueError::new_err("capacity must be between 1 and 1,000,000"));
+            return Err(PyValueError::new_err(
+                "capacity must be between 1 and 1,000,000",
+            ));
         }
         Ok(Self {
             capacity,
@@ -1361,41 +1410,57 @@ impl NativeConversationRegistry {
             return Err(PyValueError::new_err("chat_id must not be empty"));
         }
         if !matches!(kind.as_str(), "message" | "callback") {
-            return Err(PyValueError::new_err("conversation kind must be message or callback"));
+            return Err(PyValueError::new_err(
+                "conversation kind must be message or callback",
+            ));
         }
-        let deadline = timeout_seconds.map(Self::deadline_from_seconds).transpose()?;
-        let mut state = self.state.lock().map_err(|_| {
-            PyRuntimeError::new_err("conversation registry lock is poisoned")
-        })?;
+        let deadline = timeout_seconds
+            .map(Self::deadline_from_seconds)
+            .transpose()?;
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| PyRuntimeError::new_err("conversation registry lock is poisoned"))?;
         if state.by_id.len() >= self.capacity {
             return Err(PyRuntimeError::new_err(format!(
                 "Conversation capacity reached ({} pending); complete existing conversations or increase max_pending",
                 self.capacity
             )));
         }
-        let id = self.next_id.fetch_update(
-            Ordering::Relaxed,
-            Ordering::Relaxed,
-            |current| current.checked_add(1),
-        ).map_err(|_| PyRuntimeError::new_err("conversation waiter identifier space exhausted"))?;
+        let id = self
+            .next_id
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+                current.checked_add(1)
+            })
+            .map_err(|_| {
+                PyRuntimeError::new_err("conversation waiter identifier space exhausted")
+            })?;
         let key = (chat_id.clone(), user_id.clone(), kind.clone());
         state.by_key.entry(key).or_default().push(id);
         state.by_chat.entry(chat_id.clone()).or_default().push(id);
         if let Some(deadline) = deadline {
             state.deadlines.push(Reverse((deadline, id)));
         }
-        state.by_id.insert(id, ConversationEntry {
-            chat_id, user_id, kind,
-            deadline,
-        });
+        state.by_id.insert(
+            id,
+            ConversationEntry {
+                chat_id,
+                user_id,
+                kind,
+                deadline,
+            },
+        );
         Ok(id)
     }
 
     fn set_deadline(&self, waiter_id: u64, timeout_seconds: Option<f64>) -> PyResult<bool> {
-        let deadline = timeout_seconds.map(Self::deadline_from_seconds).transpose()?;
-        let mut state = self.state.lock().map_err(|_| {
-            PyRuntimeError::new_err("conversation registry lock is poisoned")
-        })?;
+        let deadline = timeout_seconds
+            .map(Self::deadline_from_seconds)
+            .transpose()?;
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| PyRuntimeError::new_err("conversation registry lock is poisoned"))?;
         let Some(entry) = state.by_id.get_mut(&waiter_id) else {
             return Ok(false);
         };
@@ -1408,21 +1473,25 @@ impl NativeConversationRegistry {
     }
 
     fn remaining_time(&self, waiter_id: u64) -> PyResult<Option<f64>> {
-        let state = self.state.lock().map_err(|_| {
-            PyRuntimeError::new_err("conversation registry lock is poisoned")
-        })?;
+        let state = self
+            .state
+            .lock()
+            .map_err(|_| PyRuntimeError::new_err("conversation registry lock is poisoned"))?;
         let Some(entry) = state.by_id.get(&waiter_id) else {
             return Ok(None);
         };
         Ok(entry.deadline.map(|deadline| {
-            deadline.saturating_duration_since(Instant::now()).as_secs_f64()
+            deadline
+                .saturating_duration_since(Instant::now())
+                .as_secs_f64()
         }))
     }
 
     fn expire_due(&self) -> PyResult<Vec<u64>> {
-        let mut state = self.state.lock().map_err(|_| {
-            PyRuntimeError::new_err("conversation registry lock is poisoned")
-        })?;
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| PyRuntimeError::new_err("conversation registry lock is poisoned"))?;
         let now = Instant::now();
         let mut expired = Vec::new();
         while let Some(Reverse((deadline, waiter_id))) = state.deadlines.peek().copied() {
@@ -1430,7 +1499,9 @@ impl NativeConversationRegistry {
                 break;
             }
             state.deadlines.pop();
-            let is_current_deadline = state.by_id.get(&waiter_id)
+            let is_current_deadline = state
+                .by_id
+                .get(&waiter_id)
                 .is_some_and(|entry| entry.deadline == Some(deadline));
             if is_current_deadline {
                 expired.push(waiter_id);
@@ -1442,33 +1513,39 @@ impl NativeConversationRegistry {
     }
 
     fn remove(&self, waiter_id: u64) -> PyResult<bool> {
-        let mut state = self.state.lock().map_err(|_| {
-            PyRuntimeError::new_err("conversation registry lock is poisoned")
-        })?;
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| PyRuntimeError::new_err("conversation registry lock is poisoned"))?;
         let removed = Self::remove_locked(&mut state, waiter_id);
         Self::compact_deadlines(&mut state);
         Ok(removed)
     }
 
     fn remove_chat(&self, chat_id: &str, user_id: Option<&str>) -> PyResult<Vec<u64>> {
-        let mut state = self.state.lock().map_err(|_| {
-            PyRuntimeError::new_err("conversation registry lock is poisoned")
-        })?;
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| PyRuntimeError::new_err("conversation registry lock is poisoned"))?;
         let ids = state.by_chat.get(chat_id).cloned().unwrap_or_default();
-        let removed: Vec<u64> = ids.into_iter().filter(|id| {
-            state.by_id.get(id).is_some_and(|entry| {
-                user_id.map_or(true, |user| entry.user_id.as_deref() == Some(user))
+        let removed: Vec<u64> = ids
+            .into_iter()
+            .filter(|id| {
+                state.by_id.get(id).is_some_and(|entry| {
+                    user_id.map_or(true, |user| entry.user_id.as_deref() == Some(user))
+                })
             })
-        }).collect();
+            .collect();
         Self::remove_many_locked(&mut state, &removed);
         Self::compact_deadlines(&mut state);
         Ok(removed)
     }
 
     fn clear(&self) -> PyResult<Vec<u64>> {
-        let mut state = self.state.lock().map_err(|_| {
-            PyRuntimeError::new_err("conversation registry lock is poisoned")
-        })?;
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| PyRuntimeError::new_err("conversation registry lock is poisoned"))?;
         let ids = state.by_id.keys().copied().collect();
         state.by_id.clear();
         state.by_key.clear();
@@ -1478,37 +1555,54 @@ impl NativeConversationRegistry {
     }
 
     fn candidates(&self, chat_id: &str, user_id: Option<&str>, kind: &str) -> PyResult<Vec<u64>> {
-        let state = self.state.lock().map_err(|_| {
-            PyRuntimeError::new_err("conversation registry lock is poisoned")
-        })?;
+        let state = self
+            .state
+            .lock()
+            .map_err(|_| PyRuntimeError::new_err("conversation registry lock is poisoned"))?;
         let mut result = Vec::new();
         // Use one monotonic timestamp for the whole lookup. Besides avoiding a
         // clock read for every waiter, this gives the candidate set a coherent
         // expiry boundary when a deadline passes during a large scan.
         let now = Instant::now();
         if let Some(user_id) = user_id {
-            if let Some(ids) = state.by_key.get(&(chat_id.to_owned(), Some(user_id.to_owned()), kind.to_owned())) {
-                result.extend(ids.iter().filter(|id| {
-                    state.by_id.get(id).is_some_and(|entry| {
-                        entry.deadline.is_none_or(|deadline| deadline > now)
-                    })
-                }).copied());
+            if let Some(ids) = state.by_key.get(&(
+                chat_id.to_owned(),
+                Some(user_id.to_owned()),
+                kind.to_owned(),
+            )) {
+                result.extend(
+                    ids.iter()
+                        .filter(|id| {
+                            state.by_id.get(id).is_some_and(|entry| {
+                                entry.deadline.is_none_or(|deadline| deadline > now)
+                            })
+                        })
+                        .copied(),
+                );
             }
         }
-        if let Some(ids) = state.by_key.get(&(chat_id.to_owned(), None, kind.to_owned())) {
-            result.extend(ids.iter().filter(|id| {
-                state.by_id.get(id).is_some_and(|entry| {
-                    entry.deadline.is_none_or(|deadline| deadline > now)
-                })
-            }).copied());
+        if let Some(ids) = state
+            .by_key
+            .get(&(chat_id.to_owned(), None, kind.to_owned()))
+        {
+            result.extend(
+                ids.iter()
+                    .filter(|id| {
+                        state.by_id.get(id).is_some_and(|entry| {
+                            entry.deadline.is_none_or(|deadline| deadline > now)
+                        })
+                    })
+                    .copied(),
+            );
         }
         Ok(result)
     }
 
     fn __len__(&self) -> PyResult<usize> {
-        let state = self.state.lock().map_err(|_| {
-            PyRuntimeError::new_err("conversation registry lock is poisoned")
-        })?;
+        let state = self
+            .state
+            .lock()
+            .map_err(|_| PyRuntimeError::new_err("conversation registry lock is poisoned"))?;
         Ok(state.by_id.len())
     }
 
