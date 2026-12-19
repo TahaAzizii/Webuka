@@ -553,3 +553,15 @@ def test_conversation_timeout_rejects_overflow_and_wrong_types():
             pass
         else:
             raise AssertionError(f"invalid conversation timeout {timeout!r} must be rejected")
+
+
+
+def test_wait_for_message_raises_asyncio_timeout_error_on_python_310():
+    bot = Webot("test-token")
+
+    async def run():
+        with pytest.raises(asyncio.TimeoutError, match="conversation timed out"):
+            await bot.conversations.wait_for_message("chat", timeout=0.01)
+        assert bot.conversations._pending_count == 0
+
+    asyncio.run(run())
