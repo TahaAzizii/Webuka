@@ -703,11 +703,11 @@ class Webot:
         }
 
     async def _bounded_map(self, items, operation, concurrency: int):
+        if isinstance(concurrency, bool) or not isinstance(concurrency, int) or concurrency < 1:
+            raise ValueError("concurrency must be a positive integer")
         values = list(items)
         if not values:
             return []
-        if concurrency < 1:
-            raise ValueError("concurrency must be at least one")
         concurrency = min(concurrency, self.max_concurrent_handlers, self.max_concurrent_requests, len(values))
         results: list[Any] = [None] * len(values)
         iterator = iter(enumerate(values))
@@ -730,10 +730,14 @@ class Webot:
         self, chat_ids: Iterable[str], text: str, *,
         concurrency: int = 5, delay_between: float = 0.0, **options: Any,
     ) -> list[Any]:
-        if not math.isfinite(delay_between) or delay_between < 0:
+        if isinstance(chat_ids, (str, bytes)):
+            raise TypeError("chat_ids must be an iterable of chat ID strings, not a single string")
+        if isinstance(delay_between, bool) or not math.isfinite(delay_between) or delay_between < 0:
             raise ValueError("delay_between must be a finite non-negative number")
         recipients = []
         for chat_id in chat_ids:
+            if not isinstance(chat_id, str) or not chat_id:
+                raise ValueError("every chat_id must be a non-empty string")
             if len(recipients) >= 1000:
                 raise ValueError("send_bulk_message is limited to 1000 recipients per call")
             recipients.append(chat_id)
@@ -744,17 +748,23 @@ class Webot:
         return await self._bounded_map(recipients, send, concurrency)
 
     async def edit_bulk_message(self, chat_id: str, messages: dict[str, str], *, concurrency: int = 5) -> list[Any]:
-        items = list(messages.items())
-        if len(items) > 1000:
+        if not isinstance(messages, dict):
+            raise TypeError("messages must be a dictionary mapping message IDs to text")
+        if len(messages) > 1000:
             raise ValueError("edit_bulk_message is limited to 1000 messages per call")
+        items = list(messages.items())
         async def edit(item):
             message_id, text = item
             return await self.edit_message_text(chat_id, message_id, text)
         return await self._bounded_map(items, edit, concurrency)
 
     async def delete_bulk_message(self, chat_id: str, message_ids: Iterable[str], *, concurrency: int = 5) -> list[Any]:
+        if isinstance(message_ids, (str, bytes)):
+            raise TypeError("message_ids must be an iterable of message ID strings, not a single string")
         ids = []
         for message_id in message_ids:
+            if not isinstance(message_id, str) or not message_id:
+                raise ValueError("every message_id must be a non-empty string")
             if len(ids) >= 1000:
                 raise ValueError("delete_bulk_message is limited to 1000 messages per call")
             ids.append(message_id)
