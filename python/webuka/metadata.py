@@ -56,7 +56,7 @@ class MessageMetadataBuilder:
         link_url: str | None = None,
         mention_text_user_id: str | None = None,
     ) -> "MessageMetadataBuilder":
-        if metadata_type not in _METADATA_TYPES:
+        if not isinstance(metadata_type, str) or metadata_type not in _METADATA_TYPES:
             raise ValueError(f"unsupported metadata type: {metadata_type!r}")
         if isinstance(start, bool) or not isinstance(start, int):
             raise TypeError("start must be an integer Python string index")
