@@ -514,6 +514,89 @@ impl NativeClient {
     }
 }
 
+
+/// Bounded, thread-safe ingress buffer for the native update dispatcher.
+///
+/// Python remains the public API layer; this primitive owns queue capacity,
+/// FIFO ordering and close semantics without running handler code under the GIL.
+#[pyclass]
+struct NativeUpdateQueue {
+    capacity: usize,
+    items: std::sync::Mutex<std::collections::VecDeque<Value>>,
+    closed: std::sync::atomic::AtomicBool,
+}
+
+#[pymethods]
+impl NativeUpdateQueue {
+    #[new]
+    #[pyo3(signature = (capacity = 1024))]
+    fn new(capacity: usize) -> PyResult<Self> {
+        if capacity == 0 || capacity > 1_000_000 {
+            return Err(PyValueError::new_err(
+                "capacity must be between 1 and 1,000,000",
+            ));
+        }
+        Ok(Self {
+            capacity,
+            items: std::sync::Mutex::new(std::collections::VecDeque::with_capacity(capacity.min(4096))),
+            closed: std::sync::atomic::AtomicBool::new(false),
+        })
+    }
+
+    /// Enqueue one JSON-compatible update. Returns false if full or closed.
+    fn try_push(&self, update: &Bound<'_, PyDict>) -> PyResult<bool> {
+        if self.closed.load(Ordering::Acquire) {
+            return Ok(false);
+        }
+        let value: Value = pythonize::depythonize(update).map_err(|err| {
+            PyValueError::new_err(format!("update must be JSON-compatible: {err}"))
+        })?;
+        let mut items = self.items.lock().map_err(|_| {
+            PyRuntimeError::new_err("native update queue lock was poisoned")
+        })?;
+        if self.closed.load(Ordering::Acquire) || items.len() >= self.capacity {
+            return Ok(false);
+        }
+        items.push_back(value);
+        Ok(true)
+    }
+
+    /// Remove the oldest update, or return None when currently empty.
+    fn try_pop<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyAny>>> {
+        let value = self.items.lock().map_err(|_| {
+            PyRuntimeError::new_err("native update queue lock was poisoned")
+        })?.pop_front();
+        value.map(|item| {
+            pythonize::pythonize(py, &item)
+                .map_err(|err| PyRuntimeError::new_err(format!("Could not decode queued update: {err}")))
+        }).transpose()
+    }
+
+    /// Stop accepting new updates. Already queued updates remain readable.
+    fn close(&self) {
+        self.closed.store(true, Ordering::Release);
+    }
+
+    #[getter]
+    fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::Acquire)
+    }
+
+    fn __len__(&self) -> PyResult<usize> {
+        Ok(self.items.lock().map_err(|_| {
+            PyRuntimeError::new_err("native update queue lock was poisoned")
+        })?.len())
+    }
+
+    #[getter]
+    fn remaining_capacity(&self) -> PyResult<usize> {
+        let len = self.items.lock().map_err(|_| {
+            PyRuntimeError::new_err("native update queue lock was poisoned")
+        })?.len();
+        Ok(self.capacity.saturating_sub(len))
+    }
+}
+
 #[pyfunction]
 fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")
@@ -522,6 +605,7 @@ fn version() -> &'static str {
 #[pymodule]
 fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<NativeClient>()?;
+    module.add_class::<NativeUpdateQueue>()?;
     module.add_function(wrap_pyfunction!(version, module)?)?;
     Ok(())
 }
