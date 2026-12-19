@@ -24,8 +24,8 @@ class ConversationManager:
     __slots__ = ("bot", "_waiters", "_max_pending", "_pending_count")
 
     def __init__(self, bot: Any, *, max_pending: int = 1024) -> None:
-        if max_pending < 1:
-            raise ValueError("max_pending must be at least one")
+        if isinstance(max_pending, bool) or not isinstance(max_pending, int) or max_pending < 1:
+            raise ValueError("max_pending must be a positive integer")
         self.bot = bot
         self._waiters: dict[tuple[str, str | None], list[_Waiter]] = {}
         self._max_pending = max_pending
