@@ -32,6 +32,42 @@ The native transport rejects new calls immediately when all request slots are oc
 
 ## Current Python API
 
+Async-first syntax:
+
+```python
+import asyncio
+from webuka import Webot, filters
+
+bot = Webot("YOUR_TOKEN")
+
+@bot.on_message(commands=["start"])
+async def start_handler(bot, message):
+    await message.reply("Hello from Webuka!")
+
+@bot.on_message(filters=filters.is_text)
+async def text_handler(bot, message):
+    await message.reply(f"You said: {message.text}")
+
+asyncio.run(bot.start())
+```
+
+Blocking syntax:
+
+```python
+from webuka import Bot
+
+bot = Bot("YOUR_TOKEN")
+
+@bot.on_message(commands=["start"])
+def start_handler(bot, message):
+    message.reply("Hello from Webuka!")
+
+bot.run()
+```
+
+The blocking `Bot` facade runs synchronous handlers in a bounded worker pool. Use `Webot` in applications that already use asyncio.
+
+
 `Webot` is the canonical client name. `Robot` and `Bot` remain compatibility aliases.
 
 ```python
