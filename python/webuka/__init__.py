@@ -13,7 +13,7 @@ import mimetypes
 import time
 from typing import Any, Iterable
 
-from ._native import NativeClient, NativeRetryPolicy, NativeUpdateQueue, match_handler_indices, version
+from ._native import NativeClient, NativePollingOffset, NativeRetryPolicy, NativeUpdateQueue, match_handler_indices, version
 from .models import InlineMessage, JoinResult, Message
 from .keyboards import ChatKeypadBuilder, InlineBuilder
 from .router import Router
@@ -143,7 +143,7 @@ class Webot:
         self._started_at: float | None = None
         self._ready_event = asyncio.Event()
         self._background_tasks: set[asyncio.Task] = set()
-        self._offset_id: str | None = None
+        self._native_offset = NativePollingOffset()
         if not isinstance(offset_key, str) or not offset_key.strip():
             raise ValueError("offset_key must be a non-empty string")
         self.persist_offset = bool(persist_offset)
@@ -1165,7 +1165,7 @@ class Webot:
                         raise
                     next_offset = data.get("next_offset_id")
                     if next_offset is not None:
-                        self._offset_id = str(next_offset)
+                        self._native_offset.advance(str(next_offset))
                         if self.persist_offset:
                             await self.save_offset_id()
                 else:
@@ -1227,6 +1227,15 @@ class Webot:
     @property
     def is_running(self) -> bool:
         return self._running
+
+    @property
+    def _offset_id(self) -> str | None:
+        """Compatibility view of the Rust-owned polling offset."""
+        return self._native_offset.get()
+
+    @_offset_id.setter
+    def _offset_id(self, value: str | None) -> None:
+        self._native_offset.set(value)
 
     @property
     def available_request_slots(self) -> int:
