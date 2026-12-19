@@ -36,6 +36,7 @@ class MessageMetadataBuilder:
     def __init__(self, text: str) -> None:
         if not isinstance(text, str):
             raise TypeError("text must be a string")
+        self._utf16_length(text)
         self._text = text
         self._parts: list[dict[str, Any]] = []
 
