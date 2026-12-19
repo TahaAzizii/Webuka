@@ -60,7 +60,7 @@ def test_sync_scheduled_message_returns_result_and_runs_once(monkeypatch):
     calls = []
     monkeypatch.setattr(Bot, "send_message", lambda self, chat_id, text, **options: calls.append(
         (chat_id, text, options)
-    ) or {"ok": True})
+    ) or {"ok": True}, raising=False)
 
     task = bot.send_scheduled_message("chat", "hello", delay=0.01, disable_notification=True)
     assert task.result(timeout=2) == {"ok": True}
@@ -71,7 +71,7 @@ def test_sync_scheduled_message_returns_result_and_runs_once(monkeypatch):
 def test_sync_scheduled_message_can_be_cancelled(monkeypatch):
     bot = Bot("test-token")
     calls = []
-    monkeypatch.setattr(Bot, "send_message", lambda self, *args, **kwargs: calls.append(args))
+    monkeypatch.setattr(Bot, "send_message", lambda self, *args, **kwargs: calls.append(args), raising=False)
 
     task = bot.send_scheduled_message("chat", "hello", delay=10)
     assert task.cancel()
