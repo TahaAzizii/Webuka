@@ -1118,35 +1118,19 @@ class Webot:
                 # failure cannot leave a partially accepted batch behind.
                 if not update_queue.try_push_many(updates):
                     raise CapacityError("Native update queue capacity reached")
-                # Convert a whole batch in one Rust/Python boundary crossing.
-                updates = update_queue.drain()
+                # Rust drains and partitions by chat in one native operation.
+                # FIFO is retained within each chat; unrelated chats remain concurrent.
+                groups = update_queue.drain_grouped()
 
                 async def dispatch_group(group):
-                    # Preserve FIFO for one chat while keeping unrelated chats concurrent.
                     for update in group:
                         async with semaphore:
                             await self._dispatch_update(update)
 
-                if updates:
-                    groups: dict[tuple[str, str], list[Any]] = {}
-                    for index, update in enumerate(updates):
-                        if isinstance(update, dict):
-                            nested = (
-                                update.get("inline_message")
-                                or update.get("new_message")
-                                or update.get("updated_message")
-                                or {}
-                            )
-                            chat_id = update.get("chat_id") or (
-                                nested.get("chat_id") if isinstance(nested, dict) else None
-                            )
-                            key = ("chat", str(chat_id)) if chat_id is not None else ("update", str(index))
-                        else:
-                            key = ("update", str(index))
-                        groups.setdefault(key, []).append(update)
+                if groups:
                     dispatch_tasks = [
                         asyncio.create_task(dispatch_group(group))
-                        for group in groups.values()
+                        for group in groups
                     ]
                     try:
                         await asyncio.gather(*dispatch_tasks)
