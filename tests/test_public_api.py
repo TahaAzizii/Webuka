@@ -10,34 +10,35 @@ def test_package_exports_native_version():
     assert webuka.version() == webuka.__version__
 
 
-def test_robot_rejects_empty_token():
+def test_webot_rejects_empty_token():
     with pytest.raises(ValueError):
         webuka.Webot("")
 
 
-def test_robot_rejects_invalid_concurrency():
+def test_webot_rejects_invalid_concurrency():
     with pytest.raises(ValueError):
         webuka.Webot("test-token", max_concurrent_requests=0)
 
 
-def test_robot_rejects_invalid_timeout():
+def test_webot_rejects_invalid_timeout():
     with pytest.raises(ValueError):
         webuka.Webot("test-token", timeout=float("inf"))
 
 
-def test_robot_rejects_invalid_rate_limit():
+def test_webot_rejects_invalid_rate_limit():
     with pytest.raises(ValueError):
         webuka.Webot("test-token", max_requests_per_second=-1)
 
 
-def test_robot_rejects_zero_response_limit():
+def test_webot_rejects_zero_response_limit():
     with pytest.raises(ValueError):
         webuka.Webot("test-token", max_response_bytes=0)
 
 
-def test_bot_is_sync_and_robot_aliases_webot():
+def test_webot_is_async_and_robot_name_is_not_exported():
     assert webuka.Bot is not webuka.Webot
-    assert webuka.Robot is webuka.Webot
+    assert webuka.Webot.__name__ == "Webot"
+    assert not hasattr(webuka, "Robot")
 
 
 def test_native_request_capacity_is_configured():
@@ -54,9 +55,8 @@ def test_invalid_api_method_is_rejected_before_network_io():
 
     asyncio.run(run())
 
-def test_webot_is_canonical_and_legacy_names_are_aliases():
-    assert webuka.Robot is webuka.Webot
-    assert webuka.Bot is not webuka.Webot
+def test_public_api_does_not_expose_robot_alias():
+    assert not hasattr(webuka, "Robot")
 
 
 def test_native_errors_are_exposed_as_clear_categories():
@@ -79,7 +79,7 @@ def test_transfer_errors_are_categorized():
     )
 
 
-def test_robot_rejects_timeout_above_one_year():
+def test_webot_rejects_timeout_above_one_year():
     with pytest.raises(ValueError, match="one year"):
         webuka.Webot("test-token", timeout=31_536_001)
 
