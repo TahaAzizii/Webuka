@@ -13,7 +13,7 @@ import mimetypes
 import time
 from typing import Any, Iterable
 
-from ._native import NativeClient, version
+from ._native import NativeClient, NativeUpdateQueue, version
 from .models import InlineMessage, JoinResult, Message
 from .keyboards import ChatKeypadBuilder, InlineBuilder
 from .router import Router
@@ -1051,6 +1051,8 @@ class Webot:
             raise RuntimeError("This Webot instance is already running")
         self._stop_event = asyncio.Event()
         stop_event = self._stop_event
+        # Native bounded FIFO ingress buffer. The public handler API remains Python.
+        update_queue = NativeUpdateQueue(capacity=max(1024, update_limit))
         self._running = True
         self._started_at = time.monotonic()
         retry_delay = retry_initial_delay
@@ -1107,6 +1109,22 @@ class Webot:
                 updates = data.get("updates", []) if isinstance(data, dict) else []
                 if not isinstance(updates, list):
                     raise ProtocolError("getUpdates returned a non-list 'updates' field")
+                # Stage every fetched update through the Rust FIFO queue before dispatch.
+                # This keeps ingress bounded and validates JSON-compatible update objects
+                # at the native boundary while preserving the existing per-chat ordering.
+                for update in updates:
+                    if not isinstance(update, dict):
+                        raise ProtocolError("getUpdates returned an update that is not an object")
+                    if not update_queue.try_push(update):
+                        raise CapacityError("Native update queue capacity reached")
+                native_updates = []
+                while True:
+                    queued_update = update_queue.try_pop()
+                    if queued_update is None:
+                        break
+                    native_updates.append(queued_update)
+                updates = native_updates
+
                 async def dispatch_group(group):
                     # Preserve FIFO for one chat while keeping unrelated chats concurrent.
                     for update in group:
