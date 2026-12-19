@@ -2,6 +2,7 @@ from typing import Any
 
 from ._native import NativeClient
 from .models import Message
+from .sync import Bot as Bot
 from . import filters
 
 class WebukaError(RuntimeError): ...
