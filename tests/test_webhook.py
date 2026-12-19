@@ -62,3 +62,34 @@ def test_webhook_deduplicates_recent_update_ids():
     assert first[0] == 200 and second[0] == 200
     assert b"duplicate" in second[1]
     assert seen == ["same"]
+
+
+
+def test_webhook_rejects_overload_before_reading_second_body():
+    bot = Webot("test-token")
+    async def fake_dispatch(update):
+        return None
+    bot._dispatch_update = fake_dispatch
+    app = bot.webhook_app(max_concurrent_updates=1)
+    async def run():
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        first_sent = []
+        async def first_receive():
+            entered.set()
+            await release.wait()
+            return {"type": "http.request", "body": b'{"type":"StartedBot"}', "more_body": False}
+        async def first_send(message):
+            first_sent.append(message)
+        first = asyncio.create_task(app(
+            {"type": "http", "method": "POST", "path": "/webhook", "headers": []},
+            first_receive, first_send,
+        ))
+        await entered.wait()
+        second_status, _ = await call_asgi(app, body=b'{"type":"StartedBot"}')
+        release.set()
+        await first
+        return second_status, first_sent
+    status, sent = asyncio.run(run())
+    assert status == 503
+    assert sent[0]["status"] == 200
