@@ -114,7 +114,7 @@ def test_state_clear_validates_namespace_for_both_backends(tmp_path):
 
     async def run():
         for store in stores:
-            for namespace in ("", None if False else 1):
+            for namespace in ("", 1):
                 try:
                     await store.clear(namespace=namespace)
                 except ValueError:
