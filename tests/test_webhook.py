@@ -187,3 +187,65 @@ def test_webhook_secret_accepts_non_ascii_configured_value():
         body=b'{"type":"StartedBot"}',
     ))
     assert status == 200
+
+
+
+def test_webhook_normalizes_official_receive_update_envelope():
+    bot = Webot("test-token")
+    seen = []
+
+    async def dispatch(update):
+        seen.append(update)
+
+    bot._dispatch_update = dispatch
+    app = bot.webhook_app()
+    payload = {
+        "update": {
+            "type": "NewMessage",
+            "chat_id": "chat-1",
+            "new_message": {"message_id": "m-1", "text": "hello"},
+        }
+    }
+    status, _ = asyncio.run(call_asgi(app, body=json.dumps(payload).encode()))
+    assert status == 200
+    assert seen == [payload["update"]]
+
+
+def test_webhook_normalizes_official_inline_message_envelope():
+    bot = Webot("test-token")
+    seen = []
+
+    async def dispatch(update):
+        seen.append(update)
+
+    bot._dispatch_update = dispatch
+    app = bot.webhook_app()
+    inline_message = {
+        "sender_id": "user-1",
+        "chat_id": "chat-1",
+        "message_id": "m-1",
+        "text": "clicked",
+        "aux_data": {"button_id": "confirm"},
+    }
+    status, _ = asyncio.run(call_asgi(
+        app, body=json.dumps({"inline_message": inline_message}).encode()
+    ))
+    assert status == 200
+    assert seen == [{
+        "type": "ReceiveQuery",
+        "inline_message": inline_message,
+    }]
+
+
+def test_webhook_rejects_malformed_official_envelopes():
+    bot = Webot("test-token")
+    app = bot.webhook_app()
+
+    async def run():
+        bad_update = await call_asgi(app, body=b'{"update":[]}') 
+        bad_inline = await call_asgi(app, body=b'{"inline_message":[]}') 
+        return bad_update, bad_inline
+
+    first, second = asyncio.run(run())
+    assert first[0] == 400
+    assert second[0] == 400
