@@ -235,7 +235,7 @@ def test_cancelling_start_cleans_up_polling_child_tasks():
     asyncio.run(run())
 
 
-def test_plugin_shutdown_runs_even_if_shutdown_handler_raises():
+def test_plugin_shutdown_runs_even_if_shutdown_handler_raises(monkeypatch):
     bot = Webot("test-token")
     shutdown_called = []
 
@@ -254,7 +254,7 @@ def test_plugin_shutdown_runs_even_if_shutdown_handler_raises():
         shutdown_called.append(True)
 
     bot.get_updates = fake_get_updates
-    bot.plugins.shutdown_all = plugin_shutdown
+    monkeypatch.setattr(type(bot.plugins), "shutdown_all", lambda self: plugin_shutdown())
 
     @bot.on_message(commands=["stop"])
     async def stop_handler(instance, message):
