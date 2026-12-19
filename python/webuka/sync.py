@@ -333,8 +333,9 @@ class Bot:
         self, prefix: str, button_id: str | None = None
     ):
         """Register a blocking inline-query handler filtered by a text prefix."""
-        if not isinstance(prefix, str) or not prefix:
+        if not isinstance(prefix, str) or not prefix.strip():
             raise ValueError("prefix must be a non-empty string")
+        prefix = prefix.strip()
         normalized_prefix = prefix if prefix.startswith("/") else f"/{prefix}"
 
         def decorator(function: Callable[..., Any]):
