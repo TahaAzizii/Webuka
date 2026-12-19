@@ -21,7 +21,11 @@ class Message:
         self.message_id = str(raw.get("message_id") or "")
         self.sender_id = str(raw.get("sender_id") or "")
         self.text = str(raw.get("text") or "")
-        self.args: list[str] = []
+        self.args: list[str] = (
+            self.text.lstrip()[1:].split()[1:]
+            if self.text.lstrip().startswith("/") and len(self.text.lstrip().split()) > 1
+            else []
+        )
         self.file = raw.get("file")
         self.aux_data = raw.get("aux_data")
 
