@@ -99,3 +99,26 @@ def test_bulk_helpers_reject_empty_or_non_string_identifiers():
                 raise AssertionError("invalid identifiers must be rejected")
 
     asyncio.run(run())
+
+
+def test_background_tasks_are_bounded_and_reject_without_leaking():
+    from webuka import CapacityError
+
+    bot = Webot("test-token", max_background_tasks=1)
+
+    async def run():
+        gate = asyncio.Event()
+        first = bot.add_task(gate.wait())
+        try:
+            bot.add_task(asyncio.sleep(0))
+        except CapacityError:
+            pass
+        else:
+            raise AssertionError("background task capacity must be enforced")
+        assert len(bot._background_tasks) == 1
+        gate.set()
+        await first
+        await asyncio.sleep(0)
+        assert not bot._background_tasks
+
+    asyncio.run(run())
