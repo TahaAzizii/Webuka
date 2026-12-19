@@ -1482,11 +1482,15 @@ impl NativeConversationRegistry {
             PyRuntimeError::new_err("conversation registry lock is poisoned")
         })?;
         let mut result = Vec::new();
+        // Use one monotonic timestamp for the whole lookup. Besides avoiding a
+        // clock read for every waiter, this gives the candidate set a coherent
+        // expiry boundary when a deadline passes during a large scan.
+        let now = Instant::now();
         if let Some(user_id) = user_id {
             if let Some(ids) = state.by_key.get(&(chat_id.to_owned(), Some(user_id.to_owned()), kind.to_owned())) {
                 result.extend(ids.iter().filter(|id| {
                     state.by_id.get(id).is_some_and(|entry| {
-                        entry.deadline.is_none_or(|deadline| deadline > Instant::now())
+                        entry.deadline.is_none_or(|deadline| deadline > now)
                     })
                 }).copied());
             }
@@ -1494,7 +1498,7 @@ impl NativeConversationRegistry {
         if let Some(ids) = state.by_key.get(&(chat_id.to_owned(), None, kind.to_owned())) {
             result.extend(ids.iter().filter(|id| {
                 state.by_id.get(id).is_some_and(|entry| {
-                    entry.deadline.is_none_or(|deadline| deadline > Instant::now())
+                    entry.deadline.is_none_or(|deadline| deadline > now)
                 })
             }).copied());
         }
