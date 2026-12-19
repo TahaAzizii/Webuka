@@ -11,8 +11,8 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::{Mutex, Semaphore};
-use tokio_util::io::ReaderStream;
 use tokio::time::Instant;
+use tokio_util::io::ReaderStream;
 
 static TEMP_FILE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -254,7 +254,6 @@ impl NativeClient {
         })
     }
 
-
     /// Upload a file as multipart/form-data without buffering the whole file in memory.
     #[pyo3(signature = (upload_url, file_path, file_name = None, content_type = "application/octet-stream"))]
     fn upload_file<'py>(
@@ -267,23 +266,40 @@ impl NativeClient {
     ) -> PyResult<Bound<'py, PyAny>> {
         let url = Url::parse(&upload_url)
             .map_err(|_| PyValueError::new_err("upload_url must be a valid absolute URL"))?;
-        let local_http = url.host_str().is_some_and(|host| host == "localhost" || host == "127.0.0.1");
+        let local_http = url
+            .host_str()
+            .is_some_and(|host| host == "localhost" || host == "127.0.0.1");
         if url.scheme() != "https" && !(url.scheme() == "http" && local_http) {
             return Err(PyValueError::new_err("upload_url must use HTTPS"));
         }
         let path = PathBuf::from(file_path);
         let name = file_name
-            .or_else(|| path.file_name().and_then(|part| part.to_str()).map(str::to_owned))
+            .or_else(|| {
+                path.file_name()
+                    .and_then(|part| part.to_str())
+                    .map(str::to_owned)
+            })
             .ok_or_else(|| PyValueError::new_err("file_path must include a valid file name"))?;
         if name.trim().is_empty() || name.contains('\r') || name.contains('\n') {
-            return Err(PyValueError::new_err("file_name must be non-empty and contain no line breaks"));
+            return Err(PyValueError::new_err(
+                "file_name must be non-empty and contain no line breaks",
+            ));
         }
-        if content_type.trim().is_empty() || content_type.contains('\r') || content_type.contains('\n') {
-            return Err(PyValueError::new_err("content_type must be a valid MIME type"));
+        if content_type.trim().is_empty()
+            || content_type.contains('\r')
+            || content_type.contains('\n')
+        {
+            return Err(PyValueError::new_err(
+                "content_type must be a valid MIME type",
+            ));
         }
         let permit = Arc::clone(&self.request_slots)
             .try_acquire_owned()
-            .map_err(|_| PyRuntimeError::new_err("Webuka request capacity reached; retry after an active request completes"))?;
+            .map_err(|_| {
+                PyRuntimeError::new_err(
+                    "Webuka request capacity reached; retry after an active request completes",
+                )
+            })?;
         let client = self.client.clone();
         let limit = self.max_upload_bytes;
         let content_type = content_type.to_owned();
@@ -306,28 +322,50 @@ impl NativeClient {
             let part = Part::stream_with_length(body, size)
                 .file_name(name)
                 .mime_str(&content_type)
-                .map_err(|err| PyRuntimeError::new_err(format!("Invalid upload MIME type: {err}")))?;
+                .map_err(|err| {
+                    PyRuntimeError::new_err(format!("Invalid upload MIME type: {err}"))
+                })?;
             let form = Form::new().part("file", part);
-            let response = client.post(url).multipart(form).send().await.map_err(|err| {
-                PyRuntimeError::new_err(format!("Rubika upload transport error: {}", err.without_url()))
-            })?;
+            let response = client
+                .post(url)
+                .multipart(form)
+                .send()
+                .await
+                .map_err(|err| {
+                    PyRuntimeError::new_err(format!(
+                        "Rubika upload transport error: {}",
+                        err.without_url()
+                    ))
+                })?;
             let status = response.status();
-            if response.content_length().is_some_and(|length| length > 1024 * 1024) {
-                return Err(PyRuntimeError::new_err("Upload server response exceeded 1 MiB"));
+            if response
+                .content_length()
+                .is_some_and(|length| length > 1024 * 1024)
+            {
+                return Err(PyRuntimeError::new_err(
+                    "Upload server response exceeded 1 MiB",
+                ));
             }
             let mut stream = response.bytes_stream();
             let mut bytes = Vec::with_capacity(4096);
             while let Some(chunk) = stream.next().await {
-                let chunk = chunk.map_err(|err| PyRuntimeError::new_err(format!(
-                    "Upload response stream failed: {}", err.without_url()
-                )))?;
+                let chunk = chunk.map_err(|err| {
+                    PyRuntimeError::new_err(format!(
+                        "Upload response stream failed: {}",
+                        err.without_url()
+                    ))
+                })?;
                 if bytes.len().saturating_add(chunk.len()) > 1024 * 1024 {
-                    return Err(PyRuntimeError::new_err("Upload server response exceeded 1 MiB"));
+                    return Err(PyRuntimeError::new_err(
+                        "Upload server response exceeded 1 MiB",
+                    ));
                 }
                 bytes.extend_from_slice(&chunk);
             }
             if !status.is_success() {
-                return Err(PyRuntimeError::new_err(format!("Upload server HTTP error: {status}")));
+                return Err(PyRuntimeError::new_err(format!(
+                    "Upload server HTTP error: {status}"
+                )));
             }
             let value: Value = serde_json::from_slice(&bytes).map_err(|err| {
                 PyRuntimeError::new_err(format!("Upload server returned invalid JSON: {err}"))
@@ -335,7 +373,9 @@ impl NativeClient {
             Python::attach(|py| {
                 pythonize::pythonize(py, &value)
                     .map(|obj| obj.unbind())
-                    .map_err(|err| PyRuntimeError::new_err(format!("Could not convert upload response: {err}")))
+                    .map_err(|err| {
+                        PyRuntimeError::new_err(format!("Could not convert upload response: {err}"))
+                    })
             })
         })
     }
@@ -351,7 +391,9 @@ impl NativeClient {
     ) -> PyResult<Bound<'py, PyAny>> {
         let url = Url::parse(&download_url)
             .map_err(|_| PyValueError::new_err("download_url must be a valid absolute URL"))?;
-        let local_http = url.host_str().is_some_and(|host| host == "localhost" || host == "127.0.0.1");
+        let local_http = url
+            .host_str()
+            .is_some_and(|host| host == "localhost" || host == "127.0.0.1");
         if url.scheme() != "https" && !(url.scheme() == "http" && local_http) {
             return Err(PyValueError::new_err("download_url must use HTTPS"));
         }
@@ -362,54 +404,94 @@ impl NativeClient {
         }
         let permit = Arc::clone(&self.request_slots)
             .try_acquire_owned()
-            .map_err(|_| PyRuntimeError::new_err("Webuka request capacity reached; retry after an active request completes"))?;
+            .map_err(|_| {
+                PyRuntimeError::new_err(
+                    "Webuka request capacity reached; retry after an active request completes",
+                )
+            })?;
         let client = self.client.clone();
 
         pyo3_async_runtimes::tokio::future_into_py(py, async move {
             let _permit = permit;
-            let parent = destination.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+            let parent = destination
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(Path::new("."));
             tokio::fs::create_dir_all(parent).await.map_err(|err| {
                 PyRuntimeError::new_err(format!("Could not create download directory: {err}"))
             })?;
-            let file_name = destination.file_name().and_then(|part| part.to_str()).unwrap_or("download");
+            let file_name = destination
+                .file_name()
+                .and_then(|part| part.to_str())
+                .unwrap_or("download");
             let sequence = TEMP_FILE_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-            let temporary = parent.join(format!(".{file_name}.webuka-{}-{sequence}.part", std::process::id()));
+            let temporary = parent.join(format!(
+                ".{file_name}.webuka-{}-{sequence}.part",
+                std::process::id()
+            ));
 
             let result: PyResult<String> = async {
                 let response = client.get(url).send().await.map_err(|err| {
-                    PyRuntimeError::new_err(format!("Rubika download transport error: {}", err.without_url()))
+                    PyRuntimeError::new_err(format!(
+                        "Rubika download transport error: {}",
+                        err.without_url()
+                    ))
                 })?;
                 let status = response.status();
                 if !status.is_success() {
-                    return Err(PyRuntimeError::new_err(format!("Download server HTTP error: {status}")));
+                    return Err(PyRuntimeError::new_err(format!(
+                        "Download server HTTP error: {status}"
+                    )));
                 }
-                if response.content_length().is_some_and(|length| length > limit as u64) {
-                    return Err(PyRuntimeError::new_err(format!("Download exceeds configured limit of {limit} bytes")));
+                if response
+                    .content_length()
+                    .is_some_and(|length| length > limit as u64)
+                {
+                    return Err(PyRuntimeError::new_err(format!(
+                        "Download exceeds configured limit of {limit} bytes"
+                    )));
                 }
                 let mut file = tokio::fs::OpenOptions::new()
-                    .write(true).create_new(true).open(&temporary).await
-                    .map_err(|err| PyRuntimeError::new_err(format!("Could not create temporary download file: {err}")))?;
+                    .write(true)
+                    .create_new(true)
+                    .open(&temporary)
+                    .await
+                    .map_err(|err| {
+                        PyRuntimeError::new_err(format!(
+                            "Could not create temporary download file: {err}"
+                        ))
+                    })?;
                 let mut stream = response.bytes_stream();
                 let mut written: usize = 0;
                 while let Some(chunk) = stream.next().await {
-                    let chunk = chunk.map_err(|err| PyRuntimeError::new_err(format!(
-                        "Download response stream failed: {}", err.without_url()
-                    )))?;
+                    let chunk = chunk.map_err(|err| {
+                        PyRuntimeError::new_err(format!(
+                            "Download response stream failed: {}",
+                            err.without_url()
+                        ))
+                    })?;
                     written = written.saturating_add(chunk.len());
                     if written > limit {
-                        return Err(PyRuntimeError::new_err(format!("Download exceeds configured limit of {limit} bytes")));
+                        return Err(PyRuntimeError::new_err(format!(
+                            "Download exceeds configured limit of {limit} bytes"
+                        )));
                     }
                     file.write_all(&chunk).await.map_err(|err| {
                         PyRuntimeError::new_err(format!("Could not write download file: {err}"))
                     })?;
                 }
-                file.flush().await.map_err(|err| PyRuntimeError::new_err(format!("Could not flush download file: {err}")))?;
-                drop(file);
-                tokio::fs::rename(&temporary, &destination).await.map_err(|err| {
-                    PyRuntimeError::new_err(format!("Could not finalize download file: {err}"))
+                file.flush().await.map_err(|err| {
+                    PyRuntimeError::new_err(format!("Could not flush download file: {err}"))
                 })?;
+                drop(file);
+                tokio::fs::rename(&temporary, &destination)
+                    .await
+                    .map_err(|err| {
+                        PyRuntimeError::new_err(format!("Could not finalize download file: {err}"))
+                    })?;
                 Ok(destination.to_string_lossy().to_string())
-            }.await;
+            }
+            .await;
             if result.is_err() {
                 let _ = tokio::fs::remove_file(&temporary).await;
             }
