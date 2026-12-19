@@ -9,6 +9,7 @@ Webuka is an independently implemented, Rust-first Python SDK for the Rubika Bot
 1. **Python API** — `Webot` (async), `Bot` (blocking facade), message contexts, filters, decorators, routers, middleware, conversations, keyboards, plugins and state adapters.
 2. **PyO3 boundary** — small typed calls. Avoid repeated conversion of large payloads and avoid holding the GIL during I/O or CPU-heavy work.
 3. **Rust core** — shared HTTP client and connection pool, Tokio-backed transport, bounded request admission, rate gate, JSON conversion, response limits and streamed media transfers.
+3.5. **Native dispatch primitives** — Rust owns the bounded update queue, per-chat grouping, handler matching, retry/offset/scheduler state and middleware/conversation indexes; Python orchestrates async callbacks and user-defined predicates.
 4. **Rubika adapter** — API v3 method names, JSON request/response envelope, convenience wrappers and a dynamic API proxy for methods added later.
 
 ## Current execution model
@@ -72,7 +73,7 @@ A feature is not complete merely because a method with the expected name exists.
 
 ## Performance strategy
 
-Rust currently owns HTTP transport, connection pooling, request admission, rate limiting, serialization and streaming transfers. Python currently owns decorators, routing, middleware, conversations, plugins, storage adapters and the bounded polling dispatcher.
+Rust currently owns HTTP transport, connection pooling, request admission, rate limiting, serialization, streaming transfers, bounded update storage/grouping, handler metadata matching, middleware ordering and conversation indexing/deadlines. Python currently owns public decorators, callback execution, user-defined predicates, plugins, storage adapters and polling orchestration.
 
 Future native dispatch, media scheduling, tracing and multi-bot isolation should be introduced only when profiling identifies a bottleneck and benchmarks justify the added complexity.
 
