@@ -155,3 +155,49 @@ def test_polling_preserves_fifo_for_nested_new_and_edited_messages():
     asyncio.run(bot.start())
     assert seen == [("new", "first"), ("edited", "edited")]
     assert bot._offset_id == "offset-fifo"
+
+
+def test_stop_interrupts_an_in_flight_poll_request():
+    bot = Webot("test-token")
+    entered = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    async def blocked_get_updates(**kwargs):
+        entered.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    bot.get_updates = blocked_get_updates
+
+    async def run():
+        task = asyncio.create_task(bot.start())
+        await entered.wait()
+        await bot.stop()
+        await asyncio.wait_for(task, timeout=0.2)
+        assert cancelled.is_set()
+        assert not bot.is_running
+
+    asyncio.run(run())
+
+
+def test_stop_interrupts_idle_poll_interval():
+    bot = Webot("test-token")
+    calls = []
+
+    async def empty_get_updates(**kwargs):
+        calls.append(1)
+        return {"data": {"updates": []}}
+
+    bot.get_updates = empty_get_updates
+
+    async def run():
+        task = asyncio.create_task(bot.start(poll_interval=30))
+        while not calls:
+            await asyncio.sleep(0)
+        await bot.stop()
+        await asyncio.wait_for(task, timeout=0.2)
+
+    asyncio.run(run())
