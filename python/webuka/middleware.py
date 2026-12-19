@@ -66,7 +66,7 @@ class MiddlewareManager:
         removed = False
         for bucket in (self._before, self._after, self._error):
             old_size = len(bucket)
-            bucket[:] = [item for item in bucket if item[2] is not function]
+            bucket[:] = [item for item in bucket if item[2] != function]
             removed = removed or len(bucket) != old_size
         return removed
 
