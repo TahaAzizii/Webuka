@@ -95,31 +95,36 @@ class Router:
             for entry in tuple(router._handlers):
                 if entry["kind"] != kind:
                     continue
-                if kind == "callback" and entry["button_id"] is not None:
-                    if entry["button_id"] != context.button_id:
+                try:
+                    if kind == "callback" and entry["button_id"] is not None:
+                        if entry["button_id"] != context.button_id:
+                            continue
+                    if kind == "event" and entry["event_types"] is not None:
+                        if update_type not in entry["event_types"]:
+                            continue
+                    commands = entry["commands"]
+                    if commands is not None:
+                        text = context.text
+                        normalized = text.lstrip()
+                        if not normalized.startswith("/"):
+                            continue
+                        parts = normalized[1:].split(maxsplit=1)
+                        first = parts[0].split("@", 1)[0] if parts else ""
+                        if first not in commands:
+                            continue
+                        context.args = normalized.split()[1:]
+                    matched = True
+                    for predicate in entry["predicates"]:
+                        result = predicate(context)
+                        if inspect.isawaitable(result):
+                            result = await result
+                        if not result:
+                            matched = False
+                            break
+                    if not matched:
                         continue
-                if kind == "event" and entry["event_types"] is not None:
-                    if update_type not in entry["event_types"]:
-                        continue
-                commands = entry["commands"]
-                if commands is not None:
-                    text = context.text
-                    if not text.lstrip().startswith("/"):
-                        continue
-                    first = text.strip()[1:].split(maxsplit=1)[0].split("@", 1)[0]
-                    if first not in commands:
-                        continue
-                    context.args = text.split()[1:]
-                matched = True
-                for predicate in entry["predicates"]:
-                    result = predicate(context)
-                    if inspect.isawaitable(result):
-                        result = await result
-                    if not result:
-                        matched = False
-                        break
-                if not matched:
-                    continue
-                await bot._run_registered_handler(entry["function"], context, bot, context)
-                invoked += 1
+                    await bot._run_registered_handler(entry["function"], context, bot, context)
+                    invoked += 1
+                except Exception as exc:
+                    await bot._report_handler_error(exc)
         return invoked
