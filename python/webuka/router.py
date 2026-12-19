@@ -6,6 +6,7 @@ from typing import Any, Callable
 
 from .models import InlineMessage, Message
 from ._native import NativeHandlerTable
+from .validation import normalize_commands, normalize_event_types, optional_nonempty_string
 
 
 class Router:
@@ -23,14 +24,11 @@ class Router:
         for predicate in predicates:
             if not callable(predicate):
                 raise TypeError("router filters must be callable")
-        normalized_commands = None if not commands else (
-            frozenset({commands.lstrip("/")}) if isinstance(commands, str)
-            else frozenset(str(item).lstrip("/") for item in commands)
+        normalized_commands = (
+            None if commands is None else frozenset(normalize_commands(commands) or ())
         )
-        normalized_events = None if event_types is None else (
-            frozenset({event_types}) if isinstance(event_types, str)
-            else frozenset(event_types)
-        )
+        normalized_events = normalize_event_types(event_types)
+        button_id = optional_nonempty_string(button_id, "button_id")
         def decorator(function):
             if not callable(function):
                 raise TypeError("router handler must be callable")
