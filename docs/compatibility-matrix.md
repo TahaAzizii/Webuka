@@ -71,12 +71,12 @@ A method name alone is not proof of compatibility. Before marking a feature comp
 
 - [~] Generic dynamic API proxy can call future chat/member/admin methods without editing Webuka
 - [x] Ban/unban member convenience methods
-- [ ] Dedicated typed wrappers for chat info/type, names/usernames, member/admin lists and counts
+- [~] Typed convenience wrappers for chat info/type, names/usernames, member/admin lists and counts; API schema integration tests remain
 - [ ] Membership/admin/creator checks and multi-chat JoinResult
-- [ ] Add/restrict/promote/demote member operations
-- [ ] Chat title/description/photo management
-- [ ] Pin/unpin messages and invite-link export/revoke
-- [ ] Create group/channel and leave chat
+- [~] Add/restrict/promote/demote and bulk ban/unban wrappers; permissions and response schemas need integration tests
+- [~] Chat title/description/photo management wrappers; photo upload contract remains
+- [~] Pin/unpin messages and invite-link export/revoke wrappers; server API behavior remains to verify
+- [~] Create group/channel and leave-chat wrappers; server-side permission behavior remains to verify
 
 ## State, operations and extensibility
 
