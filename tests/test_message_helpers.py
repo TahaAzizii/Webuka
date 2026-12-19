@@ -103,3 +103,39 @@ def test_message_forward_uses_current_source_context():
 
     assert asyncio.run(message.forward("target-chat", disable_notification=True)) == {"ok": True}
     assert calls == [("current-chat", "message-9", "target-chat", {"disable_notification": True})]
+
+
+def test_membership_checks_reject_left_banned_and_unknown_statuses():
+    from webuka import Message
+
+    class FakeBot:
+        max_concurrent_requests = 4
+
+        async def get_chat_member(self, *, chat_id, user_id):
+            statuses = {
+                "member": {"status": "Member"},
+                "admin": {"status": "Administrator"},
+                "left": {"status": "Left"},
+                "banned": {"status": "Banned"},
+                "unknown": {"role": "guest"},
+                "explicit": {"is_member": True},
+            }
+            return {"data": {"chat_member": statuses[chat_id]}}
+
+    bot = FakeBot()
+    message = Message(bot, {
+        "type": "NewMessage", "chat_id": "chat",
+        "new_message": {"message_id": "m", "sender_id": "u", "text": "hi"},
+    })
+
+    async def run():
+        assert await message.is_member("member")
+        assert await message.is_member("admin")
+        assert not await message.is_member("left")
+        assert not await message.is_member("banned")
+        assert not await message.is_member("unknown")
+        assert await message.is_member("explicit")
+        assert await message.is_admin("admin")
+        assert not await message.is_admin("member")
+        assert not await message.is_creator("admin")
+    asyncio.run(run())
