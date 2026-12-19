@@ -58,3 +58,24 @@ def test_message_reply_requires_chat_context():
         else:
             raise AssertionError("reply should require a chat id")
     asyncio.run(run())
+
+def test_message_type_properties_are_normalized():
+    from webuka import Message
+    message = Message(Webot("test-token"), {
+        "type": "NewMessage",
+        "chat_id": "chat",
+        "new_message": {
+            "message_id": "m",
+            "sender_id": "u",
+            "text": "/start",
+            "reply_to_message_id": "parent",
+            "forwarded_from": {"type_from": "User"},
+            "file": {"file_id": "f", "type": "Image"},
+        },
+    })
+    assert message.is_text
+    assert message.is_command
+    assert message.is_reply
+    assert message.is_forwarded
+    assert message.has_file
+    assert message.is_media
