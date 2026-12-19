@@ -59,6 +59,29 @@ finally:
 
 Sync handlers must be regular functions. They must not block the dedicated event-loop thread or invoke blocking Bot methods from inside an already-running asyncio loop.
 
+## Handler decorator parity
+
+The following Rubka-style callback and inline-query spellings are supported by both clients:
+
+- `on_callback()`
+- `on_callback_query()`
+- `callback_query_handler()`
+- `callback_query()`
+- `on_inline_query()`
+- `on_inline_query_prefix(prefix, button_id=None)`
+
+For example:
+
+```python
+@bot.on_inline_query_prefix("search")
+async def search(bot, message):
+    await message.reply("Search query received")
+```
+
+The prefix is normalized to begin with `/`, and the handler is called only when the inline message text starts with that prefix. The synchronous `Bot` exposes the same decorator shape with a regular `def` handler.
+
+`on_inline_query_prefix` is a convenience decorator; it does not add a new Rubika Bot API method. An empty prefix is rejected.
+
 ## Compatibility rules
 
 1. Preserve familiar import names, decorator names, handler argument order and message helper names where the public Rubka behavior is clear.
