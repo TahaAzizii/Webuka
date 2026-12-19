@@ -24,17 +24,32 @@ class Robot:
         base_url: str = "https://botapi.rubika.ir/v3",
         timeout: float = 30,
         max_concurrent_requests: int = 16,
+        max_requests_per_second: float = 0,
+        max_response_bytes: int = 4 * 1024 * 1024,
     ) -> None:
         if not math.isfinite(timeout) or timeout <= 0:
             raise ValueError("timeout must be a finite number greater than zero")
         if max_concurrent_requests < 1:
             raise ValueError("max_concurrent_requests must be at least one")
+        if (
+            not math.isfinite(max_requests_per_second)
+            or max_requests_per_second < 0
+            or max_requests_per_second > 1_000_000
+            or (0 < max_requests_per_second < 1 / 86_400)
+        ):
+            raise ValueError(
+                "max_requests_per_second must be zero or between 1/day and 1,000,000/second"
+            )
+        if max_response_bytes < 1:
+            raise ValueError("max_response_bytes must be at least one")
 
         self._client = NativeClient(
             token=token,
             base_url=base_url,
             timeout_seconds=max(1, math.ceil(timeout)),
             max_concurrent_requests=max_concurrent_requests,
+            max_requests_per_second=max_requests_per_second,
+            max_response_bytes=max_response_bytes,
         )
 
     async def api_call(self, method: str, **params: Any) -> dict[str, Any]:
