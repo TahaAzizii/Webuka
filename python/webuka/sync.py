@@ -61,6 +61,8 @@ class SyncMessage:
 
     def __getattr__(self, name: str) -> Any:
         target = getattr(self._message, name)
+        if inspect.isawaitable(target):
+            return self._bot._run(target)
         if inspect.iscoroutinefunction(target):
             def blocking(*args: Any, **kwargs: Any) -> Any:
                 return self._bot._run(target(*args, **kwargs))
