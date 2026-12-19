@@ -1098,7 +1098,7 @@ class Webot:
                     try:
                         await asyncio.wait_for(stop_event.wait(), timeout=retry_delay)
                         break
-                    except TimeoutError:
+                    except asyncio.TimeoutError:
                         pass
                     retry_delay = min(retry_delay * 2, retry_max_delay)
                     continue
@@ -1153,7 +1153,7 @@ class Webot:
                 else:
                     try:
                         await asyncio.wait_for(stop_event.wait(), timeout=poll_interval)
-                    except TimeoutError:
+                    except asyncio.TimeoutError:
                         pass
         finally:
             self._running = False
