@@ -2,12 +2,25 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import time
 import uuid
 from dataclasses import dataclass
 from typing import Any, Callable
 
 from .keyboards import InlineBuilder
+
+
+def _validate_timeout(timeout: float | None) -> None:
+    if timeout is None:
+        return
+    if (
+        isinstance(timeout, bool)
+        or not isinstance(timeout, (int, float))
+        or not math.isfinite(timeout)
+        or timeout <= 0
+    ):
+        raise ValueError("timeout must be None or a finite number greater than zero")
 
 
 @dataclass(slots=True)
@@ -34,6 +47,8 @@ class ConversationManager:
     def _add(self, chat_id, user_id, kind, predicate=None):
         if not chat_id:
             raise ValueError("chat_id must not be empty")
+        if predicate is not None and not callable(predicate):
+            raise TypeError("predicate must be callable or None")
         loop = asyncio.get_running_loop()
         if self._pending_count >= self._max_pending:
             raise RuntimeError(
@@ -64,10 +79,9 @@ class ConversationManager:
 
     async def _wait(self, waiter, timeout):
         try:
+            _validate_timeout(timeout)
             if timeout is None:
                 return await waiter.future
-            if timeout <= 0:
-                raise ValueError("timeout must be greater than zero")
             return await asyncio.wait_for(waiter.future, timeout)
         finally:
             self._remove(waiter)
@@ -100,9 +114,11 @@ class ConversationManager:
         return self._resolve("callback", message.chat_id, message.sender_id, message)
 
     async def wait_for_message(self, chat_id, *, user_id=None, timeout=60, predicate=None):
+        _validate_timeout(timeout)
         return await self._wait(self._add(chat_id, user_id, "message", predicate), timeout)
 
     async def ask(self, chat_id, text, *, user_id=None, timeout=60, predicate=None, **send_options):
+        _validate_timeout(timeout)
         waiter = self._add(chat_id, user_id, "message", predicate)
         try:
             await self.bot.send_message(chat_id, text, **send_options)
@@ -114,10 +130,12 @@ class ConversationManager:
             raise
 
     async def wait_for_callback(self, chat_id, *, user_id=None, timeout=60, button_id=None):
+        _validate_timeout(timeout)
         predicate = None if button_id is None else lambda item: item.button_id == button_id
         return await self._wait(self._add(chat_id, user_id, "callback", predicate), timeout)
 
     async def ask_choice(self, chat_id, text, choices, *, user_id=None, timeout=60):
+        _validate_timeout(timeout)
         if not choices or any(not isinstance(item, str) or not item for item in choices):
             raise ValueError("choices must contain non-empty strings")
         ids = {uuid.uuid4().hex: item for item in choices}
@@ -140,6 +158,7 @@ class ConversationManager:
 
     async def ask_confirm(self, chat_id, text, *, user_id=None, timeout=60,
                           yes_text="Yes", no_text="No"):
+        _validate_timeout(timeout)
         if yes_text == no_text:
             raise ValueError("yes_text and no_text must be different")
         answer = await self.ask_choice(
@@ -176,6 +195,7 @@ class ConversationManager:
         return len(waiters)
 
     def conversation(self, chat_id, *, user_id=None, timeout=60):
+        _validate_timeout(timeout)
         return Conversation(self, chat_id, user_id=user_id, timeout=timeout)
 
 
@@ -183,6 +203,9 @@ class Conversation:
     __slots__ = ("manager", "chat_id", "user_id", "timeout")
 
     def __init__(self, manager, chat_id, *, user_id=None, timeout=60):
+        _validate_timeout(timeout)
+        if not chat_id:
+            raise ValueError("chat_id must not be empty")
         self.manager = manager
         self.chat_id = str(chat_id)
         self.user_id = None if user_id is None else str(user_id)

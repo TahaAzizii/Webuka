@@ -95,3 +95,62 @@ def test_predicate_failure_does_not_block_other_conversation_waiters():
         assert await valid.future == "answer"
         assert manager._pending_count == 0
     asyncio.run(run())
+
+
+def test_invalid_timeout_is_rejected_before_waiter_registration():
+    bot = Webot("test-token")
+    async def run():
+        for timeout in (0, -1, float("nan"), float("inf"), True, "1"):
+            try:
+                await bot.wait_for_message("chat", timeout=timeout)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError(f"timeout {timeout!r} should be rejected")
+            assert bot.get_pending_asks() == []
+    asyncio.run(run())
+
+
+def test_ask_invalid_timeout_does_not_send_or_register_waiter():
+    bot = Webot("test-token")
+    sent = []
+
+    async def fake_send(*args, **kwargs):
+        sent.append((args, kwargs))
+
+    bot.send_message = fake_send
+
+    async def run():
+        try:
+            await bot.ask("chat", "question", timeout=float("nan"))
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("NaN timeout should be rejected")
+        assert sent == []
+        assert bot.get_pending_asks() == []
+    asyncio.run(run())
+
+
+def test_non_callable_predicate_is_rejected_without_leaking_waiter():
+    bot = Webot("test-token")
+    async def run():
+        try:
+            await bot.wait_for_message("chat", predicate=object())
+        except TypeError:
+            pass
+        else:
+            raise AssertionError("non-callable predicate should be rejected")
+        assert bot.get_pending_asks() == []
+    asyncio.run(run())
+
+
+def test_conversation_context_validates_timeout_at_creation():
+    bot = Webot("test-token")
+    for timeout in (0, float("nan"), float("-inf"), True):
+        try:
+            bot.conversation("chat", timeout=timeout)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("invalid conversation timeout should be rejected")
