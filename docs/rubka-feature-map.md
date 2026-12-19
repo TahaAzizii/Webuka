@@ -22,7 +22,7 @@ This file is a roadmap; the detailed branch status is maintained in [compatibili
 - [x] Runtime state, uptime and statistics
 - [x] Nested Router, middleware and explicit plugin lifecycle
 - [x] Async and Sync delayed message scheduling
-- [~] Sync per-call event-loop overhead; a persistent-loop runtime is a future optimization
+- [x] One reusable background event loop for blocking Sync API/state calls
 - [ ] Complete Sync conversation API and lifecycle resource close
 
 ## 2. Updates and delivery
@@ -47,7 +47,7 @@ This file is a roadmap; the detailed branch status is maintained in [compatibili
 
 - [x] ChatKeypad and InlineBuilder row-based APIs
 - [x] Generic custom-button escape hatch
-- [~] Named builders for documented inline button families; optional API fields are passed through
+- [~] Named builders generate structured payloads for documented inline button families; live API integration tests remain
 - [ ] Validate every button payload against live API schemas
 - [ ] Dedicated remove/disable keypad helpers and callback integration tests
 
