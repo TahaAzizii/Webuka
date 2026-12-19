@@ -28,9 +28,10 @@ impl NativeClient {
             .pool_idle_timeout(Duration::from_secs(90))
             .pool_max_idle_per_host(16)
             .tcp_nodelay(true)
-            .http2_adaptive_window(true)
             .build()
-            .map_err(|err| PyRuntimeError::new_err(format!("HTTP client initialization failed: {err}")))?;
+            .map_err(|err| PyRuntimeError::new_err(format!(
+                "HTTP client initialization failed: {}", err.without_url()
+            )))?;
         Ok(Self {
             token,
             base_url: base_url.trim_end_matches('/').to_owned(),
@@ -59,11 +60,15 @@ impl NativeClient {
                 .json(&body)
                 .send()
                 .await
-                .map_err(|err| PyRuntimeError::new_err(format!("Rubika API transport error: {err}")))?;
+                .map_err(|err| PyRuntimeError::new_err(format!(
+                    "Rubika API transport error: {}", err.without_url()
+                )))?;
             let value: Value = response
                 .json()
                 .await
-                .map_err(|err| PyRuntimeError::new_err(format!("Rubika API returned invalid JSON: {err}")))?;
+                .map_err(|err| PyRuntimeError::new_err(format!(
+                    "Rubika API returned invalid JSON: {}", err.without_url()
+                )))?;
             Python::with_gil(|py| {
                 pythonize::pythonize(py, &value)
                     .map(|obj| obj.unbind())
