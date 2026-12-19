@@ -49,7 +49,8 @@ impl NativeClient {
                 "token contains invalid URL characters",
             ));
         }
-        if !timeout_seconds.is_finite() || timeout_seconds <= 0.0 || timeout_seconds > 31_536_000.0 {
+        if !timeout_seconds.is_finite() || timeout_seconds <= 0.0 || timeout_seconds > 31_536_000.0
+        {
             return Err(PyValueError::new_err(
                 "timeout_seconds must be finite and between zero and one year",
             ));
