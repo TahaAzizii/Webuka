@@ -3,12 +3,12 @@ from __future__ import annotations
 
 import asyncio
 import inspect
-import math
 import threading
 from concurrent.futures import Future
 from typing import Any, Callable
 
 from .models import Message as AsyncMessage
+from .validation import finite_number
 
 
 class SyncScheduledTask:
@@ -17,6 +17,9 @@ class SyncScheduledTask:
     __slots__ = ("_future", "_timer")
 
     def __init__(self, delay: float, operation: Callable[[], Any]) -> None:
+        delay = finite_number(delay, "delay")
+        if delay < 0:
+            raise ValueError("delay must be a finite non-negative number")
         self._future: Future[Any] = Future()
 
         def execute() -> None:
@@ -409,7 +412,8 @@ class Bot:
         self, chat_id: str, text: str, *, delay: float, **options: Any
     ) -> SyncScheduledTask:
         """Schedule a blocking send; return a cancellable, result-bearing handle."""
-        if not math.isfinite(delay) or delay < 0:
+        delay = finite_number(delay, "delay")
+        if delay < 0:
             raise ValueError("delay must be a finite non-negative number")
         return SyncScheduledTask(
             delay, lambda: self.send_message(chat_id, text, **options)
@@ -437,7 +441,8 @@ class Bot:
 
     def close(self, timeout: float = 30.0) -> None:
         """Stop the bot, cancel remaining tasks and close its dedicated event loop."""
-        if not math.isfinite(timeout) or timeout <= 0:
+        timeout = finite_number(timeout, "timeout")
+        if timeout <= 0:
             raise ValueError("timeout must be a finite number greater than zero")
         thread = self._loop_thread
         loop = self._loop
