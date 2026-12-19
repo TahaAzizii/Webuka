@@ -1112,11 +1112,12 @@ class Webot:
                 # Stage every fetched update through the Rust FIFO queue before dispatch.
                 # This keeps ingress bounded and validates JSON-compatible update objects
                 # at the native boundary while preserving the existing per-chat ordering.
-                for update in updates:
-                    if not isinstance(update, dict):
-                        raise ProtocolError("getUpdates returned an update that is not an object")
-                    if not update_queue.try_push(update):
-                        raise CapacityError("Native update queue capacity reached")
+                if any(not isinstance(update, dict) for update in updates):
+                    raise ProtocolError("getUpdates returned an update that is not an object")
+                # Atomically enqueue the complete response batch in Rust. Capacity
+                # failure cannot leave a partially accepted batch behind.
+                if not update_queue.try_push_many(updates):
+                    raise CapacityError("Native update queue capacity reached")
                 # Convert a whole batch in one Rust/Python boundary crossing.
                 updates = update_queue.drain()
 
