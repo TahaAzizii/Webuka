@@ -11,7 +11,10 @@ from typing import Any
 class WebhookApp:
     """A small ASGI HTTP app; run it with any ASGI server."""
 
-    __slots__ = ("bot", "path", "secret_token", "max_body_bytes", "_semaphore", "_seen", "_seen_limit")
+    __slots__ = (
+        "bot", "path", "secret_token", "max_body_bytes", "_max_concurrent",
+        "_active", "_seen", "_processing", "_seen_limit",
+    )
 
     def __init__(
         self, bot: Any, *, path: str = "/webhook", secret_token: str | None = None,
@@ -30,8 +33,10 @@ class WebhookApp:
         self.path = path
         self.secret_token = secret_token
         self.max_body_bytes = max_body_bytes
-        self._semaphore = asyncio.Semaphore(max_concurrent_updates)
+        self._max_concurrent = max_concurrent_updates
+        self._active = 0
         self._seen: OrderedDict[str, None] = OrderedDict()
+        self._processing: set[str] = set()
         self._seen_limit = deduplicate_updates
 
     async def _respond(self, send, status: int, body: bytes) -> None:
@@ -84,10 +89,13 @@ class WebhookApp:
                 return
 
         # Reject overload before buffering request bodies; never queue unlimited updates.
-        if self._semaphore.locked():
+        # No await occurs between the capacity check and increment: concurrent
+        # ASGI tasks cannot slip through and accumulate behind a semaphore.
+        if self._active >= self._max_concurrent:
             await self._respond(send, 503, b'{"error":"webhook_capacity_reached"}')
             return
-        await self._semaphore.acquire()
+        self._active += 1
+        reserved_update_id: str | None = None
         try:
             body = bytearray()
             while True:
@@ -119,6 +127,13 @@ class WebhookApp:
                     self._seen.move_to_end(key)
                     await self._respond(send, 200, b'{"ok":true,"duplicate":true}')
                     return
+                if key in self._processing:
+                    # Do not acknowledge an update still being processed: if its
+                    # first delivery fails, the provider must be allowed to retry.
+                    await self._respond(send, 503, b'{"error":"duplicate_update_in_progress"}')
+                    return
+                self._processing.add(key)
+                reserved_update_id = key
 
             try:
                 await self.bot._dispatch_update(update)
@@ -126,8 +141,10 @@ class WebhookApp:
                 await self._respond(send, 500, b'{"error":"update_processing_failed"}')
                 return
 
-            if update_id is not None and self._seen_limit:
-                key = str(update_id)
+            if reserved_update_id is not None:
+                key = reserved_update_id
+                self._processing.discard(key)
+                reserved_update_id = None
                 self._seen[key] = None
                 self._seen.move_to_end(key)
                 while len(self._seen) > self._seen_limit:
@@ -135,4 +152,6 @@ class WebhookApp:
 
             await self._respond(send, 200, b'{"ok":true}')
         finally:
-            self._semaphore.release()
+            if reserved_update_id is not None:
+                self._processing.discard(reserved_update_id)
+            self._active -= 1
