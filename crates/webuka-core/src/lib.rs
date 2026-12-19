@@ -42,11 +42,18 @@ impl NativeClient {
 
         let mut base = Url::parse(base_url)
             .map_err(|_| PyValueError::new_err("base_url must be a valid absolute URL"))?;
-        if base.scheme() != "https" && !base.host_str().is_some_and(|host| host == "localhost" || host == "127.0.0.1") {
-            return Err(PyValueError::new_err("base_url must use HTTPS (HTTP is allowed only for localhost tests)"));
+        let local_http = base
+            .host_str()
+            .is_some_and(|host| host == "localhost" || host == "127.0.0.1");
+        if base.scheme() != "https" && !(base.scheme() == "http" && local_http) {
+            return Err(PyValueError::new_err(
+                "base_url must use HTTPS (HTTP is allowed only for localhost tests)",
+            ));
         }
         if base.query().is_some() || base.fragment().is_some() {
-            return Err(PyValueError::new_err("base_url must not contain a query or fragment"));
+            return Err(PyValueError::new_err(
+                "base_url must not contain a query or fragment",
+            ));
         }
         if !base.path().ends_with('/') {
             let path = format!("{}/", base.path());
@@ -106,7 +113,9 @@ impl NativeClient {
 
         pyo3_async_runtimes::tokio::future_into_py(py, async move {
             let _permit = slots.try_acquire_owned().map_err(|_| {
-                PyRuntimeError::new_err("Webuka request capacity reached; retry after an active request completes")
+                PyRuntimeError::new_err(
+                    "Webuka request capacity reached; retry after an active request completes",
+                )
             })?;
 
             let response = client
@@ -145,7 +154,7 @@ impl NativeClient {
         })
     }
 
-    fn max_concurrent_requests(&self) -> usize {
+    fn available_request_slots(&self) -> usize {
         self.request_slots.available_permits()
     }
 }
