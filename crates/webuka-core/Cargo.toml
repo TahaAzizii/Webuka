@@ -19,3 +19,4 @@ pythonize.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 futures-util.workspace = true
+tokio-util.workspace = true
