@@ -83,3 +83,23 @@ def test_sync_scheduled_message_validates_delay():
     bot = Bot("test-token")
     with pytest.raises(ValueError, match="finite non-negative"):
         bot.send_scheduled_message("chat", "hello", delay=float("nan"))
+
+
+def test_sync_message_wraps_new_async_reply_helpers(monkeypatch):
+    from webuka import Message
+    bot = Bot("test-token")
+    async def send_sticker(chat_id, sticker_id, **params):
+        return {"chat_id": chat_id, "sticker_id": sticker_id, **params}
+    monkeypatch.setattr(type(bot._webot), "send_sticker", lambda self, chat_id, sticker_id, **params: send_sticker(chat_id, sticker_id, **params))
+    async_message = Message(bot._webot, {
+        "type": "NewMessage",
+        "chat_id": "chat-1",
+        "new_message": {"message_id": "message-7", "sender_id": "user-1", "text": "hi"},
+    })
+    message = __import__("webuka.sync", fromlist=["SyncMessage"]).SyncMessage(bot, async_message)
+
+    assert message.reply_sticker("sticker-42") == {
+        "chat_id": "chat-1",
+        "sticker_id": "sticker-42",
+        "reply_to_message_id": "message-7",
+    }
