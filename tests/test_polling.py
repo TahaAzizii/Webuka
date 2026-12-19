@@ -273,3 +273,54 @@ def test_plugin_shutdown_runs_even_if_shutdown_handler_raises(monkeypatch):
 
     assert shutdown_called == [True]
     assert bot._stop_event is None
+
+
+def test_failed_update_batch_cancels_and_drains_other_chat_dispatchers():
+    bot = Webot("test-token")
+    cancelled = asyncio.Event()
+    entered = asyncio.Event()
+
+    async def fake_get_updates(**kwargs):
+        return {
+            "data": {
+                "updates": [
+                    {"type": "NewMessage", "chat_id": "bad", "new_message": {"chat_id": "bad"}},
+                    {"type": "NewMessage", "chat_id": "slow", "new_message": {"chat_id": "slow"}},
+                ],
+                "next_offset_id": "must-not-commit",
+            }
+        }
+
+    async def dispatch(update):
+        chat = update["chat_id"]
+        if chat == "bad":
+            await entered.wait()
+            raise RuntimeError("handler dispatch failed")
+        entered.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    bot.get_updates = fake_get_updates
+    bot._dispatch_update = dispatch
+
+    async def run():
+        try:
+            await bot.start()
+        except RuntimeError as exc:
+            assert str(exc) == "handler dispatch failed"
+        else:
+            raise AssertionError("failed update batch must propagate")
+        assert cancelled.is_set()
+        assert bot._offset_id is None
+        assert not bot.is_running
+        await asyncio.sleep(0)
+        current = asyncio.current_task()
+        assert not [
+            task for task in asyncio.all_tasks()
+            if task is not current and not task.done()
+        ]
+
+    asyncio.run(run())
