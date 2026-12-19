@@ -2,10 +2,28 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import hmac
 import json
 from collections import OrderedDict
 from typing import Any
+
+
+def _deduplication_key(update: dict[str, Any]) -> str | None:
+    explicit_id = update.get("update_id")
+    if explicit_id is not None and str(explicit_id):
+        return "id:" + str(explicit_id)
+    update_type = update.get("type")
+    if update_type not in {"NewMessage", "UpdatedMessage", "RemovedMessage", "ReceiveQuery"}:
+        return None
+    try:
+        canonical = json.dumps(
+            update, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+            allow_nan=False,
+        ).encode("utf-8")
+    except (TypeError, ValueError):
+        return None
+    return "payload:" + hashlib.sha256(canonical).hexdigest()
 
 
 class WebhookApp:
@@ -144,9 +162,9 @@ class WebhookApp:
                 await self._respond(send, 400, b'{"error":"invalid_update"}')
                 return
 
-            update_id = update.get("update_id")
-            if update_id is not None and self._seen_limit:
-                key = str(update_id)
+            update_key = _deduplication_key(update)
+            if update_key is not None and self._seen_limit:
+                key = update_key
                 if key in self._seen:
                     self._seen.move_to_end(key)
                     await self._respond(send, 200, b'{"ok":true,"duplicate":true}')
