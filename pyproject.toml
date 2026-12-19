@@ -24,6 +24,9 @@ classifiers = [
   "Topic :: Communications :: Chat",
 ]
 
+[project.scripts]
+webuka = "webuka.cli:main"
+
 [project.urls]
 Homepage = "https://github.com/TahaAzizii/Webuka"
 Repository = "https://github.com/TahaAzizii/Webuka"
