@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 from pathlib import Path
 
+import webuka
 from webuka.cli import _project_files, main
 
 
@@ -42,3 +46,38 @@ def test_help_is_available_without_subcommand(capsys):
     output = capsys.readouterr().out
     assert "doctor" in output
     assert "init" in output
+
+
+def test_cli_imports_when_native_extension_is_unavailable():
+    package_parent = str(Path(webuka.__file__).resolve().parent.parent)
+    env = os.environ.copy()
+    env["PYTHONPATH"] = package_parent + os.pathsep + env.get("PYTHONPATH", "")
+    script = """
+import importlib.abc
+import sys
+
+class BlockNative(importlib.abc.MetaPathFinder):
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname == "webuka._native":
+            raise ModuleNotFoundError("native extension blocked for test")
+
+sys.meta_path.insert(0, BlockNative())
+import webuka
+from webuka.cli import build_parser
+
+assert callable(build_parser)
+try:
+    webuka.Webot("test-token")
+except RuntimeError as exc:
+    assert "Rust extension is unavailable" in str(exc)
+else:
+    raise AssertionError("Webot should fail clearly without the native extension")
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        env=env,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
