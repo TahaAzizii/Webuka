@@ -110,3 +110,42 @@ def test_router_rejects_updates_without_type():
             raise AssertionError("router must reject an update without type")
 
     asyncio.run(run())
+
+
+
+def test_router_rejects_malformed_receive_query_payloads():
+    import pytest
+    from webuka import ProtocolError
+
+    router = Router()
+    for payload in ({}, {"inline_message": None}, {"inline_message": ""}, {"inline_message": []}):
+        with pytest.raises(ProtocolError, match="inline_message object"):
+            asyncio.run(router.dispatch(Webot("test-token"), {
+                "type": "ReceiveQuery",
+                **payload,
+            }))
+
+
+def test_direct_and_router_callback_handlers_both_run_once_in_defined_order():
+    bot = Webot("test-token")
+    router = Router()
+    seen = []
+
+    @bot.on_callback()
+    async def direct(instance, message):
+        seen.append(("direct", message.button_id))
+
+    @router.callback()
+    async def routed(instance, message):
+        seen.append(("router", message.button_id))
+
+    bot.include_router(router)
+    asyncio.run(bot._dispatch_update({
+        "type": "ReceiveQuery",
+        "inline_message": {
+            "chat_id": "chat",
+            "aux_data": {"button_id": "ok"},
+        },
+    }))
+
+    assert seen == [("direct", "ok"), ("router", "ok")]
