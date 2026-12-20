@@ -804,3 +804,35 @@ def test_background_error_handler_failure_reaches_loop_exception_handler():
             loop.set_exception_handler(previous_handler)
 
     asyncio.run(run())
+
+
+def test_background_task_capacity_rejects_and_closes_unsubmitted_coroutine():
+    from webuka import CapacityError
+
+    bot = Webot("test-token", max_background_tasks=1)
+    release = asyncio.Event()
+
+    async def blocked_work():
+        await release.wait()
+
+    async def rejected_work():
+        return None
+
+    async def run():
+        first = bot.add_task(blocked_work())
+        rejected = rejected_work()
+        try:
+            bot.add_task(rejected)
+        except CapacityError as exc:
+            assert "capacity reached" in str(exc)
+        else:
+            raise AssertionError("task beyond configured capacity must be rejected")
+
+        assert rejected.cr_frame is None
+        assert len(bot._background_tasks) == 1
+        release.set()
+        await first
+        await asyncio.sleep(0)
+        assert not bot._background_tasks
+
+    asyncio.run(run())
