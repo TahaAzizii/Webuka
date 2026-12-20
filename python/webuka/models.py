@@ -283,7 +283,7 @@ class Message:
             raise ProtocolError("message payload must be an object")
         self.raw_data = _merge_update_context(raw, update)
         self._update_data = update
-        self.chat_id = str(update.get("chat_id") or raw.get("chat_id") or "")
+        self.chat_id = str(raw.get("chat_id") or update.get("chat_id") or "")
         self.chat_type = str(raw.get("chat_type") or update.get("chat_type") or "")
         self.message_id = str(raw.get("message_id") or update.get("message_id") or "")
         self.sender_id = str(raw.get("sender_id") or update.get("sender_id") or "")
