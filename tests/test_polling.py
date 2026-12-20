@@ -651,3 +651,69 @@ def test_cancellation_during_shutdown_handler_still_cleans_plugins():
         assert not bot._ready_event.is_set()
 
     asyncio.run(run())
+
+
+def test_all_shutdown_handlers_and_plugins_run_after_multiple_failures():
+    bot = Webot("test-token")
+    calls = []
+
+    class FirstPlugin:
+        name = "first-shutdown-error-plugin"
+
+        async def setup(self, instance):
+            calls.append("first-setup")
+
+        async def shutdown(self, instance):
+            calls.append("first-plugin-shutdown")
+            raise RuntimeError("first plugin shutdown error")
+
+    class SecondPlugin:
+        name = "second-shutdown-error-plugin"
+
+        async def setup(self, instance):
+            calls.append("second-setup")
+
+        async def shutdown(self, instance):
+            calls.append("second-plugin-shutdown")
+            raise ValueError("second plugin shutdown error")
+
+    @bot.on_shutdown()
+    async def first_shutdown_handler():
+        calls.append("first-handler")
+        raise LookupError("first handler error")
+
+    @bot.on_shutdown()
+    async def second_shutdown_handler():
+        calls.append("second-handler")
+        raise OSError("second handler error")
+
+    async def run():
+        await bot.load_plugin(FirstPlugin())
+        await bot.load_plugin(SecondPlugin())
+
+        async def fake_get_updates(**kwargs):
+            return {"data": {"updates": []}}
+
+        bot.get_updates = fake_get_updates
+        try:
+            await bot.start()
+        except LookupError as exc:
+            assert str(exc) == "first handler error"
+        else:
+            raise AssertionError("the first shutdown failure must propagate")
+
+        assert calls == [
+            "first-setup",
+            "second-setup",
+            "first-handler",
+            "second-handler",
+            "second-plugin-shutdown",
+            "first-plugin-shutdown",
+        ]
+        assert not bot.plugins.is_active("first-shutdown-error-plugin")
+        assert not bot.plugins.is_active("second-shutdown-error-plugin")
+        assert not bot.is_running
+        assert bot._stop_event is None
+        assert not bot._ready_event.is_set()
+
+    asyncio.run(run())
