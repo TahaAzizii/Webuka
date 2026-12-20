@@ -55,26 +55,30 @@ class MiddlewareManager:
         def decorator(function):
             try:
                 signature = inspect.signature(function)
-                parameters = tuple(signature.parameters.values())
-                accepts_varargs = any(
-                    parameter.kind is inspect.Parameter.VAR_POSITIONAL
-                    for parameter in parameters
-                )
-                positional_count = sum(
-                    parameter.kind in (
-                        inspect.Parameter.POSITIONAL_ONLY,
-                        inspect.Parameter.POSITIONAL_OR_KEYWORD,
-                    )
-                    for parameter in parameters
-                )
             except (TypeError, ValueError):
-                accepts_varargs = True
-                positional_count = 3
+                accepts_three = True
+                accepts_two = False
+            else:
+                marker = object()
+                try:
+                    signature.bind(marker, marker, marker)
+                    accepts_three = True
+                except TypeError:
+                    accepts_three = False
+                try:
+                    signature.bind(marker, marker)
+                    accepts_two = True
+                except TypeError:
+                    accepts_two = False
+                if not accepts_three and not accepts_two:
+                    raise TypeError(
+                        "middleware must accept (bot, message) or "
+                        "(bot, message, context)"
+                    )
+
 
             async def compatible(bot, message, context):
-                args = (bot, message, context)
-                if not accepts_varargs:
-                    args = args[:positional_count]
+                args = (bot, message, context) if accepts_three else (bot, message)
                 return await _call(function, *args)
 
             compatible.__wrapped__ = function
