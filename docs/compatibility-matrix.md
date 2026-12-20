@@ -34,7 +34,7 @@ A method name alone is not proof of compatibility. Before marking a feature comp
 - [x] Polling retry for transport failures and transient HTTP statuses (408, 425, 429, 5xx), with capped exponential backoff
 - [~] Reconnect policy is polling-only; webhook delivery retry remains the ASGI server/platform responsibility
 - [ ] Persistent delivery checkpoints with crash/replay guarantees
-- [ ] Complete typed models for every documented Update type
+- [~] Typed immutable message payload models added for file, sticker, poll/status, location/live-location, contact, forwarded-from and aux-data; full Update envelope and all event variants remain
 
 ## Messages and interactions
 
