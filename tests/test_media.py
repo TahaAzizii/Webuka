@@ -231,3 +231,25 @@ def test_send_media_requires_exactly_one_source():
                 raise AssertionError("ambiguous media source must be rejected")
 
     asyncio.run(run())
+
+
+def test_native_upload_infers_mime_in_rust_when_not_overridden(tmp_path):
+    server = ThreadingHTTPServer(("127.0.0.1", 0), TransferHandler)
+    server.download_body = b""
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address
+    bot = Webot("test-token", base_url=f"http://{host}:{port}/v3")
+    source = tmp_path / "report.pdf"
+    source.write_bytes(b"%PDF-1.7\nminimal")
+
+    try:
+        result = asyncio.run(bot.upload_media_file(
+            f"http://{host}:{port}/upload", str(source)
+        ))
+        assert result["data"]["file_id"] == "uploaded-file"
+        assert b"Content-Type: application/pdf" in server.upload_body
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
