@@ -90,6 +90,7 @@ class Webot:
         max_requests_per_second: float = 0,
         max_response_bytes: int = 4 * 1024 * 1024,
         max_upload_bytes: int = 50 * 1024 * 1024,
+        max_concurrent_transfers: int = 4,
         max_concurrent_handlers: int = 32,
         max_background_tasks: int = 1000,
         state_store: Any = None,
@@ -105,6 +106,7 @@ class Webot:
             ("max_concurrent_requests", max_concurrent_requests),
             ("max_response_bytes", max_response_bytes),
             ("max_upload_bytes", max_upload_bytes),
+            ("max_concurrent_transfers", max_concurrent_transfers),
             ("max_concurrent_handlers", max_concurrent_handlers),
             ("max_background_tasks", max_background_tasks),
         ):
@@ -116,6 +118,8 @@ class Webot:
             raise ValueError("max_response_bytes must not exceed 1 GiB")
         if max_upload_bytes > 1024 * 1024 * 1024:
             raise ValueError("max_upload_bytes must not exceed 1 GiB")
+        if max_concurrent_transfers > 1024:
+            raise ValueError("max_concurrent_transfers must not exceed 1024")
         max_requests_per_second = _finite_number(
             max_requests_per_second, "max_requests_per_second"
         )
@@ -206,6 +210,7 @@ class Webot:
             max_requests_per_second=max_requests_per_second,
             max_response_bytes=max_response_bytes,
             max_upload_bytes=max_upload_bytes,
+            max_concurrent_transfers=max_concurrent_transfers,
         )
 
     async def api_call(self, method: str, **params: Any) -> dict[str, Any]:
