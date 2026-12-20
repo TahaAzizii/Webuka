@@ -155,3 +155,79 @@ def test_get_file_url_rejects_malformed_nested_file_payload():
             raise AssertionError("malformed file metadata must raise ProtocolError")
 
     asyncio.run(run())
+
+
+def test_send_media_reuses_existing_file_id_without_upload():
+    bot = Webot("test-token")
+    calls = []
+
+    async def fake_api_call(method, **params):
+        calls.append((method, params))
+        return {"status": "OK", "data": {"message_id": "sent-message"}}
+
+    async def fail_upload(*args, **kwargs):
+        raise AssertionError("an existing file_id must not trigger an upload")
+
+    bot.api_call = fake_api_call
+    bot.upload_media_file = fail_upload
+
+    async def run():
+        result = await bot.send_document(
+            "chat-1", file_id="stored-file", text="reused caption",
+            reply_to_message_id="message-0",
+        )
+        assert result["data"]["message_id"] == "sent-message"
+        assert calls == [(
+            "sendFile",
+            {
+                "chat_id": "chat-1",
+                "file_id": "stored-file",
+                "text": "reused caption",
+                "reply_to_message_id": "message-0",
+            },
+        )]
+
+    asyncio.run(run())
+
+
+def test_resend_aliases_validate_file_id_and_reuse_send_file():
+    bot = Webot("test-token")
+    calls = []
+
+    async def fake_send_file(chat_id, file_id, **params):
+        calls.append((chat_id, file_id, params))
+        return {"status": "OK"}
+
+    bot.send_file = fake_send_file
+
+    async def run():
+        await bot.re_send("chat-2", file_id="file-2", caption="again")
+        await bot.resend_media("chat-3", file_id="file-3", text="once more")
+        assert calls == [
+            ("chat-2", "file-2", {"text": "again"}),
+            ("chat-3", "file-3", {"text": "once more"}),
+        ]
+        for invalid in ("", "   ", None):
+            try:
+                await bot.send_media("chat-4", file_id=invalid)
+            except ValueError as exc:
+                assert "file_id" in str(exc)
+            else:
+                raise AssertionError("invalid file_id must be rejected")
+
+    asyncio.run(run())
+
+
+def test_send_media_requires_exactly_one_source():
+    bot = Webot("test-token")
+
+    async def run():
+        for kwargs in ({}, {"path": "local.bin", "file_id": "existing"}):
+            try:
+                await bot.send_media("chat-5", **kwargs)
+            except ValueError as exc:
+                assert "exactly one" in str(exc)
+            else:
+                raise AssertionError("ambiguous media source must be rejected")
+
+    asyncio.run(run())
