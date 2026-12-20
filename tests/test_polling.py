@@ -1058,3 +1058,18 @@ def test_load_offset_rejects_corrupted_persisted_cursor_values():
             assert not bot.is_running
 
     asyncio.run(run())
+
+
+def test_polling_offset_survives_webot_restart_with_sqlite_state(tmp_path):
+    database = str(tmp_path / "webuka-state.sqlite3")
+
+    async def run():
+        first = Webot("test-token", state_db=database, persist_offset=True)
+        assert await first.save_offset_id("cursor-after-batch") is True
+        assert first._offset_id is None
+
+        restarted = Webot("test-token", state_db=database, persist_offset=True)
+        assert await restarted.load_offset_id() == "cursor-after-batch"
+        assert restarted._offset_id == "cursor-after-batch"
+
+    asyncio.run(run())
