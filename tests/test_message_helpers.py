@@ -511,3 +511,69 @@ def test_message_media_detection_uses_mime_and_explicit_type():
     assert video.is_video
     assert audio.is_audio and audio.is_voice
     assert gif.is_gif and not gif.is_photo
+
+
+def test_message_exposes_typed_media_and_auxiliary_models():
+    from webuka import (
+        AuxDataInfo, ContactInfo, FileInfo, ForwardedFromInfo,
+        LiveLocationInfo, LocationInfo, PollInfo, StickerInfo,
+    )
+
+    message = Message(None, {
+        "type": "NewMessage",
+        "chat_id": "chat",
+        "new_message": {
+            "file": {"file_id": "file-1", "file_name": "photo.png", "size": 123, "mime_type": "image/png"},
+            "sticker": {"sticker_id": "sticker-1", "emoji_character": "🙂", "file": {"file_id": "sticker-file"}},
+            "poll": {"question": "Choose", "options": ["A", "B"], "poll_status": {
+                "state": "Open", "selection_index": 1, "percent_vote_options": [40, 60],
+                "total_vote": 10, "show_total_votes": True,
+            }},
+            "location": {"latitude": "35.7", "longitude": "51.4"},
+            "live_location": {"start_time": "1", "live_period": 60,
+                              "current_location": {"latitude": "35.7", "longitude": "51.4"},
+                              "user_id": "u1", "status": "active", "last_update_time": "2"},
+            "contact_message": {"phone_number": "000", "first_name": "A", "last_name": "B"},
+            "forwarded_from": {"type_from": "User", "message_id": "m1",
+                               "from_chat_id": "c1", "from_sender_id": "u2"},
+            "aux_data": {"start_id": "s1", "button_id": "b1"},
+        },
+    })
+    assert isinstance(message.file_info, FileInfo)
+    assert message.file_info.file_id == "file-1"
+    assert isinstance(message.sticker_info, StickerInfo)
+    assert message.sticker_info.file.file_id == "sticker-file"
+    assert isinstance(message.poll_info, PollInfo)
+    assert message.poll_info.options == ("A", "B")
+    assert message.poll_info.poll_status.percent_vote_options == (40, 60)
+    assert isinstance(message.location_info, LocationInfo)
+    assert isinstance(message.live_location_info, LiveLocationInfo)
+    assert message.live_location_info.current_location.latitude == "35.7"
+    assert isinstance(message.contact_info, ContactInfo)
+    assert isinstance(message.forwarded_from_info, ForwardedFromInfo)
+    assert isinstance(message.aux_data_info, AuxDataInfo)
+
+
+def test_typed_message_models_ignore_malformed_nested_values():
+    message = Message(None, {
+        "type": "NewMessage",
+        "new_message": {
+            "file": [],
+            "sticker": "bad",
+            "poll": {"options": "not-a-list", "poll_status": {"percent_vote_options": "bad"}},
+            "location": None,
+            "live_location": {"current_location": []},
+            "contact_message": [],
+            "forwarded_from": "bad",
+            "aux_data": [],
+        },
+    })
+    assert message.file_info is None
+    assert message.sticker_info is None
+    assert message.poll_info.options == ()
+    assert message.poll_info.poll_status.percent_vote_options == ()
+    assert message.location_info is None
+    assert message.live_location_info.current_location is None
+    assert message.contact_info is None
+    assert message.forwarded_from_info is None
+    assert message.aux_data_info is None
