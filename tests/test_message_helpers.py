@@ -259,3 +259,31 @@ def test_message_model_prefers_new_message_when_both_payload_keys_exist():
     })
     assert message.message_id == "new"
     assert message.text == "new payload"
+
+
+
+def test_inline_message_normalizes_optional_button_id():
+    from webuka import InlineMessage
+
+    assert InlineMessage(None, {}).button_id is None
+    assert InlineMessage(None, {"aux_data": {}}).button_id is None
+    message = InlineMessage(None, {"aux_data": {"button_id": "choice-1"}})
+    assert message.button_id == "choice-1"
+
+
+def test_inline_message_rejects_malformed_aux_data_and_button_id():
+    from webuka import InlineMessage, ProtocolError
+
+    for payload in (
+        {"aux_data": "not-an-object"},
+        {"aux_data": []},
+        {"aux_data": {"button_id": 123}},
+        {"aux_data": {"button_id": ""}},
+        {"aux_data": {"button_id": "   "}},
+    ):
+        try:
+            InlineMessage(None, payload)
+        except ProtocolError:
+            pass
+        else:
+            raise AssertionError(f"malformed inline payload accepted: {payload!r}")
