@@ -1554,9 +1554,10 @@ impl NativeMemoryStateStore {
     }
 
     fn ttl(&self, namespace: &str, key: &str) -> PyResult<Option<f64>> {
-        let mut state = self.state.lock().map_err(|_| {
-            PyRuntimeError::new_err("memory state store lock is poisoned")
-        })?;
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| PyRuntimeError::new_err("memory state store lock is poisoned"))?;
         Self::purge_expired(&mut state, Instant::now());
         Ok(state
             .entries
@@ -1570,9 +1571,10 @@ impl NativeMemoryStateStore {
     }
 
     fn __len__(&self) -> PyResult<usize> {
-        let mut state = self.state.lock().map_err(|_| {
-            PyRuntimeError::new_err("memory state store lock is poisoned")
-        })?;
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| PyRuntimeError::new_err("memory state store lock is poisoned"))?;
         Self::purge_expired(&mut state, Instant::now());
         Ok(state.entries.len())
     }
