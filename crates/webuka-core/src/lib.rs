@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::sync::{Mutex, Semaphore};
 use tokio::time::Instant;
 use tokio_util::io::ReaderStream;
@@ -68,6 +68,34 @@ fn infer_content_type(path: &Path) -> &'static str {
         "woff2" => "font/woff2",
         _ => "application/octet-stream",
     }
+}
+
+fn sniff_content_type(header: &[u8]) -> Option<&'static str> {
+    if header.starts_with(b"\x89PNG\r\n\x1a\n") { return Some("image/png"); }
+    if header.starts_with(b"\xff\xd8\xff") { return Some("image/jpeg"); }
+    if header.starts_with(b"GIF87a") || header.starts_with(b"GIF89a") { return Some("image/gif"); }
+    if header.starts_with(b"%PDF-") { return Some("application/pdf"); }
+    if header.starts_with(b"PK\x03\x04") || header.starts_with(b"PK\x05\x06") || header.starts_with(b"PK\x07\x08") {
+        return Some("application/zip");
+    }
+    if header.starts_with(b"\x1f\x8b") { return Some("application/gzip"); }
+    if header.starts_with(b"Rar!\x1a\x07") { return Some("application/vnd.rar"); }
+    if header.starts_with(b"7z\xbc\xaf\x27\x1c") { return Some("application/x-7z-compressed"); }
+    if header.starts_with(b"fLaC") { return Some("audio/flac"); }
+    if header.starts_with(b"OggS") { return Some("audio/ogg"); }
+    if header.starts_with(b"ID3") { return Some("audio/mpeg"); }
+    if header.len() >= 12 && &header[..4] == b"RIFF" {
+        if &header[8..12] == b"WAVE" { return Some("audio/wav"); }
+        if &header[8..12] == b"WEBP" { return Some("image/webp"); }
+        if &header[8..12] == b"AVI " { return Some("video/x-msvideo"); }
+    }
+    if header.len() >= 12 && &header[4..8] == b"ftyp" { return Some("video/mp4"); }
+    if header.starts_with(b"\x00\x00\x01\x00") { return Some("image/vnd.microsoft.icon"); }
+    None
+}
+
+fn infer_upload_content_type(path: &Path, header: &[u8]) -> &'static str {
+    sniff_content_type(header).unwrap_or_else(|| infer_content_type(path))
 }
 
 fn is_loopback_host(url: &Url) -> bool {
@@ -406,11 +434,9 @@ impl NativeClient {
                 "file_name must be non-empty and contain no line breaks",
             ));
         }
-        let content_type = content_type.unwrap_or_else(|| infer_content_type(&path).to_owned());
-        if content_type.trim().is_empty()
-            || content_type.contains('\r')
-            || content_type.contains('\n')
-        {
+        if content_type.as_ref().is_some_and(|value| {
+            value.trim().is_empty() || value.contains('\r') || value.contains('\n')
+        }) {
             return Err(PyValueError::new_err(
                 "content_type must be a valid MIME type",
             ));
@@ -426,8 +452,6 @@ impl NativeClient {
         let rate_gate = Arc::clone(&self.rate_gate);
         let rate_limit_interval = self.rate_limit_interval;
         let limit = self.max_upload_bytes;
-        let content_type = content_type;
-
         pyo3_async_runtimes::tokio::future_into_py(py, async move {
             let _permit = permit;
             wait_for_rate_slot(&rate_gate, rate_limit_interval).await;
@@ -443,6 +467,16 @@ impl NativeClient {
                     "Upload file is {size} bytes; configured maximum is {limit} bytes"
                 )));
             }
+            let mut file = file;
+            let mut header = [0_u8; 512];
+            let header_len = file.read(&mut header).await.map_err(|err| {
+                PyRuntimeError::new_err(format!("Could not inspect upload file signature: {err}"))
+            })?;
+            file.seek(std::io::SeekFrom::Start(0)).await.map_err(|err| {
+                PyRuntimeError::new_err(format!("Could not rewind upload file: {err}"))
+            })?;
+            let detected_content_type = infer_upload_content_type(&path, &header[..header_len]);
+            let content_type = content_type.unwrap_or_else(|| detected_content_type.to_owned());
             let body = Body::wrap_stream(ReaderStream::new(file.take(size)));
             let part = Part::stream_with_length(body, size)
                 .file_name(name)
@@ -2056,6 +2090,26 @@ mod redirect_policy_tests {
         assert_eq!(infer_content_type(Path::new("clip.mp4")), "video/mp4");
         assert_eq!(
             infer_content_type(Path::new("unknown.custom")),
+            "application/octet-stream"
+        );
+    }
+
+    #[test]
+    fn upload_mime_sniffing_prefers_content_signature_over_extension() {
+        assert_eq!(
+            infer_upload_content_type(Path::new("renamed.jpg"), b"%PDF-1.7"),
+            "application/pdf"
+        );
+        assert_eq!(
+            infer_upload_content_type(Path::new("unknown.bin"), b"\\x89PNG\\r\\n\\x1a\\n"),
+            "image/png"
+        );
+        assert_eq!(
+            infer_upload_content_type(Path::new("clip.mp4"), b"not-a-known-signature"),
+            "video/mp4"
+        );
+        assert_eq!(
+            infer_upload_content_type(Path::new("plain.bin"), b"not-a-known-signature"),
             "application/octet-stream"
         );
     }
