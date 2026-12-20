@@ -128,6 +128,15 @@ def test_on_update_receives_typed_message_and_inline_query_models():
             },
         })
         await bot._dispatch_update({
+            "type": "UpdatedMessage",
+            "updated_message": {
+                "chat_id": "chat-1",
+                "message_id": "message-1",
+                "sender_id": "user-1",
+                "text": "edited",
+            },
+        })
+        await bot._dispatch_update({
             "type": "ReceiveQuery",
             "inline_message": {
                 "chat_id": "chat-2",
@@ -140,6 +149,7 @@ def test_on_update_receives_typed_message_and_inline_query_models():
     asyncio.run(run())
     assert seen == [
         ("NewMessage", "chat-1", True, False),
+        ("UpdatedMessage", "chat-1", True, False),
         ("ReceiveQuery", "chat-2", False, True),
     ]
 
@@ -187,3 +197,20 @@ def test_on_update_preserves_legacy_raw_dictionary_alias():
     }))
 
     assert seen == [(True, "group-legacy")]
+
+
+
+def test_on_typed_update_without_filter_receives_generic_event_types():
+    bot = Webot("test-token")
+    seen = []
+
+    @bot.on_typed_update()
+    async def on_any(instance, update):
+        seen.append(update.type)
+
+    async def run():
+        await bot._dispatch_update({"type": "ChatUpdated", "chat_id": "g1"})
+        await bot._dispatch_update({"type": "UserStatusChanged", "user_id": "u1"})
+
+    asyncio.run(run())
+    assert seen == ["ChatUpdated", "UserStatusChanged"]
