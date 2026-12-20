@@ -163,6 +163,7 @@ class Webot:
         self._callback_handlers: list[dict[str, Any]] = []
         self._inline_query_handlers: list[dict[str, Any]] = []
         self._event_handlers: list[dict[str, Any]] = []
+        self._update_handlers: list[dict[str, Any]] = []
         self.middleware = MiddlewareManager()
         self._routers: list[Router] = []
         self.conversations = ConversationManager(self)
@@ -1275,7 +1276,8 @@ class Webot:
         for registry in (
             self._message_handlers, self._edited_message_handlers,
             self._callback_handlers, self._inline_query_handlers,
-            self._event_handlers, self._startup_handlers, self._shutdown_handlers,
+            self._event_handlers, self._update_handlers,
+            self._startup_handlers, self._shutdown_handlers,
             self._error_handlers,
         ):
             old_size = len(registry)
@@ -1448,6 +1450,7 @@ class Webot:
             "edited_message_handlers": len(self._edited_message_handlers),
             "callback_handlers": len(self._callback_handlers),
             "event_handlers": len(self._event_handlers),
+            "update_handlers": len(self._update_handlers),
             "routers": len(self._routers),
         }
 
@@ -1646,7 +1649,21 @@ class Webot:
         return decorator
 
     def on_update(self, event_type: Any = None):
-        return self.on_event(event_type)
+        """Register a handler that receives a typed Update for every update family.
+
+        Unlike on_event(), this handler receives Update rather than the legacy
+        raw dictionary. Existing on_event() callbacks keep their dictionary API.
+        """
+        allowed = _normalize_event_types(event_type)
+
+        def decorator(function):
+            self._update_handlers.append({
+                "function": function,
+                "event_types": allowed,
+            })
+            return function
+
+        return decorator
 
     async def load_plugin(self, plugin: Any, *, name: str | None = None) -> str:
         return await self.plugins.load(plugin, name=name)
@@ -1749,6 +1766,29 @@ class Webot:
         update_type = update.get("type")
         if not isinstance(update_type, str) or not update_type.strip():
             raise ProtocolError("update is missing a non-empty type field")
+
+        typed_handlers = tuple(self._update_handlers)
+        if typed_handlers:
+            typed_update = Update.from_payload(self, update)
+            typed_registrations = [
+                {
+                    "kind": "event",
+                    "event_types": (
+                        sorted(entry["event_types"], key=str)
+                        if entry["event_types"] is not None else None
+                    ),
+                }
+                for entry in typed_handlers
+            ]
+            for index in match_handler_indices(update, typed_registrations):
+                entry = typed_handlers[index]
+                try:
+                    await self._run_registered_handler(
+                        entry["function"], typed_update, self, typed_update
+                    )
+                except Exception as exc:
+                    await self._report_handler_error(exc)
+
         if update_type == "ReceiveQuery":
             if "inline_message" not in update or not isinstance(update["inline_message"], dict):
                 raise ProtocolError("ReceiveQuery update must contain an inline_message object")
