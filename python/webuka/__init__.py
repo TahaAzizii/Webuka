@@ -10,7 +10,6 @@ import asyncio
 import inspect
 import math
 import sys
-import mimetypes
 import time
 import uuid
 from typing import Any, Iterable
@@ -626,9 +625,10 @@ class Webot:
         self, upload_url: str, path: str, *, file_name: str | None = None,
         content_type: str | None = None,
     ) -> dict[str, Any]:
-        mime = content_type or mimetypes.guess_type(str(path))[0] or "application/octet-stream"
         try:
-            return await self._client.upload_file(upload_url, str(path), file_name, mime)
+            return await self._client.upload_file(
+                upload_url, str(path), file_name, content_type
+            )
         except RuntimeError as exc:
             raise translate_native_error(exc) from exc
 
