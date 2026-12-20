@@ -28,6 +28,27 @@ For poll details, `poll_options`, `poll_state`, `poll_total_vote` and the other
 The original Webuka names (`chat_id`, `sender_id`, `has_media`, typed `poll_info`,
 and `live_location_info`) remain available. No Rust internals are exposed.
 
+## Automatic update context
+
+`Webot` receives updates and builds each `Message` from the update payload. Applications do
+not need to pass identifiers into the handler or manually populate message fields:
+
+```python
+@bot.on_message_group()
+async def handle(bot, message):
+    print(message.chat_id)
+    print(message.sender_id)
+    print(message.message_id)
+    print(message.chat_type)
+    print(message.text)
+```
+
+`chat_id` and `sender_id` arguments on `on_message_group()` or `on_message_private()` are optional
+filters for selecting particular chats or senders. They are not required for normal
+message handling. The same automatically extracted context is available to every
+registered handler.
+
+
 
 ## Per-chat sessions
 

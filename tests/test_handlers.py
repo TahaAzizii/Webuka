@@ -447,3 +447,94 @@ def test_private_message_filters_reject_empty_and_malformed_id_iterables():
             bot.on_message_private(**{option: {"user": "metadata"}})
         with pytest.raises(TypeError, match="iterable of strings"):
             bot.on_message_private(**{option: b"user"})
+
+
+def test_group_message_filters_match_chat_sender_and_media_options():
+    bot = Webot("test-token")
+    seen = []
+
+    @bot.on_message_group(
+        chat_id=["group-1"],
+        sender_id="user-7",
+        sender_type="User",
+        allow_forwarded=False,
+        allow_files=False,
+    )
+    async def handler(instance, message):
+        seen.append(message.text)
+
+    async def run():
+        await bot._dispatch_update({
+            "type": "NewMessage", "chat_id": "group-1", "chat_type": "Group",
+            "new_message": {"message_id": "1", "sender_id": "user-7",
+                            "sender_type": "User", "text": "accepted"},
+        })
+        await bot._dispatch_update({
+            "type": "NewMessage", "chat_id": "other-group", "chat_type": "Group",
+            "new_message": {"message_id": "2", "sender_id": "user-7",
+                            "sender_type": "User", "text": "wrong chat"},
+        })
+        await bot._dispatch_update({
+            "type": "NewMessage", "chat_id": "group-1", "chat_type": "Group",
+            "new_message": {"message_id": "3", "sender_id": "user-7",
+                            "sender_type": "User", "text": "forwarded",
+                            "forwarded_from": {"type_from": "User"}},
+        })
+        await bot._dispatch_update({
+            "type": "NewMessage", "chat_id": "group-1", "chat_type": "Group",
+            "new_message": {"message_id": "4", "sender_id": "other-user",
+                            "sender_type": "User", "text": "wrong sender"},
+        })
+
+    asyncio.run(run())
+    assert seen == ["accepted"]
+
+
+def test_group_message_filters_reject_invalid_options():
+    import pytest
+
+    bot = Webot("test-token")
+    with pytest.raises(ValueError, match="empty iterable"):
+        bot.on_message_group(chat_id=[])
+    with pytest.raises(ValueError, match="sender_id"):
+        bot.on_message_group(sender_id=[""])
+    with pytest.raises(TypeError, match="allow_files"):
+        bot.on_message_group(allow_files=1)
+    with pytest.raises(TypeError, match="iterable of strings"):
+        bot.on_message_group(chat_id=123)
+
+
+def test_group_handler_uses_identifiers_extracted_from_update_automatically():
+    bot = Webot("test-token")
+    received = []
+
+    @bot.on_message_group()
+    async def handler(instance, message):
+        received.append((
+            message.chat_id,
+            message.sender_id,
+            message.message_id,
+            message.chat_type,
+            message.text,
+        ))
+
+    async def run():
+        await bot._dispatch_update({
+            "type": "NewMessage",
+            "chat_id": "auto-group-id",
+            "chat_type": "Group",
+            "new_message": {
+                "message_id": "auto-message-id",
+                "sender_id": "auto-sender-id",
+                "text": "hello from update",
+            },
+        })
+
+    asyncio.run(run())
+    assert received == [(
+        "auto-group-id",
+        "auto-sender-id",
+        "auto-message-id",
+        "Group",
+        "hello from update",
+    )]
