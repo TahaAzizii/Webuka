@@ -14,6 +14,7 @@ import mimetypes
 import sys
 import time
 import uuid
+from urllib.parse import urlsplit
 from typing import Any, Iterable
 
 from ._native import NativeClient, NativePollScheduler, NativePollingOffset, NativeRetryPolicy, NativeUpdateQueue, match_handler_indices, parse_poll_response, version
@@ -718,13 +719,34 @@ class Webot:
         return await self.api_call("setCommands", bot_commands=commands)
 
     async def update_bot_endpoints(self, url: str, endpoint_type: str) -> dict[str, Any]:
+        """Register one of Rubika's five webhook endpoint event types."""
         allowed_types = {
-            "ReceiveUpdate", "ReceiveInlineMessage",
-            "GetSelectionItem", "SearchSelectionItems",
+            "ReceiveUpdate",
+            "ReceiveInlineMessage",
+            "ReceiveQuery",
+            "GetSelectionItem",
+            "SearchSelectionItems",
         }
-        if not isinstance(url, str) or not url.startswith("https://"):
-            raise ValueError("url must be an HTTPS endpoint URL")
-        if endpoint_type not in allowed_types:
+        if not isinstance(url, str) or not url or url != url.strip():
+            raise ValueError("url must be a non-empty HTTPS endpoint URL")
+        try:
+            parsed_url = urlsplit(url)
+            hostname = parsed_url.hostname
+        except ValueError:
+            parsed_url = None
+            hostname = None
+        if (
+            parsed_url is None
+            or parsed_url.scheme.lower() != "https"
+            or not hostname
+            or parsed_url.username is not None
+            or parsed_url.password is not None
+            or parsed_url.fragment
+        ):
+            raise ValueError(
+                "url must be a valid HTTPS endpoint URL without credentials or a fragment"
+            )
+        if not isinstance(endpoint_type, str) or endpoint_type not in allowed_types:
             raise ValueError(
                 "endpoint_type must be one of: " + ", ".join(sorted(allowed_types))
             )

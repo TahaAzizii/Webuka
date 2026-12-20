@@ -29,7 +29,7 @@ This file is a roadmap; the detailed branch status is maintained in [compatibili
 
 - [~] Polling: native bounded queue, atomic batch admission, Rust per-chat grouping and built-in handler metadata matching; network polling loop/retry/offset orchestration remains Python
 - [x] Optional state-backed offset save/load
-- [~] ASGI webhook receiver with secret validation, body limit, bounded concurrency and deduplication
+- [~] ASGI webhook receiver with secret validation, body limit, bounded concurrency and deduplication; `updateBotEndpoints` now accepts all five registered endpoint types, including `ReceiveQuery`, with HTTPS URL validation
 - [ ] Move polling loop, retry/backoff, reconnect and offset cursor policy into Rust
 - [ ] Durable delivery semantics with explicit acknowledgement/replay guarantees
 - [~] Added typed immutable models for file, sticker, poll/status, location/live-location, contact, forwarded-from and aux-data payloads, plus a typed Update envelope for messages, inline queries and pass-through unknown events; event-specific schemas remain
