@@ -375,7 +375,7 @@ def test_normal_stop_cancels_and_drains_registered_background_tasks():
                     "new_message": {
                         "message_id": "message",
                         "sender_id": "user",
-                        "text": "stop",
+                        "text": "/stop",
                     },
                 }]
             }
