@@ -836,3 +836,36 @@ def test_background_task_capacity_rejects_and_closes_unsubmitted_coroutine():
         assert not bot._background_tasks
 
     asyncio.run(run())
+
+
+def test_background_failure_during_shutdown_does_not_spawn_error_handler_task():
+    bot = Webot("test-token")
+    reported = []
+    error_handler_called = []
+
+    @bot.on_error()
+    async def error_handler(instance, error):
+        error_handler_called.append(error)
+
+    async def failing_work():
+        raise RuntimeError("late background failure")
+
+    async def run():
+        loop = asyncio.get_running_loop()
+        previous_handler = loop.get_exception_handler()
+        loop.set_exception_handler(lambda current_loop, context: reported.append(context))
+        try:
+            bot._background_tasks_closing = True
+            task = bot.add_task(failing_work())
+            await asyncio.gather(task, return_exceptions=True)
+            await asyncio.sleep(0)
+            assert not error_handler_called
+            assert len(reported) == 1
+            assert reported[0]["message"] == "Webot background task failed during shutdown"
+            assert str(reported[0]["exception"]) == "late background failure"
+            assert not bot._background_tasks
+        finally:
+            bot._background_tasks_closing = False
+            loop.set_exception_handler(previous_handler)
+
+    asyncio.run(run())
