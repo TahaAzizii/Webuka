@@ -8,7 +8,7 @@ import threading
 from concurrent.futures import Future, TimeoutError as FutureTimeoutError
 from typing import Any, Callable
 
-from .models import Message as AsyncMessage
+from .models import InlineMessage as AsyncInlineMessage, Message as AsyncMessage
 from .validation import finite_number
 
 
@@ -114,6 +114,31 @@ class SyncMessage:
         return self._bot.delete_message(self.chat_id, self.message_id)
 
 
+class SyncInlineMessage:
+    """Blocking wrapper for callback/inline interaction updates."""
+
+    __slots__ = ("_bot", "_message")
+
+    def __init__(self, bot: "Bot", message: AsyncInlineMessage) -> None:
+        self._bot = bot
+        self._message = message
+
+    def __getattr__(self, name: str) -> Any:
+        target = getattr(self._message, name)
+        if inspect.isawaitable(target):
+            return self._bot._run(target)
+        if inspect.iscoroutinefunction(target):
+            def blocking(*args: Any, **kwargs: Any) -> Any:
+                return self._bot._run(target(*args, **kwargs))
+            return blocking
+        return target
+
+    def reply(self, text: str, **options: Any) -> dict[str, Any]:
+        return self._bot._run(self._message.reply(text, **options))
+
+    answer = reply
+
+
 class _SyncAPIProxy:
     __slots__ = ("_bot",)
 
@@ -200,9 +225,9 @@ class _SyncConversationManager:
         result = self._bot._run(self._bot._webot.conversations.ask(chat_id, text, **options))
         return SyncMessage(self._bot, result)
 
-    def wait_for_callback(self, chat_id: str, **options: Any) -> SyncMessage:
+    def wait_for_callback(self, chat_id: str, **options: Any) -> SyncInlineMessage:
         result = self._bot._run(self._bot._webot.conversations.wait_for_callback(chat_id, **options))
-        return SyncMessage(self._bot, result)
+        return SyncInlineMessage(self._bot, result)
 
     def ask_choice(self, chat_id: str, text: str, choices: list[str], **options: Any) -> str:
         return self._bot._run(self._bot._webot.conversations.ask_choice(chat_id, text, choices, **options))
@@ -427,7 +452,7 @@ class Bot:
                 raise TypeError("Bot handlers must be regular def functions; use Webot for async handlers")
 
             async def dispatch(_webot: Any, message: Any) -> None:
-                await self._invoke_sync_handler(function, self, SyncMessage(self, message))
+                await self._invoke_sync_handler(function, self, SyncInlineMessage(self, message))
 
             self._webot.on_callback(button_id)(dispatch)
             return function
@@ -441,7 +466,7 @@ class Bot:
                 raise TypeError("Bot handlers must be regular def functions; use Webot for async handlers")
 
             async def dispatch(_webot: Any, message: Any) -> None:
-                await self._invoke_sync_handler(function, self, SyncMessage(self, message))
+                await self._invoke_sync_handler(function, self, SyncInlineMessage(self, message))
 
             self._webot.on_inline_query(button_id)(dispatch)
             return function
