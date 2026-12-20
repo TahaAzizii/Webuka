@@ -1407,7 +1407,13 @@ class Webot:
                             pass
                     self._polling_lease_owner = None
                     raise
+                except BaseException:
+                    # Storage failures (for example SQLITE_BUSY or disk errors)
+                    # must not leave a phantom owner on this Webot instance.
+                    self._polling_lease_owner = None
+                    raise
                 if self._polling_lease_token is None:
+                    self._polling_lease_owner = None
                     raise RuntimeError(
                         f"another Webot currently owns polling key {self.offset_key!r}"
                     )
