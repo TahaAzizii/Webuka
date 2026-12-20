@@ -288,3 +288,20 @@ def test_chat_keypad_inherits_inline_button_helpers_like_rubka():
         "Simple", "CameraImage", "AskLocation"
     ]
     assert builder.rows == keypad["rows"]
+
+
+def test_string_picker_preserves_rubka_nullable_id_and_calendar_positional_args():
+    picker = InlineBuilder.button_string_picker(None, None, ["A", "B"], "A")
+    assert picker == {
+        "id": None,
+        "type": "StringPicker",
+        "button_text": "انتخاب",
+        "button_string_picker": {"items": ["A", "B"], "default_value": "A"},
+    }
+    calendar = InlineBuilder.button_calendar(
+        "date", "Date", "DatePersian", "1405/01/01", "1400", "1410"
+    )
+    assert calendar["button_calendar"] == {
+        "title": "Date", "type": "DatePersian",
+        "default_value": "1405/01/01", "min_year": "1400", "max_year": "1410",
+    }
