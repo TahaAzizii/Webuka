@@ -131,3 +131,9 @@ def test_client_rejects_unbounded_resource_configuration():
             pass
         else:
             raise AssertionError(f"invalid client configuration must be rejected: {options}")
+
+
+def test_sync_inline_message_is_exported_from_package_root():
+    from webuka import SyncInlineMessage
+
+    assert SyncInlineMessage is webuka.SyncInlineMessage
