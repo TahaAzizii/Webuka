@@ -1730,7 +1730,7 @@ class Webot:
         if update_type == "ReceiveQuery":
             if "inline_message" not in update or not isinstance(update["inline_message"], dict):
                 raise ProtocolError("ReceiveQuery update must contain an inline_message object")
-            inline_message = InlineMessage(self, update["inline_message"])
+            inline_message = InlineMessage(self, update["inline_message"], update)
             self.conversations.resolve_callback(inline_message)
             registrations = [
                 {"kind": "callback", "button_id": entry["button_id"]}
