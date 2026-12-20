@@ -731,3 +731,33 @@ def test_inline_message_nested_fields_override_outer_update_fields():
     assert message.chat_id == "nested-chat"
     assert message.text == "nested text"
     assert message.button_id == "nested-button"
+
+
+def test_nested_message_context_wins_over_conflicting_outer_update_fields():
+    from webuka import Message
+
+    message = Message(Webot("test-token"), {
+        "type": "NewMessage",
+        "chat_id": "outer-chat",
+        "chat_type": "outer-type",
+        "message_id": "outer-message",
+        "sender_id": "outer-sender",
+        "text": "outer text",
+        "new_message": {
+            "chat_id": "nested-chat",
+            "chat_type": "nested-type",
+            "message_id": "nested-message",
+            "sender_id": "nested-sender",
+            "text": "nested text",
+            "file": {"file_id": "nested-file"},
+            "aux_data": {"button_id": "nested-button"},
+        },
+    })
+
+    assert message.chat_id == "nested-chat"
+    assert message.chat_type == "nested-type"
+    assert message.message_id == "nested-message"
+    assert message.sender_id == "nested-sender"
+    assert message.text == "nested text"
+    assert message.file_id == "nested-file"
+    assert message.aux_data_info.button_id == "nested-button"
