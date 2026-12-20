@@ -746,7 +746,7 @@ class Webot:
         """Send a GIF using Rubika's file media type and a .gif filename."""
         file_name = options.get("file_name")
         if file_name is None:
-            source_name = str(path).replace("\\\\", "/").rsplit("/", 1)[-1] if path is not None else "gif"
+            source_name = str(path).replace("\\", "/").rsplit("/", 1)[-1] if path is not None else "gif"
             stem = source_name.rsplit(".", 1)[0] if "." in source_name else source_name
             file_name = f"{stem or 'gif'}.gif"
         elif not str(file_name).lower().endswith(".gif"):
