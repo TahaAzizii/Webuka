@@ -45,9 +45,9 @@ This file is a roadmap; the detailed branch status is maintained in [compatibili
 
 ## 4. Keyboards and callbacks
 
-- [x] ChatKeypad and InlineBuilder row-based APIs, including send-button join/URL helpers and Rubka-compatible text-only `create_simple_keyboard` / legacy `create_link_button` helpers
+- [x] ChatKeypad and InlineBuilder row-based APIs, including Rubka on_time_keyboard output, inherited inline button helpers on ChatKeypadBuilder, correct legacy button enum values and URL-link payload; Webuka retains one_time_keyboard as an input alias
 - [x] Generic custom-button escape hatch
-- [~] Named builders generate structured payloads for documented inline button families; optional legacy `location_image_url` and simple-keyboard payload compatibility are covered by unit tests, but live API integration tests remain
+- [~] Named builders generate structured payloads for documented inline button families; location image URL and simple-keyboard payload compatibility are covered by unit tests; live API integration tests remain
 - [ ] Validate every button payload against live API schemas
 - [ ] Dedicated remove/disable keypad helpers and callback integration tests
 
