@@ -395,3 +395,25 @@ def test_sync_wait_for_callback_returns_inline_wrapper(monkeypatch):
     assert not hasattr(message, "edit")
     assert not hasattr(message, "delete")
     bot.close()
+
+
+def test_sync_message_wrapper_can_be_saved_and_retrieved():
+    from webuka import Message
+    from webuka.sync import SyncMessage
+
+    bot = Bot("test-token")
+    message = Message(bot._webot, {
+        "type": "NewMessage",
+        "chat_id": "sync-chat",
+        "new_message": {
+            "message_id": "sync-message",
+            "sender_id": "sync-user",
+            "text": "from sync facade",
+        },
+    })
+    wrapped = SyncMessage(bot, message)
+    bot.save_message(wrapped)
+    saved = bot.get_message("sync-chat", "sync-message")
+    assert saved is not None
+    assert saved["text"] == "from sync facade"
+    bot.close()
