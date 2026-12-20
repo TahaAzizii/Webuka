@@ -13,6 +13,13 @@ def _payload_dict(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+
+def _merge_update_context(payload: dict[str, Any], update: dict[str, Any] | None) -> dict[str, Any]:
+    """Merge envelope defaults with event payload; payload fields always win."""
+    if not isinstance(update, dict):
+        return dict(payload)
+    return {**update, **payload}
+
 def _payload_str(data: dict[str, Any], key: str) -> str | None:
     value = data.get(key)
     return value if isinstance(value, str) else None
@@ -274,7 +281,7 @@ class Message:
             raw = update
         if not isinstance(raw, dict):
             raise ProtocolError("message payload must be an object")
-        self.raw_data = raw
+        self.raw_data = _merge_update_context(raw, update)
         self._update_data = update
         self.chat_id = str(update.get("chat_id") or raw.get("chat_id") or "")
         self.chat_type = str(raw.get("chat_type") or update.get("chat_type") or "")
@@ -286,8 +293,8 @@ class Message:
             if self.text.lstrip().startswith("/") and len(self.text.lstrip().split()) > 1
             else []
         )
-        self.file = raw.get("file")
-        self.aux_data = raw.get("aux_data")
+        self.file = self.raw_data.get("file")
+        self.aux_data = self.raw_data.get("aux_data")
 
     @property
     def session(self) -> dict[str, Any]:
@@ -989,15 +996,18 @@ class InlineMessage:
     """Callback/inline interaction context received from a Rubika update."""
 
     __slots__ = (
-        "bot", "raw_data", "chat_id", "message_id", "sender_id",
+        "bot", "raw_data", "_update_data", "chat_id", "message_id", "sender_id",
         "text", "file", "location", "aux_data", "button_id",
     )
 
-    def __init__(self, bot: Any, raw_data: dict[str, Any]) -> None:
+    def __init__(
+        self, bot: Any, raw_data: dict[str, Any], update_data: dict[str, Any] | None = None
+    ) -> None:
         if not isinstance(raw_data, dict):
             raise ProtocolError("inline message payload must be an object")
         self.bot = bot
-        self.raw_data = raw_data
+        self._update_data = update_data if isinstance(update_data, dict) else {}
+        self.raw_data = _merge_update_context(raw_data, self._update_data)
         self.chat_id = str(raw_data.get("chat_id") or "")
         self.message_id = str(raw_data.get("message_id") or "")
         self.sender_id = str(raw_data.get("sender_id") or "")
@@ -1374,7 +1384,7 @@ class Update:
             payload = value.get("inline_message")
             if not isinstance(payload, dict):
                 raise ProtocolError("ReceiveQuery update requires an inline_message object")
-            inline_message = InlineMessage(bot, payload)
+            inline_message = InlineMessage(bot, payload, value)
             chat_id = inline_message.chat_id or chat_id
         return cls(
             type=update_type,
