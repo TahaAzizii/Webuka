@@ -396,3 +396,53 @@ def test_sqlite_lease_recovers_after_owner_process_exits_without_release(tmp_pat
             process.terminate()
             process.join(timeout=5)
         result_queue.close()
+
+
+def _race_for_sqlite_lease_in_child_process(database_path, start_event, result_queue, owner):
+    if not start_event.wait(timeout=10):
+        result_queue.put(("timeout", owner))
+        return
+
+    async def acquire():
+        store = SQLiteStateStore(database_path)
+        token = await store.acquire_lease(
+            "process-race", owner, namespace="webuka.polling", ttl=5
+        )
+        result_queue.put((owner, token))
+
+    asyncio.run(acquire())
+
+
+def test_sqlite_lease_acquisition_is_exclusive_across_processes(tmp_path):
+    database = str(tmp_path / "process-exclusive.sqlite3")
+    context = multiprocessing.get_context("spawn")
+    start_event = context.Event()
+    result_queue = context.Queue()
+    processes = [
+        context.Process(
+            target=_race_for_sqlite_lease_in_child_process,
+            args=(database, start_event, result_queue, owner),
+        )
+        for owner in ("worker-a", "worker-b")
+    ]
+    for process in processes:
+        process.start()
+
+    try:
+        start_event.set()
+        results = [result_queue.get(timeout=15) for _ in processes]
+        for process in processes:
+            process.join(timeout=10)
+            assert process.exitcode == 0
+
+        acquired = [(owner, token) for owner, token in results if token is not None]
+        rejected = [(owner, token) for owner, token in results if token is None]
+        assert len(acquired) == 1
+        assert acquired[0][1] == 1
+        assert len(rejected) == 1
+    finally:
+        for process in processes:
+            if process.is_alive():
+                process.terminate()
+                process.join(timeout=5)
+        result_queue.close()
