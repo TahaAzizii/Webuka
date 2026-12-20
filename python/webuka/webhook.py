@@ -14,7 +14,9 @@ def _deduplication_key(update: dict[str, Any]) -> str | None:
     if explicit_id is not None and str(explicit_id):
         return "id:" + str(explicit_id)
     update_type = update.get("type")
-    if update_type not in {"NewMessage", "UpdatedMessage", "RemovedMessage", "ReceiveQuery"}:
+    # Every typed event can be delivered more than once, not only message
+    # updates. Hash the normalized event payload when the provider omits an ID.
+    if not isinstance(update_type, str) or not update_type.strip():
         return None
     try:
         canonical = json.dumps(
