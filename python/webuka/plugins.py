@@ -14,6 +14,7 @@ class PluginManager:
         self._active: set[str] = set()
         self._starting: set[str] = set()
         self._stopping: set[str] = set()
+        self._shutting_down = False
 
     @staticmethod
     def _plugin_name(plugin: Any) -> str:
@@ -35,7 +36,7 @@ class PluginManager:
                 pass
 
     async def load(self, plugin: Any, *, name: str | None = None) -> str:
-        if getattr(self.bot, "_background_tasks_closing", False):
+        if getattr(self.bot, "_background_tasks_closing", False) or self._shutting_down:
             raise RuntimeError("cannot load plugins while Webot is shutting down")
         if isinstance(plugin, str):
             # Importing a plugin executes its module code; only load trusted modules.
@@ -69,6 +70,8 @@ class PluginManager:
         return plugin_name
 
     async def unload(self, name: str) -> bool:
+        if self._shutting_down:
+            raise RuntimeError("cannot unload plugins while plugin shutdown_all is running")
         if name in self._starting:
             raise RuntimeError(f"cannot unload plugin '{name}' while setup is running")
         if name in self._stopping:
@@ -94,6 +97,10 @@ class PluginManager:
         return True
 
     async def setup_all(self) -> None:
+        if self._shutting_down:
+            raise RuntimeError("cannot set up plugins while plugin shutdown_all is running")
+        if self._stopping:
+            raise RuntimeError("cannot set up plugins while a plugin shutdown is running")
         for name, plugin in tuple(self._plugins.items()):
             if name in self._active:
                 continue
@@ -115,26 +122,34 @@ class PluginManager:
                 self._starting.discard(name)
 
     async def shutdown_all(self) -> None:
+        if self._shutting_down:
+            raise RuntimeError("plugin shutdown_all is already running")
+        if self._starting:
+            names = ", ".join(sorted(self._starting))
+            raise RuntimeError(f"cannot shut down plugins while setup is running: {names}")
+        self._shutting_down = True
         first_error: BaseException | None = None
-        for name, plugin in reversed(tuple(self._plugins.items())):
-            if name not in self._active:
-                continue
-            self._stopping.add(name)
-            try:
-                shutdown = getattr(plugin, "shutdown", None)
-                if shutdown is not None:
-                    if not callable(shutdown):
-                        raise TypeError(f"plugin '{name}' shutdown attribute must be callable")
-                    await self.bot._invoke(shutdown, self.bot)
-            except BaseException as exc:
-                if first_error is None:
-                    first_error = exc
-            finally:
-                self._stopping.discard(name)
-                self._active.discard(name)
+        try:
+            for name, plugin in reversed(tuple(self._plugins.items())):
+                if name not in self._active:
+                    continue
+                self._stopping.add(name)
+                try:
+                    shutdown = getattr(plugin, "shutdown", None)
+                    if shutdown is not None:
+                        if not callable(shutdown):
+                            raise TypeError(f"plugin '{name}' shutdown attribute must be callable")
+                        await self.bot._invoke(shutdown, self.bot)
+                except BaseException as exc:
+                    if first_error is None:
+                        first_error = exc
+                finally:
+                    self._stopping.discard(name)
+                    self._active.discard(name)
+        finally:
+            self._shutting_down = False
         if first_error is not None:
             raise first_error
-
     def list_plugins(self) -> list[str]:
         return list(self._plugins)
 
