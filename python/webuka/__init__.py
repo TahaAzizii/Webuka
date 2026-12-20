@@ -1060,8 +1060,98 @@ class Webot:
     def on_message_reply(self, filters: Any = None, commands: Any = None):
         return self.on_message(filters=self._and_filters(filters, lambda m: m.is_reply), commands=commands)
 
-    def on_message_private(self, filters: Any = None, commands: Any = None):
-        return self.on_message(filters=self._and_filters(filters, lambda m: m.is_private), commands=commands)
+    def on_message_private(
+        self,
+        filters: Any = None,
+        commands: Any = None,
+        *,
+        chat_id: str | Iterable[str] | None = None,
+        sender_id: str | Iterable[str] | None = None,
+        sender_type: str | None = None,
+        allow_forwarded: bool = True,
+        allow_files: bool = True,
+        allow_stickers: bool = True,
+        allow_polls: bool = True,
+        allow_contacts: bool = True,
+        allow_locations: bool = True,
+        min_text_length: int | None = None,
+        max_text_length: int | None = None,
+        contains: str | None = None,
+        startswith: str | None = None,
+        endswith: str | None = None,
+        case_sensitive: bool = False,
+    ):
+        """Register a private-message handler with Rubka-style built-in filters."""
+        def normalize_ids(value: str | Iterable[str] | None, name: str):
+            if value is None:
+                return None
+            values = [value] if isinstance(value, str) else list(value)
+            if any(not isinstance(item, str) or not item for item in values):
+                raise ValueError(f"{name} must contain non-empty strings")
+            return frozenset(values)
+
+        chat_ids = normalize_ids(chat_id, "chat_id")
+        sender_ids = normalize_ids(sender_id, "sender_id")
+        if sender_type is not None and (not isinstance(sender_type, str) or not sender_type):
+            raise ValueError("sender_type must be a non-empty string or None")
+        for name, value in (
+            ("allow_forwarded", allow_forwarded),
+            ("allow_files", allow_files),
+            ("allow_stickers", allow_stickers),
+            ("allow_polls", allow_polls),
+            ("allow_contacts", allow_contacts),
+            ("allow_locations", allow_locations),
+            ("case_sensitive", case_sensitive),
+        ):
+            if not isinstance(value, bool):
+                raise TypeError(f"{name} must be a boolean")
+        for name, value in (("min_text_length", min_text_length), ("max_text_length", max_text_length)):
+            if value is not None and (isinstance(value, bool) or not isinstance(value, int) or value < 0):
+                raise ValueError(f"{name} must be a non-negative integer or None")
+        if min_text_length is not None and max_text_length is not None and min_text_length > max_text_length:
+            raise ValueError("min_text_length cannot exceed max_text_length")
+        for name, value in (("contains", contains), ("startswith", startswith), ("endswith", endswith)):
+            if value is not None and not isinstance(value, str):
+                raise TypeError(f"{name} must be a string or None")
+
+        def matches(message):
+            if not message.is_private:
+                return False
+            if chat_ids is not None and message.chat_id not in chat_ids:
+                return False
+            if sender_ids is not None and message.sender_id not in sender_ids:
+                return False
+            if sender_type is not None and message.sender_type != sender_type:
+                return False
+            if not allow_forwarded and message.is_forwarded:
+                return False
+            if not allow_stickers and message.is_sticker:
+                return False
+            if not allow_files and message.has_file and not message.is_sticker:
+                return False
+            if not allow_polls and message.is_poll:
+                return False
+            if not allow_contacts and message.is_contact:
+                return False
+            if not allow_locations and message.is_location:
+                return False
+            text = message.text if isinstance(message.text, str) else ""
+            candidate = text if case_sensitive else text.casefold()
+            expected = (contains, startswith, endswith)
+            expected = tuple(value if case_sensitive or value is None else value.casefold() for value in expected)
+            if min_text_length is not None and len(text) < min_text_length:
+                return False
+            if max_text_length is not None and len(text) > max_text_length:
+                return False
+            if expected[0] is not None and expected[0] not in candidate:
+                return False
+            if expected[1] is not None and not candidate.startswith(expected[1]):
+                return False
+            if expected[2] is not None and not candidate.endswith(expected[2]):
+                return False
+            return True
+
+        return self.on_message(filters=self._and_filters(filters, matches), commands=commands)
 
     def on_message_group(self, filters: Any = None, commands: Any = None):
         return self.on_message(filters=self._and_filters(filters, lambda m: m.is_group), commands=commands)
