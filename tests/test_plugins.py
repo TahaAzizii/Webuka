@@ -173,3 +173,54 @@ def test_cancelled_setup_all_cleans_partially_started_plugin():
         assert not bot.plugins.is_active(plugin.name)
 
     asyncio.run(run())
+
+
+def test_plugin_name_override_rejects_non_string_values():
+    bot = Webot("test-token")
+
+    class Plugin:
+        name = "valid-default"
+
+    async def run():
+        for invalid in ([], {}, 42, True):
+            try:
+                await bot.load_plugin(Plugin(), name=invalid)
+            except TypeError as exc:
+                assert "must be a string" in str(exc)
+            else:
+                raise AssertionError(f"invalid plugin name accepted: {invalid!r}")
+        assert bot.get_plugins() == []
+
+    asyncio.run(run())
+
+
+def test_plugin_name_override_rejects_empty_or_padded_values():
+    bot = Webot("test-token")
+
+    class Plugin:
+        name = "valid-default"
+
+    async def run():
+        for invalid in ("", "   ", " padded ", "\\tname"):
+            try:
+                await bot.load_plugin(Plugin(), name=invalid)
+            except ValueError as exc:
+                assert "non-empty" in str(exc)
+            else:
+                raise AssertionError(f"invalid plugin name accepted: {invalid!r}")
+        assert bot.get_plugins() == []
+
+    asyncio.run(run())
+
+
+def test_plugin_name_override_is_used_when_valid():
+    bot = Webot("test-token")
+
+    class Plugin:
+        name = "plugin-default"
+
+    async def run():
+        assert await bot.load_plugin(Plugin(), name="custom-name") == "custom-name"
+        assert bot.get_plugins() == ["custom-name"]
+
+    asyncio.run(run())
