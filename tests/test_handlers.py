@@ -809,3 +809,40 @@ def test_edited_message_command_matching_uses_nested_payload_by_default():
     }))
 
     assert seen == [("edited-message", "/edited corrected", ["corrected"])]
+
+
+
+def test_rubka_callback_decorator_aliases_share_callback_dispatch():
+    bot = Webot("test-token")
+    seen = []
+
+    @bot.on_callback_query("legacy-on")
+    async def on_callback_query(instance, message):
+        seen.append(("on_callback_query", message.button_id))
+
+    @bot.callback_query_handler("legacy-handler")
+    async def callback_query_handler(instance, message):
+        seen.append(("callback_query_handler", message.button_id))
+
+    @bot.callback_query("legacy-call")
+    async def callback_query(instance, message):
+        seen.append(("callback_query", message.button_id))
+
+    async def run():
+        for button_id in ("legacy-on", "legacy-handler", "legacy-call"):
+            await bot._dispatch_update({
+                "type": "ReceiveQuery",
+                "inline_message": {
+                    "chat_id": "chat-1",
+                    "message_id": f"message-{button_id}",
+                    "sender_id": "user-1",
+                    "aux_data": {"button_id": button_id},
+                },
+            })
+
+    asyncio.run(run())
+    assert seen == [
+        ("on_callback_query", "legacy-on"),
+        ("callback_query_handler", "legacy-handler"),
+        ("callback_query", "legacy-call"),
+    ]
