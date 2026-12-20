@@ -221,3 +221,48 @@ def test_receive_query_dispatches_valid_inline_message_payload():
     }))
 
     assert seen == [("chat-1", "confirm")]
+
+
+
+def test_callback_routing_uses_same_button_id_as_inline_message_context():
+    bot = Webot("test-token")
+    seen = []
+
+    @bot.on_callback("safe-action")
+    async def expected(instance, message):
+        seen.append(("expected", message.button_id))
+
+    @bot.on_callback("other-action")
+    async def wrong(instance, message):
+        seen.append(("wrong", message.button_id))
+
+    # A conflicting top-level value must not override aux_data.button_id.
+    asyncio.run(bot._dispatch_update({
+        "type": "ReceiveQuery",
+        "inline_message": {
+            "chat_id": "chat-1",
+            "aux_data": {"button_id": "safe-action"},
+            "button_id": "other-action",
+        },
+    }))
+
+    assert seen == [("expected", "safe-action")]
+
+
+def test_callback_routing_does_not_use_noncanonical_top_level_button_id():
+    bot = Webot("test-token")
+    seen = []
+
+    @bot.on_callback("top-level-only")
+    async def callback(instance, message):
+        seen.append(message.button_id)
+
+    asyncio.run(bot._dispatch_update({
+        "type": "ReceiveQuery",
+        "inline_message": {
+            "chat_id": "chat-1",
+            "button_id": "top-level-only",
+        },
+    }))
+
+    assert seen == []
