@@ -10,6 +10,7 @@ import asyncio
 import inspect
 import json
 import math
+import mimetypes
 import sys
 import time
 import uuid
@@ -943,6 +944,14 @@ class Webot:
 
     async def get_url_file(self, file_id: str) -> str:
         return self._extract_download_url(await self.get_file(file_id))
+
+    @staticmethod
+    def get_extension(content_type: str) -> str:
+        """Return a filename extension for a MIME content type, or an empty string."""
+        if not isinstance(content_type, str):
+            raise TypeError("content_type must be a string")
+        extension = mimetypes.guess_extension(content_type.strip().lower())
+        return extension or ""
 
     async def get_file(self, file_id: str) -> dict[str, Any]:
         return await self.api_call("getFile", file_id=file_id)
