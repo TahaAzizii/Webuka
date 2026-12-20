@@ -1286,3 +1286,33 @@ def test_polling_lease_requires_persistent_offset_and_supported_store(tmp_path):
         assert "acquire_lease" in str(exc)
     else:
         raise AssertionError("lease option accepted by an unsupported state store")
+
+
+def test_lease_enabled_webot_cannot_write_offset_without_ownership(tmp_path):
+    database = str(tmp_path / "guarded-offset.sqlite3")
+
+    async def run():
+        owner = Webot(
+            "test-token", state_db=database, persist_offset=True,
+            offset_key="guarded", polling_lease_ttl=5,
+        )
+        non_owner = Webot(
+            "test-token", state_db=database, persist_offset=True,
+            offset_key="guarded", polling_lease_ttl=5,
+        )
+        await owner.state.set(
+            "guarded", "last-known-good", namespace="webuka.runtime"
+        )
+
+        try:
+            await non_owner.save_offset_id("unauthorized-cursor")
+        except RuntimeError as exc:
+            assert "only be saved while this Webot holds its lease" in str(exc)
+        else:
+            raise AssertionError("lease-enabled Webot wrote an offset without ownership")
+
+        assert await owner.state.get(
+            "guarded", namespace="webuka.runtime"
+        ) == "last-known-good"
+
+    asyncio.run(run())
