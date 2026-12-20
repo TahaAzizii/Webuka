@@ -1375,10 +1375,10 @@ class Webot:
         return self._client.available_request_slots()
 
 
-from .sync import Bot, SyncScheduledTask
+from .sync import Bot, SyncInlineMessage, SyncScheduledTask
 
 __all__ = [
-    "APIError", "Bot", "SyncScheduledTask", "ChatKeypadBuilder", "CapacityError", "HTTPError", "NativeClient",
+    "APIError", "Bot", "SyncInlineMessage", "SyncScheduledTask", "ChatKeypadBuilder", "CapacityError", "HTTPError", "NativeClient",
     "ProtocolError", "ResponseLimitError", "TransportError", "TransferError", "TransferLimitError",
     "InlineBuilder", "InlineMessage", "JoinResult", "Message", "Webot", "WebukaError", "Router", "MiddlewareManager", "MiddlewarePriority", "MiddlewareExecutionError", "Conversation", "ConversationManager", "WebhookApp", "PluginManager", "MemoryStateStore", "SQLiteStateStore", "StateCapacityError", "__version__", "filters", "version",
 ]
