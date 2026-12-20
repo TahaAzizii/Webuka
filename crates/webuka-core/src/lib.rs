@@ -1407,58 +1407,12 @@ impl NativeMemoryStateStore {
         }
         Self::compact_expirations(state);
     }
-}
 
-#[pymethods]
-impl NativeMemoryStateStore {
-    #[new]
-    #[pyo3(signature = (capacity = 10000))]
-    fn new(capacity: usize) -> PyResult<Self> {
-        if capacity == 0 || capacity > 10_000_000 {
-            return Err(PyValueError::new_err(
-                "capacity must be between 1 and 10,000,000",
-            ));
-        }
-        Ok(Self {
-            capacity,
-            state: std::sync::Mutex::new(MemoryState::default()),
-        })
-    }
-
-    fn get(
-        &self,
-        py: Python<'_>,
-        namespace: &str,
-        key: &str,
-        default: &Bound<'_, PyAny>,
-    ) -> PyResult<Py<PyAny>> {
-        let value = {
-            let mut state = self
-                .state
-                .lock()
-                .map_err(|_| PyRuntimeError::new_err("memory state store lock is poisoned"))?;
-            Self::purge_expired(&mut state, Instant::now());
-            state
-                .entries
-                .get(&(namespace.to_owned(), key.to_owned()))
-                .map(|entry| entry.value.clone())
-        };
-        match value {
-            Some(value) => pythonize::pythonize(py, &value)
-                .map(|object| object.unbind())
-                .map_err(|err| {
-                    PyValueError::new_err(format!("Could not convert stored state value: {err}"))
-                }),
-            None => Ok(default.clone().unbind()),
-        }
-    }
-
-    #[pyo3(signature = (namespace, key, value, ttl=None))]
-    fn set(
+    fn set_value(
         &self,
         namespace: String,
         key: String,
-        value: &Bound<'_, PyAny>,
+        value: Value,
         ttl: Option<f64>,
     ) -> PyResult<()> {
         if namespace.is_empty() || key.is_empty() {
@@ -1466,7 +1420,54 @@ impl NativeMemoryStateStore {
                 "state namespace and key must be non-empty strings",
             ));
         }
+        let expires_at = match ttl {
+            None => None,
+            Some(seconds) => {
+                if !seconds.is_finite() || seconds <= 0.0 {
+                    return Err(PyValueError::new_err(
+                        "ttl must be a finite number greater than zero",
+                    ));
+                }
+                let duration = Duration::try_from_secs_f64(seconds)
+                    .map_err(|_| PyValueError::new_err("ttl is outside the supported range"))?;
+                Some(Instant::now().checked_add(duration).ok_or_else(|| {
+                    PyValueError::new_err("ttl exceeds the supported expiration range")
+                })?)
+            }
+        };
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| PyRuntimeError::new_err("memory state store lock is poisoned"))?;
+        Self::purge_expired(&mut state, Instant::now());
+        let identity = (namespace.clone(), key.clone());
+        if !state.entries.contains_key(&identity) && state.entries.len() >= self.capacity {
+            return Err(PyRuntimeError::new_    fn set(
+        &self,
+        namespace: String,
+        key: String,
+        value: &Bound<'_, PyAny>,
+        ttl: Option<f64>,
+    ) -> PyResult<()> {
         let value: Value = pythonize::depythonize(value).map_err(|err| {
+            PyValueError::new_err(format!("state value must be JSON serializable: {err}"))
+        })?;
+        self.set_value(namespace, key, value, ttl)
+    }
+
+    fn set_json(
+        &self,
+        namespace: String,
+        key: String,
+        payload: &str,
+        ttl: Option<f64>,
+    ) -> PyResult<()> {
+        let value: Value = serde_json::from_str(payload).map_err(|err| {
+            PyValueError::new_err(format!("state value must be valid JSON: {err}"))
+        })?;
+        self.set_value(namespace, key, value, ttl)
+    }
+     let value: Value = pythonize::depythonize(value).map_err(|err| {
             PyValueError::new_err(format!("state value must be JSON serializable: {err}"))
         })?;
         let expires_at = match ttl {
