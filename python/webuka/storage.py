@@ -257,6 +257,46 @@ class SQLiteStateStore:
 
         return await asyncio.to_thread(operation)
 
+
+    async def set_with_lease(
+        self, key: str, value: Any, lease_key: str, owner: str,
+        fencing_token: int, *, namespace: str = "default",
+        lease_namespace: str = "default", ttl: float | None = None,
+    ) -> bool:
+        """Atomically persist state only while the supplied lease generation is current."""
+        namespace, key = _validate_key(key, namespace)
+        lease_namespace, lease_key = _validate_key(lease_key, lease_namespace)
+        if not isinstance(owner, str) or not owner:
+            raise ValueError("lease owner must be a non-empty string")
+        if isinstance(fencing_token, bool) or not isinstance(fencing_token, int) or fencing_token < 1:
+            raise ValueError("fencing_token must be a positive integer")
+        payload = _encode(value)
+        ttl = _validate_ttl(ttl)
+        expires_at = None if ttl is None else time.time() + ttl
+        if expires_at is not None and not math.isfinite(expires_at):
+            raise ValueError("ttl is too large to represent an expiration time")
+
+        def operation():
+            with self._connection() as connection:
+                connection.execute("BEGIN IMMEDIATE")
+                now = time.time()
+                lease = connection.execute(
+                    "SELECT 1 FROM webuka_polling_leases WHERE namespace=? "
+                    "AND lease_key=? AND owner=? AND fencing_token=? AND expires_at>?",
+                    (lease_namespace, lease_key, owner, fencing_token, now),
+                ).fetchone()
+                if lease is None:
+                    return False
+                connection.execute(
+                    "INSERT INTO webuka_state(namespace,state_key,value_json,expires_at) "
+                    "VALUES(?,?,?,?) ON CONFLICT(namespace,state_key) DO UPDATE SET "
+                    "value_json=excluded.value_json, expires_at=excluded.expires_at",
+                    (namespace, key, payload, expires_at),
+                )
+                return True
+
+        return await asyncio.to_thread(operation)
+
     async def renew_lease(
         self, key: str, owner: str, fencing_token: int, *,
         namespace: str = "default", ttl: float = 30.0,
