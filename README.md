@@ -179,7 +179,7 @@ Use the `Markdown` and `HTML` helpers to format messages without treating untrus
 ```python
 from webuka import HTML, Markdown
 
-markdown_text = Markdown.bold("Welcome") + "\\n" + Markdown.link(
+markdown_text = Markdown.bold("Welcome") + "\n" + Markdown.link(
     "Open Webuka", "https://github.com/TahaAzizii/Webuka"
 )
 html_text = HTML.bold("Welcome") + "<br>" + HTML.link(
