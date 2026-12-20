@@ -502,3 +502,39 @@ def test_group_message_filters_reject_invalid_options():
         bot.on_message_group(allow_files=1)
     with pytest.raises(TypeError, match="iterable of strings"):
         bot.on_message_group(chat_id=123)
+
+
+def test_group_handler_uses_identifiers_extracted_from_update_automatically():
+    bot = Webot("test-token")
+    received = []
+
+    @bot.on_message_group()
+    async def handler(instance, message):
+        received.append((
+            message.chat_id,
+            message.sender_id,
+            message.message_id,
+            message.chat_type,
+            message.text,
+        ))
+
+    async def run():
+        await bot._dispatch_update({
+            "type": "NewMessage",
+            "chat_id": "auto-group-id",
+            "chat_type": "Group",
+            "new_message": {
+                "message_id": "auto-message-id",
+                "sender_id": "auto-sender-id",
+                "text": "hello from update",
+            },
+        })
+
+    asyncio.run(run())
+    assert received == [(
+        "auto-group-id",
+        "auto-sender-id",
+        "auto-message-id",
+        "Group",
+        "hello from update",
+    )]
