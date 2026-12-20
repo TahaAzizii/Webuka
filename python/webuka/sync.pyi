@@ -58,6 +58,8 @@ class SyncMessage:
     def delete(self) -> dict[str, Any]: ...
 
 class SyncInlineMessage:
+    bot: Any
+    raw_data: dict[str, Any]
     chat_id: str
     message_id: str
     sender_id: str
