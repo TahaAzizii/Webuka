@@ -45,14 +45,43 @@ class MiddlewareManager:
 
     def __init__(self) -> None:
         self._before: list[tuple[int, int, Callable[..., Any]]] = []
-
-    def __call__(self, priority=MiddlewarePriority.NORMAL):
-        """Register a before-handler middleware using Rubka's ``@bot.middleware()`` syntax."""
-        return self.before_middleware(priority)
         self._after: list[tuple[int, int, Callable[..., Any]]] = []
         self._error: list[tuple[int, int, Callable[..., Any]]] = []
         self._sequence = 0
         self._native_tables: dict[str, tuple[tuple[tuple[int, int], ...], NativeMiddlewareTable]] = {}
+
+    def __call__(self, priority=MiddlewarePriority.NORMAL):
+        """Register Rubka-style middleware accepting either (bot, message) or context too."""
+        def decorator(function):
+            try:
+                signature = inspect.signature(function)
+                parameters = tuple(signature.parameters.values())
+                accepts_varargs = any(
+                    parameter.kind is inspect.Parameter.VAR_POSITIONAL
+                    for parameter in parameters
+                )
+                positional_count = sum(
+                    parameter.kind in (
+                        inspect.Parameter.POSITIONAL_ONLY,
+                        inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                    )
+                    for parameter in parameters
+                )
+            except (TypeError, ValueError):
+                accepts_varargs = True
+                positional_count = 3
+
+            async def compatible(bot, message, context):
+                args = (bot, message, context)
+                if not accepts_varargs:
+                    args = args[:positional_count]
+                return await _call(function, *args)
+
+            compatible.__wrapped__ = function
+            self.add_before_middleware(compatible, priority)
+            return function
+
+        return decorator
 
     def _add(self, phase, bucket, function, priority):
         if not callable(function):
@@ -90,7 +119,10 @@ class MiddlewareManager:
         removed = False
         for phase, bucket in (("before", self._before), ("after", self._after), ("error", self._error)):
             old_size = len(bucket)
-            bucket[:] = [item for item in bucket if item[2] != function]
+            bucket[:] = [
+                item for item in bucket
+                if item[2] != function and getattr(item[2], "__wrapped__", None) != function
+            ]
             if len(bucket) != old_size:
                 self._native_tables.pop(phase, None)
                 removed = True
