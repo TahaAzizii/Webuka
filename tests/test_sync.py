@@ -239,10 +239,10 @@ def test_sync_conversation_context_manager_wraps_send_and_response(monkeypatch):
     from webuka import Message
     bot = Bot("test-token")
     sent = []
-    async def send(text, **options):
+    async def send(self, text, **options):
         sent.append((text, options))
         return {"ok": True}
-    async def get_response(*, timeout=None, predicate=None):
+    async def get_response(self, *, timeout=None, predicate=None):
         return Message(bot._webot, {
             "type": "NewMessage", "chat_id": "chat-3",
             "new_message": {"message_id": "m3", "sender_id": "u3", "text": "done"},
