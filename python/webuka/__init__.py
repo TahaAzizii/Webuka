@@ -20,7 +20,7 @@ from .models import (
     LiveLocationInfo, LocationInfo, Message, PollInfo, PollStatusInfo, StickerInfo, Update,
     _is_active_member, _member_payload, _member_status,
 )
-from .keyboards import ChatKeypadBuilder, InlineBuilder
+from .keyboards import ChatKeypadBuilder, InlineBuilder, create_simple_keyboard
 from .formatting import HTML, Markdown
 from .router import Router
 from .middleware import MiddlewareExecutionError, MiddlewareManager, MiddlewarePriority
@@ -1750,7 +1750,7 @@ class Webot:
 from .sync import Bot, SyncInlineMessage, SyncScheduledTask
 
 __all__ = [
-    "APIError", "Bot", "SyncInlineMessage", "SyncScheduledTask", "ChatKeypadBuilder", "CapacityError", "HTTPError", "NativeClient",
+    "APIError", "Bot", "SyncInlineMessage", "SyncScheduledTask", "ChatKeypadBuilder", "create_simple_keyboard", "CapacityError", "HTTPError", "NativeClient",
     "ProtocolError", "ResponseLimitError", "TransportError", "TransferError", "TransferLimitError",
     "HTML", "Markdown", "InlineBuilder", "InlineMessage", "JoinResult", "Message", "AuxDataInfo", "ContactInfo", "FileInfo", "ForwardedFromInfo", "LiveLocationInfo", "LocationInfo", "PollInfo", "PollStatusInfo", "StickerInfo", "Update", "Webot", "WebukaError", "Router", "MiddlewareManager", "MiddlewarePriority", "MiddlewareExecutionError", "Conversation", "ConversationManager", "WebhookApp", "PluginManager", "MemoryStateStore", "SQLiteStateStore", "StateCapacityError", "__version__", "filters", "version",
 ]
