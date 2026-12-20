@@ -69,7 +69,7 @@ A method name alone is not proof of compatibility. Before marking a feature comp
 - [~] Sticker send/reply convenience methods; live API contract test remains
 - [~] File-ID reuse and Rubka-compatible `re_send` / `resend_media` helpers added; mini-GIF and bot-avatar helpers remain
 - [~] Rust-enforced upload/download size cap, filename MIME fallback and content-signature sniffing for common images/audio/video/documents/archives; broader MIME validation remains
-- [ ] Transfer progress callbacks and a dedicated bounded parallel transfer queue (individual transfers already use Rust request admission limits)
+- [~] Dedicated Rust transfer semaphore bounds concurrent uploads/downloads independently from the shared request-admission limit; transfer progress callbacks and queued scheduling remain
 
 ## Chats, groups and channels
 
