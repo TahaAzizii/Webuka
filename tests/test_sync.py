@@ -36,13 +36,27 @@ def test_sync_methods_fail_clearly_inside_running_loop():
     asyncio.run(run())
 
 
-def test_sync_callback_handler_receives_inline_button_id():
+def test_sync_callback_handler_receives_inline_wrapper_and_can_reply(monkeypatch):
+    from webuka.sync import SyncInlineMessage
+
     bot = Bot("test-token")
     seen = []
 
+    async def send_message(self, chat_id, text, **options):
+        return {"chat_id": chat_id, "text": text, **options}
+
+    monkeypatch.setattr(type(bot._webot), "send_message", send_message)
+
     @bot.on_callback("open")
     def callback(instance, message):
-        seen.append((instance is bot, message.button_id))
+        seen.append((
+            instance is bot,
+            isinstance(message, SyncInlineMessage),
+            message.button_id,
+            hasattr(message, "edit"),
+            hasattr(message, "delete"),
+            message.reply("received"),
+        ))
 
     asyncio.run(bot._webot._dispatch_update({
         "type": "ReceiveQuery",
@@ -53,7 +67,7 @@ def test_sync_callback_handler_receives_inline_button_id():
             "aux_data": {"button_id": "open"},
         },
     }))
-    assert seen == [(True, "open")]
+    assert seen == [(True, True, "open", False, False, {"chat_id": "chat", "text": "received"})]
 
 
 def test_sync_scheduled_message_returns_result_and_runs_once(monkeypatch):
@@ -317,4 +331,32 @@ def test_sync_conversation_cancel_and_snapshot_run_on_bot_loop(monkeypatch):
     assert bot.conversations.get_pending_asks() == [{"chat_id": "chat"}]
     assert observed["cancel_thread"] == observed["pending_thread"]
     assert observed["cancel_thread"] == bot._loop_thread.name
+    bot.close()
+
+
+
+def test_sync_wait_for_callback_returns_inline_wrapper(monkeypatch):
+    from webuka import InlineMessage
+    from webuka.sync import SyncInlineMessage
+
+    bot = Bot("test-token")
+
+    async def wait_for_callback(chat_id, **options):
+        return InlineMessage(bot._webot, {
+            "chat_id": chat_id,
+            "message_id": "m-callback",
+            "sender_id": "user-7",
+            "aux_data": {"button_id": "confirm"},
+        })
+
+    monkeypatch.setattr(
+        type(bot._webot.conversations),
+        "wait_for_callback",
+        lambda self, chat_id, **options: wait_for_callback(chat_id, **options),
+    )
+    message = bot.conversations.wait_for_callback("chat-7", button_id="confirm")
+    assert isinstance(message, SyncInlineMessage)
+    assert (message.chat_id, message.button_id) == ("chat-7", "confirm")
+    assert not hasattr(message, "edit")
+    assert not hasattr(message, "delete")
     bot.close()
