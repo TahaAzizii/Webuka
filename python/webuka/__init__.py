@@ -17,7 +17,8 @@ from typing import Any, Iterable
 
 from ._native import NativeClient, NativePollScheduler, NativePollingOffset, NativeRetryPolicy, NativeUpdateQueue, match_handler_indices, parse_poll_response, version
 from .models import (
-    AuxDataInfo, ContactInfo, FileInfo, ForwardedFromInfo, InlineMessage, JoinResult,\n    LiveLocationInfo, LocationInfo, Message, PollInfo, PollStatusInfo, StickerInfo,
+    AuxDataInfo, ContactInfo, FileInfo, ForwardedFromInfo, InlineMessage, JoinResult,
+    LiveLocationInfo, LocationInfo, Message, PollInfo, PollStatusInfo, StickerInfo,
     _is_active_member, _member_payload, _member_status,
 )
 from .keyboards import ChatKeypadBuilder, InlineBuilder
