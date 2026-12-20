@@ -1085,10 +1085,22 @@ class Webot:
         def normalize_ids(value: str | Iterable[str] | None, name: str):
             if value is None:
                 return None
-            values = [value] if isinstance(value, str) else list(value)
-            if any(not isinstance(item, str) or not item for item in values):
+            if isinstance(value, str):
+                values = [value]
+            else:
+                if isinstance(value, (bytes, bytearray, dict)):
+                    raise TypeError(f"{name} must be a string or an iterable of strings")
+                try:
+                    values = list(value)
+                except TypeError as exc:
+                    raise TypeError(
+                        f"{name} must be a string or an iterable of strings"
+                    ) from exc
+            if not values:
+                raise ValueError(f"{name} cannot be an empty iterable")
+            if any(not isinstance(item, str) or not item.strip() for item in values):
                 raise ValueError(f"{name} must contain non-empty strings")
-            return frozenset(values)
+            return frozenset(item.strip() for item in values)
 
         chat_ids = normalize_ids(chat_id, "chat_id")
         sender_ids = normalize_ids(sender_id, "sender_id")
