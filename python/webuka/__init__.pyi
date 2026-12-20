@@ -1,7 +1,7 @@
 from typing import Any, Iterable
 
 from ._native import NativeClient
-from .models import InlineMessage, JoinResult, Message
+from .models import (AuxDataInfo, ContactInfo, FileInfo, ForwardedFromInfo, InlineMessage, JoinResult, LiveLocationInfo, LocationInfo, Message, PollInfo, PollStatusInfo, StickerInfo)
 from .keyboards import ChatKeypadBuilder, InlineBuilder
 from .router import Router
 from .middleware import MiddlewareExecutionError, MiddlewareManager, MiddlewarePriority
