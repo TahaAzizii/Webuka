@@ -114,3 +114,98 @@ def test_disable_inline_keyboard_can_remove_without_editing_text():
         "chat-1", "message-1", text=None, delay=0
     ))
     assert calls == [("chat-1", "message-1", {})]
+
+
+
+def test_update_bot_endpoints_accepts_all_five_rubka_endpoint_types():
+    bot = Webot("test-token")
+    calls = []
+
+    async def fake_api_call(method, **params):
+        calls.append((method, params))
+        return {"status": "OK"}
+
+    bot.api_call = fake_api_call
+    endpoint_types = (
+        "ReceiveUpdate",
+        "ReceiveInlineMessage",
+        "ReceiveQuery",
+        "GetSelectionItem",
+        "SearchSelectionItems",
+    )
+
+    async def run():
+        for endpoint_type in endpoint_types:
+            result = await bot.update_bot_endpoints(
+                "https://example.com/rubika/webhook", endpoint_type
+            )
+            assert result == {"status": "OK"}
+
+    asyncio.run(run())
+    assert calls == [
+        (
+            "updateBotEndpoints",
+            {"url": "https://example.com/rubika/webhook", "type": endpoint_type},
+        )
+        for endpoint_type in endpoint_types
+    ]
+
+
+def test_update_bot_endpoint_alias_accepts_receive_query_and_legacy_type_keyword():
+    bot = Webot("test-token")
+    captured = {}
+
+    async def fake_api_call(method, **params):
+        captured.update(method=method, params=params)
+        return {"status": "OK"}
+
+    bot.api_call = fake_api_call
+    result = asyncio.run(
+        bot.update_bot_endpoint(
+            url="https://example.com/webhook", type="ReceiveQuery"
+        )
+    )
+    assert result == {"status": "OK"}
+    assert captured == {
+        "method": "updateBotEndpoints",
+        "params": {"url": "https://example.com/webhook", "type": "ReceiveQuery"},
+    }
+
+
+@pytest.mark.parametrize(
+    "endpoint_type",
+    [None, "", "Unknown", [], {}],
+)
+def test_update_bot_endpoints_rejects_invalid_endpoint_types(endpoint_type):
+    bot = Webot("test-token")
+
+    async def run():
+        with pytest.raises(ValueError, match="endpoint_type"):
+            await bot.update_bot_endpoints(
+                "https://example.com/webhook", endpoint_type
+            )
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "",
+        " http://example.com/webhook",
+        "http://example.com/webhook",
+        "https://",
+        "https:///missing-host",
+        "https://user:pass@example.com/webhook",
+        "https://example.com/webhook#fragment",
+        "https://[invalid-ipv6/webhook",
+    ],
+)
+def test_update_bot_endpoints_rejects_invalid_or_unsafe_urls(url):
+    bot = Webot("test-token")
+
+    async def run():
+        with pytest.raises(ValueError, match="url"):
+            await bot.update_bot_endpoints(url, "ReceiveUpdate")
+
+    asyncio.run(run())
