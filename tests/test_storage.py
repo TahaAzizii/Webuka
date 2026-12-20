@@ -156,6 +156,7 @@ def test_memory_store_none_default_and_capacity_reclamation():
         assert await store.get("present", default=missing) is None
         assert len(store) == 1
         assert store.remaining_capacity == 0
+        assert await store.delete("present")
 
         await store.set("expiring", "soon", ttl=0.03)
         await asyncio.sleep(0.05)
