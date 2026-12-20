@@ -1179,3 +1179,251 @@ def test_concurrent_webots_persist_independent_offsets_to_shared_sqlite_store(tm
         ]
 
     asyncio.run(run())
+
+
+def test_polling_lease_rejects_second_webot_and_releases_on_stop(tmp_path):
+    database = str(tmp_path / "exclusive-polling.sqlite3")
+
+    async def run():
+        first = Webot(
+            "test-token", state_db=database, persist_offset=True,
+            offset_key="exclusive", polling_lease_ttl=1.0,
+        )
+        second = Webot(
+            "test-token", state_db=database, persist_offset=True,
+            offset_key="exclusive", polling_lease_ttl=1.0,
+        )
+        entered = asyncio.Event()
+
+        async def blocked_poll(*, offset_id=None, limit=None):
+            entered.set()
+            await asyncio.Future()
+
+        first.get_updates = blocked_poll
+        first_task = asyncio.create_task(first.start(poll_interval=0.01))
+        await asyncio.wait_for(first.wait_until_ready(), timeout=2)
+        await asyncio.wait_for(entered.wait(), timeout=2)
+
+        try:
+            await second.start(poll_interval=0.01)
+        except RuntimeError as exc:
+            assert "another Webot currently owns" in str(exc)
+        else:
+            raise AssertionError("second Webot acquired an already-held polling lease")
+
+        await first.stop()
+        await asyncio.wait_for(first_task, timeout=2)
+
+        # The first owner released its lease during shutdown.
+        token = await second.state.acquire_lease(
+            "exclusive", "verification-owner",
+            namespace="webuka.polling", ttl=1.0,
+        )
+        assert token == 2
+
+    asyncio.run(run())
+
+
+def test_polling_lease_loss_stops_webot_and_prevents_offset_commit(tmp_path, monkeypatch):
+    database = str(tmp_path / "lost-polling-lease.sqlite3")
+
+    async def run():
+        bot = Webot(
+            "test-token", state_db=database, persist_offset=True,
+            offset_key="lost", polling_lease_ttl=0.3,
+        )
+        from webuka.storage import SQLiteStateStore
+
+        original_renew = bot.state.renew_lease
+        renew_started = asyncio.Event()
+
+        async def lose_lease(self, *args, **kwargs):
+            renew_started.set()
+            return False
+
+        monkeypatch.setattr(SQLiteStateStore, "renew_lease", lose_lease)
+
+        async def blocked_poll(*, offset_id=None, limit=None):
+            await asyncio.Future()
+
+        bot.get_updates = blocked_poll
+        task = asyncio.create_task(bot.start(poll_interval=0.01))
+        await asyncio.wait_for(bot.wait_until_ready(), timeout=2)
+        await asyncio.wait_for(renew_started.wait(), timeout=2)
+        try:
+            await asyncio.wait_for(task, timeout=2)
+        except RuntimeError as exc:
+            assert "polling lease was lost" in str(exc)
+        else:
+            raise AssertionError("Webot did not report lost polling lease")
+
+        assert not bot.is_running
+        assert bot._polling_lease_token is None
+        assert await original_renew(
+            "lost", "not-the-owner", 1, namespace="webuka.polling", ttl=1.0
+        ) is False
+        assert await bot.state.get(
+            "lost", namespace="webuka.runtime", default=None
+        ) is None
+
+    asyncio.run(run())
+
+
+def test_polling_lease_requires_persistent_offset_and_supported_store(tmp_path):
+    try:
+        Webot("test-token", polling_lease_ttl=1.0)
+    except ValueError as exc:
+        assert "persist_offset=True" in str(exc)
+    else:
+        raise AssertionError("lease option accepted without persistent offsets")
+
+    try:
+        Webot(
+            "test-token", persist_offset=True,
+            state_store=object(), polling_lease_ttl=1.0,
+        )
+    except TypeError as exc:
+        assert "acquire_lease" in str(exc)
+    else:
+        raise AssertionError("lease option accepted by an unsupported state store")
+
+
+def test_lease_enabled_webot_cannot_write_offset_without_ownership(tmp_path):
+    database = str(tmp_path / "guarded-offset.sqlite3")
+
+    async def run():
+        owner = Webot(
+            "test-token", state_db=database, persist_offset=True,
+            offset_key="guarded", polling_lease_ttl=5,
+        )
+        non_owner = Webot(
+            "test-token", state_db=database, persist_offset=True,
+            offset_key="guarded", polling_lease_ttl=5,
+        )
+        await owner.state.set(
+            "guarded", "last-known-good", namespace="webuka.runtime"
+        )
+
+        try:
+            await non_owner.save_offset_id("unauthorized-cursor")
+        except RuntimeError as exc:
+            assert "only be saved while this Webot holds its lease" in str(exc)
+        else:
+            raise AssertionError("lease-enabled Webot wrote an offset without ownership")
+
+        assert await owner.state.get(
+            "guarded", namespace="webuka.runtime"
+        ) == "last-known-good"
+
+    asyncio.run(run())
+
+
+def test_cancelling_lease_owned_poller_releases_lease(tmp_path):
+    database = str(tmp_path / "cancelled-lease.sqlite3")
+
+    async def run():
+        bot = Webot(
+            "test-token", state_db=database, persist_offset=True,
+            offset_key="cancelled", polling_lease_ttl=5,
+        )
+        entered = asyncio.Event()
+
+        async def blocked_poll(*, offset_id=None, limit=None):
+            entered.set()
+            await asyncio.Future()
+
+        bot.get_updates = blocked_poll
+        task = asyncio.create_task(bot.start(poll_interval=0.01))
+        await asyncio.wait_for(bot.wait_until_ready(), timeout=2)
+        await asyncio.wait_for(entered.wait(), timeout=2)
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        else:
+            raise AssertionError("cancellation did not propagate")
+
+        assert not bot.is_running
+        assert bot._polling_lease_token is None
+        new_token = await bot.state.acquire_lease(
+            "cancelled", "replacement-owner",
+            namespace="webuka.polling", ttl=5,
+        )
+        assert new_token == 2
+
+    asyncio.run(run())
+
+
+def test_polling_lease_is_released_before_user_shutdown_handlers(tmp_path):
+    database = str(tmp_path / "release-before-hooks.sqlite3")
+
+    async def run():
+        bot = Webot(
+            "test-token", state_db=database, persist_offset=True,
+            offset_key="shutdown-order", polling_lease_ttl=5,
+        )
+        hook_entered = asyncio.Event()
+        allow_hook_exit = asyncio.Event()
+        replacement = None
+
+        async def blocked_poll(*, offset_id=None, limit=None):
+            await asyncio.Future()
+
+        bot.get_updates = blocked_poll
+
+        @bot.on_shutdown()
+        async def wait_shutdown():
+            hook_entered.set()
+            await allow_hook_exit.wait()
+
+        task = asyncio.create_task(bot.start(poll_interval=0.01))
+        await asyncio.wait_for(bot.wait_until_ready(), timeout=2)
+        await bot.stop()
+        await asyncio.wait_for(hook_entered.wait(), timeout=2)
+
+        # The old poller is already out of polling; ownership should be free
+        # even though its user shutdown hook is still awaiting.
+        replacement = await bot.state.acquire_lease(
+            "shutdown-order", "replacement",
+            namespace="webuka.polling", ttl=5,
+        )
+        assert replacement == 2
+
+        allow_hook_exit.set()
+        await asyncio.wait_for(task, timeout=2)
+
+    asyncio.run(run())
+
+
+def test_lease_release_failure_does_not_mask_polling_error(tmp_path, monkeypatch):
+    from webuka import ProtocolError
+    from webuka.storage import SQLiteStateStore
+
+    async def broken_release(self, *args, **kwargs):
+        raise OSError("lease release failed")
+
+    monkeypatch.setattr(SQLiteStateStore, "release_lease", broken_release)
+
+    async def run():
+        bot = Webot(
+            "test-token", state_db=str(tmp_path / "release-error.sqlite3"),
+            persist_offset=True, offset_key="release-error",
+            polling_lease_ttl=5,
+        )
+
+        async def broken_poll(**kwargs):
+            raise ProtocolError("primary polling error")
+
+        bot.get_updates = broken_poll
+        try:
+            await bot.start()
+        except ProtocolError as exc:
+            assert str(exc) == "primary polling error"
+        else:
+            raise AssertionError("primary polling error was not propagated")
+
+        assert not bot.is_running
+        assert bot._polling_lease_token is None
+
+    asyncio.run(run())

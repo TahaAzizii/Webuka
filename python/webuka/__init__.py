@@ -12,6 +12,7 @@ import math
 import sys
 import mimetypes
 import time
+import uuid
 from typing import Any, Iterable
 
 from ._native import NativeClient, NativePollScheduler, NativePollingOffset, NativeRetryPolicy, NativeUpdateQueue, match_handler_indices, parse_poll_response, version
@@ -94,6 +95,7 @@ class Webot:
         state_db: str | None = None,
         persist_offset: bool = False,
         offset_key: str = "polling",
+        polling_lease_ttl: float | None = None,
     ) -> None:
         timeout = _finite_number(timeout, "timeout")
         if timeout <= 0 or timeout > 31_536_000:
@@ -172,6 +174,27 @@ class Webot:
             raise ValueError("offset_key must be a non-empty string")
         self.persist_offset = persist_offset
         self.offset_key = offset_key.strip()
+        if polling_lease_ttl is not None:
+            polling_lease_ttl = _finite_number(
+                polling_lease_ttl, "polling_lease_ttl"
+            )
+            if polling_lease_ttl < 0.3 or polling_lease_ttl > 86_400:
+                raise ValueError(
+                    "polling_lease_ttl must be between 0.3 seconds and one day"
+                )
+            if not persist_offset:
+                raise ValueError("polling_lease_ttl requires persist_offset=True")
+            for required_method in (
+                "acquire_lease", "renew_lease", "release_lease", "set_with_lease"
+            ):
+                if not callable(getattr(self.state, required_method, None)):
+                    raise TypeError(
+                        f"polling lease requires state_store.{required_method}()"
+                    )
+        self.polling_lease_ttl = polling_lease_ttl
+        self._polling_lease_owner: str | None = None
+        self._polling_lease_token: int | None = None
+        self._polling_lease_lost = False
 
         self.api = _APIProxy(self)
         self._client = NativeClient(
@@ -794,9 +817,27 @@ class Webot:
             return False
         if not isinstance(value, str) or not value:
             raise ValueError("offset_id must be a non-empty string")
-        await self.state.set(
-            self.offset_key, value, namespace="webuka.runtime"
-        )
+        if (
+            self.polling_lease_ttl is not None
+            and self._polling_lease_token is None
+        ):
+            raise RuntimeError(
+                "polling offsets can only be saved while this Webot holds its lease"
+            )
+        if self._polling_lease_token is not None:
+            saved = await self.state.set_with_lease(
+                self.offset_key, value, self.offset_key,
+                self._polling_lease_owner, self._polling_lease_token,
+                namespace="webuka.runtime", lease_namespace="webuka.polling",
+            )
+            if not saved:
+                self._polling_lease_lost = True
+                self._request_stop()
+                raise RuntimeError("polling lease was lost; offset was not committed")
+        else:
+            await self.state.set(
+                self.offset_key, value, namespace="webuka.runtime"
+            )
         return True
 
     async def load_offset_id(self) -> str | None:
@@ -1272,6 +1313,32 @@ class Webot:
                 await self._report_handler_error(exc)
         await self._dispatch_routers(update)
 
+
+    async def _renew_polling_lease(self, stop_event: asyncio.Event) -> None:
+        ttl = self.polling_lease_ttl
+        owner = self._polling_lease_owner
+        token = self._polling_lease_token
+        if ttl is None or owner is None or token is None:
+            return
+        try:
+            while not stop_event.is_set():
+                await asyncio.sleep(ttl / 3)
+                if stop_event.is_set():
+                    return
+                renewed = await self.state.renew_lease(
+                    self.offset_key, owner, token,
+                    namespace="webuka.polling", ttl=ttl,
+                )
+                if not renewed:
+                    self._polling_lease_lost = True
+                    self._request_stop()
+                    return
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            self._polling_lease_lost = True
+            self._request_stop()
+
     async def start(
         self, *, poll_interval: float = 1.0, update_limit: int = 100,
         retry_initial_delay: float = 0.5, retry_max_delay: float = 30.0,
@@ -1302,7 +1369,23 @@ class Webot:
         poll_scheduler = NativePollScheduler(
             poll_interval, retry_initial_delay, retry_max_delay
         )
+        lease_task: asyncio.Task | None = None
         try:
+            self._polling_lease_lost = False
+            if self.polling_lease_ttl is not None:
+                self._polling_lease_owner = uuid.uuid4().hex
+                self._polling_lease_token = await self.state.acquire_lease(
+                    self.offset_key, self._polling_lease_owner,
+                    namespace="webuka.polling", ttl=self.polling_lease_ttl,
+                )
+                if self._polling_lease_token is None:
+                    raise RuntimeError(
+                        f"another Webot currently owns polling key {self.offset_key!r}"
+                    )
+                lease_task = asyncio.create_task(
+                    self._renew_polling_lease(stop_event),
+                    name=f"webuka-lease-{self.offset_key}",
+                )
             if self.persist_offset and self._offset_id is None:
                 await self.load_offset_id()
             await self.plugins.setup_all()
@@ -1394,12 +1477,20 @@ class Webot:
                     # cursor. A failed state write must not skip updates on retry.
                     if self.persist_offset:
                         await self.save_offset_id(next_offset)
+                    if self._polling_lease_lost:
+                        raise RuntimeError(
+                            "polling lease was lost; refusing to advance the polling cursor"
+                        )
                     self._native_offset.advance(next_offset)
                 if idle_delay is not None:
                     try:
                         await asyncio.wait_for(stop_event.wait(), timeout=idle_delay)
                     except asyncio.TimeoutError:
                         pass
+            if self._polling_lease_lost:
+                raise RuntimeError(
+                    "polling lease was lost; Webot stopped without committing a stale cursor"
+                )
         finally:
             # A shutdown-hook failure must never replace the exception that
             # caused polling to exit. It is still propagated on normal shutdown.
@@ -1407,12 +1498,32 @@ class Webot:
             self._background_tasks_closing = True
             self._running = False
             self._ready_event.clear()
+            shutdown_error: BaseException | None = None
+            if lease_task is not None:
+                lease_task.cancel()
+                await asyncio.gather(lease_task, return_exceptions=True)
+            # Release ownership before user shutdown hooks: hooks may block, and
+            # the lease must not expire naturally while this Webot is exiting.
+            if (
+                self._polling_lease_token is not None
+                and self._polling_lease_owner is not None
+            ):
+                try:
+                    await self.state.release_lease(
+                        self.offset_key, self._polling_lease_owner,
+                        self._polling_lease_token, namespace="webuka.polling",
+                    )
+                except BaseException as exc:
+                    if shutdown_error is None:
+                        shutdown_error = exc
+                finally:
+                    self._polling_lease_token = None
+                    self._polling_lease_owner = None
             pending_tasks = tuple(self._background_tasks)
             for task in pending_tasks:
                 task.cancel()
             if pending_tasks:
                 await asyncio.gather(*pending_tasks, return_exceptions=True)
-            shutdown_error: BaseException | None = None
             for handler in tuple(self._shutdown_handlers):
                 try:
                     await self._invoke(handler)
