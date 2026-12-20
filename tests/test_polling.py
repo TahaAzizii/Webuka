@@ -402,3 +402,50 @@ def test_normal_stop_cancels_and_drains_registered_background_tasks():
         ]
 
     asyncio.run(run())
+
+
+def test_shutdown_rejects_new_background_tasks_from_cancellation_cleanup():
+    bot = Webot("test-token")
+    started = asyncio.Event()
+    rejected = asyncio.Event()
+    coroutine_closed = asyncio.Event()
+
+    async def late_work():
+        try:
+            await asyncio.Event().wait()
+        finally:
+            coroutine_closed.set()
+
+    async def background_work():
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            pending = late_work()
+            try:
+                bot.add_task(pending)
+            except RuntimeError as error:
+                assert "shutting down" in str(error)
+                rejected.set()
+                assert pending.cr_frame is None
+            else:
+                raise AssertionError("shutdown must reject newly submitted tasks")
+            raise
+
+    async def fake_get_updates(**kwargs):
+        return {"data": {"updates": []}}
+
+    bot.get_updates = fake_get_updates
+
+    async def run():
+        task = bot.add_task(background_work())
+        await started.wait()
+        await bot.stop()
+        await bot.start()
+        assert task.done()
+        assert rejected.is_set()
+        assert not coroutine_closed.is_set()
+        assert not bot._background_tasks
+        assert not bot._background_tasks_closing
+
+    asyncio.run(run())
