@@ -688,7 +688,7 @@ def test_inline_message_context_falls_back_to_outer_update_fields_by_default():
     bot = Webot("test-token")
     seen = []
 
-    @bot.on_callback()
+    @bot.on_callback("outer-button")
     async def callback(instance, message):
         seen.append((
             message.chat_id, message.message_id, message.sender_id,
