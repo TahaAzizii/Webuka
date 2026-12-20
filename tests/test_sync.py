@@ -216,3 +216,105 @@ def test_sync_run_and_close_are_rejected_inside_handlers_without_deadlock():
 
     asyncio.run(run())
     bot.close()
+
+
+
+def test_sync_conversation_manager_wraps_async_waiters(monkeypatch):
+    from webuka import Message
+
+    bot = Bot("test-token")
+    async def wait_for_message(chat_id, **options):
+        return Message(bot._webot, {
+            "type": "NewMessage", "chat_id": chat_id,
+            "new_message": {"message_id": "m2", "sender_id": "u2", "text": "answer"},
+        })
+    monkeypatch.setattr(type(bot._webot.conversations), "wait_for_message", lambda self, chat_id, **options: wait_for_message(chat_id, **options))
+    message = bot.conversations.wait_for_message("chat-2", user_id="u2", timeout=5)
+    assert isinstance(message, __import__("webuka.sync", fromlist=["SyncMessage"]).SyncMessage)
+    assert (message.chat_id, message.text) == ("chat-2", "answer")
+    bot.close()
+
+
+def test_sync_conversation_context_manager_wraps_send_and_response(monkeypatch):
+    from webuka import Message
+    bot = Bot("test-token")
+    sent = []
+    async def send(self, text, **options):
+        sent.append((text, options))
+        return {"ok": True}
+    async def get_response(self, *, timeout=None, predicate=None):
+        return Message(bot._webot, {
+            "type": "NewMessage", "chat_id": "chat-3",
+            "new_message": {"message_id": "m3", "sender_id": "u3", "text": "done"},
+        })
+    monkeypatch.setattr("webuka.conversations.Conversation.send", send)
+    monkeypatch.setattr("webuka.conversations.Conversation.get_response", get_response)
+    with bot.conversation("chat-3", user_id="u3", timeout=4) as conversation:
+        assert conversation.send("question") == {"ok": True}
+        response = conversation.get_response()
+        assert response.text == "done"
+    assert sent == [("question", {})]
+    bot.close()
+
+
+def test_sync_conversation_clear_cancels_waiters():
+    bot = Bot("test-token")
+    assert bot.conversations.clear_pending_asks() == 0
+    bot.close()
+
+
+@pytest.mark.parametrize("handler_name,update", [
+    ("on_edited_message", {
+        "type": "UpdatedMessage", "chat_id": "chat",
+        "updated_message": {"message_id": "m1", "sender_id": "u1", "text": "edited"},
+    }),
+    ("on_callback", {
+        "type": "ReceiveQuery", "inline_message": {
+            "chat_id": "chat", "message_id": "m1", "sender_id": "u1",
+            "aux_data": {"button_id": "ok"},
+        },
+    }),
+    ("on_inline_query", {
+        "type": "ReceiveQuery", "inline_message": {
+            "chat_id": "chat", "message_id": "m1", "sender_id": "u1",
+            "aux_data": {"button_id": "ok"},
+        },
+    }),
+])
+def test_sync_non_message_handlers_reject_returned_coroutines(handler_name, update):
+    bot = Bot("test-token")
+    decorator = getattr(bot, handler_name)
+    @decorator()
+    def handler(instance, message):
+        async def later():
+            return None
+        return later()
+    async def run():
+        with pytest.raises(TypeError, match="return synchronously"):
+            await bot._webot._dispatch_update(update)
+    asyncio.run(run())
+    bot.close()
+
+
+
+def test_sync_conversation_cancel_and_snapshot_run_on_bot_loop(monkeypatch):
+    bot = Bot("test-token")
+    observed = {}
+    manager = bot._webot.conversations
+
+    def cancel(chat_id, **options):
+        observed["cancel_thread"] = threading.current_thread().name
+        return 2
+
+    def pending():
+        observed["pending_thread"] = threading.current_thread().name
+        return [{"chat_id": "chat"}]
+
+    monkeypatch.setattr(type(manager), "cancel_ask", lambda self, chat_id, **options: cancel(chat_id, **options))
+    monkeypatch.setattr(type(manager), "get_pending_asks", lambda self: pending())
+
+    assert bot.conversations.cancel_ask("chat", user_id="u1") == 2
+    assert bot.conversations.get_pending_asks() == [{"chat_id": "chat"}]
+    assert observed["cancel_thread"] == observed["pending_thread"]
+    assert observed["cancel_thread"] == bot._loop_thread.name
+    bot.close()

@@ -156,6 +156,80 @@ class _SyncStateProxy:
         return self._bot._run(self._bot._webot.state.ttl(key, namespace=namespace))
 
 
+class _SyncConversation:
+    """Blocking context-manager facade for one async conversation."""
+
+    __slots__ = ("_bot", "_conversation")
+
+    def __init__(self, bot: "Bot", conversation: Any) -> None:
+        self._bot = bot
+        self._conversation = conversation
+
+    def __enter__(self) -> "_SyncConversation":
+        self._bot._run(self._conversation.__aenter__())
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, traceback: Any) -> bool:
+        return self._bot._run(self._conversation.__aexit__(exc_type, exc, traceback))
+
+    def send(self, text: str, **options: Any) -> dict[str, Any]:
+        return self._bot._run(self._conversation.send(text, **options))
+
+    def get_response(self, *, timeout: float | None = None, predicate: Any = None) -> SyncMessage:
+        message = self._bot._run(self._conversation.get_response(timeout=timeout, predicate=predicate))
+        return SyncMessage(self._bot, message)
+
+    def ask(self, text: str, **options: Any) -> SyncMessage:
+        message = self._bot._run(self._conversation.ask(text, **options))
+        return SyncMessage(self._bot, message)
+
+
+class _SyncConversationManager:
+    """Synchronous access to Webot's existing conversation registry."""
+
+    __slots__ = ("_bot",)
+
+    def __init__(self, bot: "Bot") -> None:
+        self._bot = bot
+
+    def wait_for_message(self, chat_id: str, **options: Any) -> SyncMessage:
+        result = self._bot._run(self._bot._webot.conversations.wait_for_message(chat_id, **options))
+        return SyncMessage(self._bot, result)
+
+    def ask(self, chat_id: str, text: str, **options: Any) -> SyncMessage:
+        result = self._bot._run(self._bot._webot.conversations.ask(chat_id, text, **options))
+        return SyncMessage(self._bot, result)
+
+    def wait_for_callback(self, chat_id: str, **options: Any) -> SyncMessage:
+        result = self._bot._run(self._bot._webot.conversations.wait_for_callback(chat_id, **options))
+        return SyncMessage(self._bot, result)
+
+    def ask_choice(self, chat_id: str, text: str, choices: list[str], **options: Any) -> str:
+        return self._bot._run(self._bot._webot.conversations.ask_choice(chat_id, text, choices, **options))
+
+    def ask_confirm(self, chat_id: str, text: str, **options: Any) -> bool:
+        return self._bot._run(self._bot._webot.conversations.ask_confirm(chat_id, text, **options))
+
+    def _call_on_loop(self, function: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+        async def invoke() -> Any:
+            return function(*args, **kwargs)
+        return self._bot._run(invoke())
+
+    def cancel_ask(self, chat_id: str, **options: Any) -> int:
+        return self._call_on_loop(
+            self._bot._webot.conversations.cancel_ask, chat_id, **options
+        )
+
+    def get_pending_asks(self) -> list[dict[str, Any]]:
+        return self._call_on_loop(self._bot._webot.conversations.get_pending_asks)
+
+    def clear_pending_asks(self) -> int:
+        return self._bot._run(self._bot._webot.conversations.aclose())
+
+    def conversation(self, chat_id: str, **options: Any) -> _SyncConversation:
+        return _SyncConversation(self._bot, self._bot._webot.conversations.conversation(chat_id, **options))
+
+
 class Bot:
     """Synchronous counterpart to Webot; use Webot inside asyncio applications."""
 
@@ -177,6 +251,13 @@ class Bot:
     @property
     def state(self) -> _SyncStateProxy:
         return _SyncStateProxy(self)
+
+    @property
+    def conversations(self) -> _SyncConversationManager:
+        return _SyncConversationManager(self)
+
+    def conversation(self, chat_id: str, **options: Any) -> _SyncConversation:
+        return self.conversations.conversation(chat_id, **options)
 
     def _loop_worker(self, ready: threading.Event) -> None:
         loop = asyncio.new_event_loop()
@@ -334,7 +415,7 @@ class Bot:
                 raise TypeError("Bot handlers must be regular def functions; use Webot for async handlers")
 
             async def dispatch(_webot: Any, message: AsyncMessage) -> None:
-                await asyncio.to_thread(function, self, SyncMessage(self, message))
+                await self._invoke_sync_handler(function, self, SyncMessage(self, message))
 
             self._webot.on_edited_message(filters=filters, commands=commands)(dispatch)
             return function
@@ -346,7 +427,7 @@ class Bot:
                 raise TypeError("Bot handlers must be regular def functions; use Webot for async handlers")
 
             async def dispatch(_webot: Any, message: Any) -> None:
-                await asyncio.to_thread(function, self, SyncMessage(self, message))
+                await self._invoke_sync_handler(function, self, SyncMessage(self, message))
 
             self._webot.on_callback(button_id)(dispatch)
             return function
@@ -360,7 +441,7 @@ class Bot:
                 raise TypeError("Bot handlers must be regular def functions; use Webot for async handlers")
 
             async def dispatch(_webot: Any, message: Any) -> None:
-                await asyncio.to_thread(function, self, SyncMessage(self, message))
+                await self._invoke_sync_handler(function, self, SyncMessage(self, message))
 
             self._webot.on_inline_query(button_id)(dispatch)
             return function
@@ -399,7 +480,7 @@ class Bot:
                 raise TypeError("Bot lifecycle handlers must be regular def functions; use Webot for async handlers")
 
             async def dispatch() -> None:
-                await asyncio.to_thread(function)
+                await self._invoke_sync_handler(function)
 
             self._webot.on_shutdown()(dispatch)
             return function
@@ -525,6 +606,17 @@ class Bot:
             thread.join(timeout=timeout)
             self._closed = True
             raise TimeoutError("Webuka Bot did not stop before the close timeout")
+
+        # Conversation futures belong to this loop; cancel them on-loop before
+        # stopping it so callers receive cancellation rather than abandoned waits.
+        cleanup = asyncio.run_coroutine_threadsafe(self._webot.conversations.aclose(), loop)
+        try:
+            cleanup.result(timeout=timeout)
+        except FutureTimeoutError as exc:
+            loop.call_soon_threadsafe(loop.stop)
+            thread.join(timeout=timeout)
+            self._closed = True
+            raise TimeoutError("Webuka conversations did not close before the timeout") from exc
         loop.call_soon_threadsafe(loop.stop)
         thread.join(timeout=timeout)
         if thread.is_alive():
