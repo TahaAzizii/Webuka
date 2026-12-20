@@ -662,3 +662,20 @@ def test_sqlite_fenced_write_lock_wait_does_not_block_event_loop(tmp_path):
             blocker.close()
 
     asyncio.run(run())
+
+
+def test_sqlite_store_refuses_invalid_database_without_overwriting_file(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "not-a-database.sqlite3"
+    original = b"this is deliberately not a SQLite database\\x00\\xff"
+    path.write_bytes(original)
+
+    try:
+        SQLiteStateStore(str(path))
+    except sqlite3.DatabaseError:
+        pass
+    else:
+        raise AssertionError("invalid SQLite database must be rejected")
+
+    assert path.read_bytes() == original
