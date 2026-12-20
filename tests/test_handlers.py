@@ -571,3 +571,74 @@ def test_updated_message_context_falls_back_to_update_level_fields():
         "Group",
         "edited text from update",
     )]
+
+
+def test_new_message_context_falls_back_to_update_level_fields():
+    bot = Webot("test-token")
+    received = []
+
+    @bot.on_message()
+    async def handler(instance, message):
+        received.append((
+            message.chat_id,
+            message.sender_id,
+            message.message_id,
+            message.chat_type,
+            message.text,
+        ))
+
+    asyncio.run(bot._dispatch_update({
+        "type": "NewMessage",
+        "chat_id": "outer-chat",
+        "chat_type": "Private",
+        "sender_id": "outer-sender",
+        "message_id": "outer-message",
+        "text": "hello from outer update",
+        "new_message": {},
+    }))
+
+    assert received == [(
+        "outer-chat",
+        "outer-sender",
+        "outer-message",
+        "Private",
+        "hello from outer update",
+    )]
+
+
+def test_message_context_prefers_nested_message_fields_when_present():
+    bot = Webot("test-token")
+    received = []
+
+    @bot.on_message()
+    async def handler(instance, message):
+        received.append((
+            message.chat_id,
+            message.sender_id,
+            message.message_id,
+            message.chat_type,
+            message.text,
+        ))
+
+    asyncio.run(bot._dispatch_update({
+        "type": "NewMessage",
+        "chat_id": "outer-chat",
+        "chat_type": "Group",
+        "sender_id": "outer-sender",
+        "message_id": "outer-message",
+        "text": "outer text",
+        "new_message": {
+            "sender_id": "nested-sender",
+            "message_id": "nested-message",
+            "text": "nested text",
+            "chat_type": "Private",
+        },
+    }))
+
+    assert received == [(
+        "outer-chat",
+        "nested-sender",
+        "nested-message",
+        "Private",
+        "nested text",
+    )]
