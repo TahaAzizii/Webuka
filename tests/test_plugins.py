@@ -586,3 +586,55 @@ def test_setup_all_failure_preserves_primary_error_and_allows_retry():
         assert calls == ["setup", "cleanup", "setup"]
 
     asyncio.run(run())
+
+
+def test_start_setup_failure_cleans_prior_plugins_and_preserves_primary_error():
+    bot = Webot("test-token")
+    calls = []
+
+    class HealthyPlugin:
+        name = "healthy-before-failure"
+
+        async def setup(self, instance):
+            calls.append("healthy-setup")
+
+        async def shutdown(self, instance):
+            calls.append("healthy-shutdown")
+            raise RuntimeError("secondary active-plugin shutdown failure")
+
+    class BrokenPlugin:
+        name = "broken-during-start"
+
+        async def setup(self, instance):
+            calls.append("broken-setup")
+            raise ValueError("primary plugin setup failure")
+
+        async def shutdown(self, instance):
+            calls.append("broken-cleanup")
+            raise RuntimeError("secondary failed-plugin cleanup failure")
+
+    async def run():
+        await bot.load_plugin(HealthyPlugin())
+        await bot.load_plugin(BrokenPlugin())
+
+        try:
+            await bot.start()
+        except ValueError as exc:
+            assert str(exc) == "primary plugin setup failure"
+        else:
+            raise AssertionError("start must preserve the plugin setup failure")
+
+        assert calls == [
+            "healthy-setup",
+            "broken-setup",
+            "broken-cleanup",
+            "healthy-shutdown",
+        ]
+        assert bot.get_plugins() == ["healthy-before-failure", "broken-during-start"]
+        assert not bot.plugins.is_active("healthy-before-failure")
+        assert not bot.plugins.is_active("broken-during-start")
+        assert not bot.is_running
+        assert bot._stop_event is None
+        assert not bot._ready_event.is_set()
+
+    asyncio.run(run())
