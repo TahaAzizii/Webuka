@@ -166,3 +166,19 @@ def test_removing_bound_method_middleware_uses_method_equality():
 
     assert manager.remove(hooks.before) is True
     assert manager.remove(hooks.before) is False
+
+
+@pytest.mark.parametrize("priority", [True, False, 1.0, 2.5, "1", None, -1, 5])
+def test_priority_rejects_non_integer_and_out_of_range_values(priority):
+    manager = MiddlewareManager()
+
+    with pytest.raises(ValueError, match="priority"):
+        manager.add_before_middleware(lambda bot, message, context: None, priority)
+
+
+def test_priority_accepts_integer_and_enum_values():
+    manager = MiddlewareManager()
+    callback = lambda bot, message, context: None
+
+    assert manager.add_before_middleware(callback, 0) is callback
+    assert manager.add_after_middleware(callback, MiddlewarePriority.LOW) is callback

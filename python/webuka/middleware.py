@@ -53,9 +53,11 @@ class MiddlewareManager:
     def _add(self, phase, bucket, function, priority):
         if not callable(function):
             raise TypeError("middleware must be callable")
+        if isinstance(priority, bool) or not isinstance(priority, (int, MiddlewarePriority)):
+            raise ValueError("priority must be an integer from HIGHEST through LOWEST")
         try:
             level = int(MiddlewarePriority(priority))
-        except (TypeError, ValueError) as exc:
+        except ValueError as exc:
             raise ValueError("priority must be between HIGHEST and LOWEST") from exc
         self._sequence += 1
         bucket.append((level, self._sequence, function))
