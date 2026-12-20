@@ -523,3 +523,55 @@ def test_sqlite_fenced_write_surfaces_lock_timeout_without_partial_state(tmp_pat
         assert await store.get("cursor", namespace="webuka.runtime") == "committed"
 
     asyncio.run(run())
+
+
+def test_webot_clears_lease_state_when_acquisition_raises(tmp_path, monkeypatch):
+    async def fail_acquisition(*args, **kwargs):
+        raise OSError("simulated storage failure")
+
+    monkeypatch.setattr(SQLiteStateStore, "acquire_lease", fail_acquisition)
+    bot = Webot(
+        "test-token",
+        state_db=str(tmp_path / "acquisition-error.sqlite3"),
+        persist_offset=True,
+        polling_lease_ttl=1,
+    )
+
+    async def run():
+        try:
+            await bot.start()
+        except OSError as exc:
+            assert "simulated storage failure" in str(exc)
+        else:
+            raise AssertionError("storage failure must abort Webot startup")
+
+    asyncio.run(run())
+    assert bot._polling_lease_owner is None
+    assert bot._polling_lease_token is None
+    assert bot.is_running is False
+
+
+def test_webot_clears_lease_state_when_acquisition_is_rejected(tmp_path, monkeypatch):
+    async def reject_acquisition(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(SQLiteStateStore, "acquire_lease", reject_acquisition)
+    bot = Webot(
+        "test-token",
+        state_db=str(tmp_path / "acquisition-rejected.sqlite3"),
+        persist_offset=True,
+        polling_lease_ttl=1,
+    )
+
+    async def run():
+        try:
+            await bot.start()
+        except RuntimeError as exc:
+            assert "currently owns polling key" in str(exc)
+        else:
+            raise AssertionError("rejected lease acquisition must abort Webot startup")
+
+    asyncio.run(run())
+    assert bot._polling_lease_owner is None
+    assert bot._polling_lease_token is None
+    assert bot.is_running is False
