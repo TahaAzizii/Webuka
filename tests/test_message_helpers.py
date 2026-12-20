@@ -421,3 +421,10 @@ def test_message_metadata_and_file_properties_are_safe_for_malformed_payloads():
     assert message.sticker is None
     assert message.poll is None
     assert message.has_media is False
+    assert message.location is None
+    assert not message.has_file
+    assert not message.is_media
+    assert not message.is_sticker
+    assert not message.is_poll
+    assert not message.is_contact
+    assert not message.is_location
