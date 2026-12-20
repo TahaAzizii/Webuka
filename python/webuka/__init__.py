@@ -628,11 +628,13 @@ class Webot:
 
     async def upload_media_file(
         self, upload_url: str, path: str, *, file_name: str | None = None,
-        content_type: str | None = None,
+        content_type: str | None = None, progress_callback: Any = None,
     ) -> dict[str, Any]:
+        if progress_callback is not None and not callable(progress_callback):
+            raise TypeError("progress_callback must be callable")
         try:
             return await self._client.upload_file(
-                upload_url, str(path), file_name, content_type
+                upload_url, str(path), file_name, content_type, progress_callback
             )
         except RuntimeError as exc:
             raise translate_native_error(exc) from exc
@@ -641,7 +643,7 @@ class Webot:
         self, chat_id: str, path: str | None = None, *, file_id: str | None = None,
         media_type: str = "File", text: str | None = None,
         file_name: str | None = None, content_type: str | None = None,
-        **options: Any,
+        progress_callback: Any = None, **options: Any,
     ) -> dict[str, Any]:
         """Send a local file or reuse an existing Rubika file ID.
 
@@ -664,7 +666,8 @@ class Webot:
             if not isinstance(upload_url, str) or not upload_url:
                 raise ProtocolError("requestSendFile response did not contain data.upload_url")
             uploaded = await self.upload_media_file(
-                upload_url, str(path), file_name=file_name, content_type=content_type
+                upload_url, str(path), file_name=file_name, content_type=content_type,
+                progress_callback=progress_callback,
             )
             uploaded_data = uploaded.get("data", uploaded)
             resolved_file_id = (
@@ -731,10 +734,17 @@ class Webot:
             raise ProtocolError("getFile response did not contain a download_url")
         return url
 
-    async def download(self, file_id: str, save_as: str, *, max_bytes: int | None = None) -> str:
+    async def download(
+        self, file_id: str, save_as: str, *, max_bytes: int | None = None,
+        progress_callback: Any = None,
+    ) -> str:
+        if progress_callback is not None and not callable(progress_callback):
+            raise TypeError("progress_callback must be callable")
         download_url = self._extract_download_url(await self.get_file(file_id))
         try:
-            return await self._client.download_file(download_url, str(save_as), max_bytes)
+            return await self._client.download_file(
+                download_url, str(save_as), max_bytes, progress_callback
+            )
         except RuntimeError as exc:
             raise translate_native_error(exc) from exc
 
