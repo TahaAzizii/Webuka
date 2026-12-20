@@ -27,3 +27,8 @@ For poll details, `poll_options`, `poll_state`, `poll_total_vote` and the other
 
 The original Webuka names (`chat_id`, `sender_id`, `has_media`, typed `poll_info`,
 and `live_location_info`) remain available. No Rust internals are exposed.
+
+
+## Per-chat sessions
+
+`Message.session` is a mutable dictionary shared by messages from the same chat on one `Webot` instance. It is an in-process compatibility convenience, not persistent storage. The default maximum is 10,000 chat sessions and the default inactivity TTL is 24 hours; least-recently-used sessions are evicted when the limit is reached. Configure `max_message_sessions` and `message_session_ttl` in `Webot(...)`. Call `bot.clear_message_sessions()` to clear them. For durable or cross-process data, use `bot.state` instead.

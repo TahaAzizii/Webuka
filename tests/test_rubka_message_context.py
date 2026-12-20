@@ -1,4 +1,4 @@
-from webuka import Message
+from webuka import Message, Webot
 
 
 def test_message_exposes_rubka_context_aliases_and_poll_shortcuts():
@@ -71,3 +71,45 @@ def test_message_rubka_aliases_are_safe_for_missing_optional_data():
     assert message.poll_show_total_votes is None
     assert message.meta_parts == []
     assert message.meta_link_positions == []
+
+
+def test_message_session_is_shared_per_chat_and_bounded_by_lru():
+    bot = Webot("test-token", max_message_sessions=2, message_session_ttl=60)
+    first = Message(bot, {"type": "NewMessage", "chat_id": "chat-a",
+                          "new_message": {"message_id": "1", "text": "one"}})
+    again = Message(bot, {"type": "NewMessage", "chat_id": "chat-a",
+                          "new_message": {"message_id": "2", "text": "two"}})
+    second = Message(bot, {"type": "NewMessage", "chat_id": "chat-b",
+                           "new_message": {"message_id": "3", "text": "three"}})
+    third = Message(bot, {"type": "NewMessage", "chat_id": "chat-c",
+                          "new_message": {"message_id": "4", "text": "four"}})
+    first.session["step"] = 2
+    assert again.session["step"] == 2
+    _ = second.session
+    _ = third.session
+    assert len(bot._message_sessions) == 2
+    assert "chat-a" not in bot._message_sessions
+    assert bot.clear_message_sessions("chat-c") == 1
+    assert bot.clear_message_sessions() == 1
+    assert bot.clear_message_sessions() == 0
+
+
+def test_message_session_expires_after_inactivity():
+    bot = Webot("test-token", message_session_ttl=60)
+    message = Message(bot, {"type": "NewMessage", "chat_id": "chat-expire",
+                            "new_message": {"message_id": "1", "text": "hello"}})
+    message.session["step"] = "old"
+    data, _ = bot._message_sessions["chat-expire"]
+    bot._message_sessions["chat-expire"] = (data, 0.0)
+    assert message.session == {}
+
+
+def test_message_session_requires_webot_and_chat_id():
+    message = Message(None, {"type": "NewMessage", "chat_id": "chat",
+                             "new_message": {"message_id": "1", "text": "hello"}})
+    try:
+        _ = message.session
+    except RuntimeError as error:
+        assert "Webot" in str(error)
+    else:
+        raise AssertionError("message.session without Webot must fail")

@@ -289,6 +289,16 @@ class Message:
         self.aux_data = raw.get("aux_data")
 
     @property
+    def session(self) -> dict[str, Any]:
+        """Mutable per-chat session data, bounded and expired by the owning Webot."""
+        if not self.chat_id:
+            raise RuntimeError("message sessions require a non-empty chat_id")
+        getter = getattr(self.bot, "_get_message_session", None)
+        if not callable(getter):
+            raise RuntimeError("message.session requires a Webot instance")
+        return getter(self.chat_id)
+
+    @property
     def object_guid(self) -> str:
         """Rubka-compatible alias for the chat identifier."""
         return self.chat_id
