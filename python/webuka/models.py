@@ -89,7 +89,7 @@ class Message:
 
     @property
     def is_text(self) -> bool:
-        return bool(self.text)
+        return bool(self.text and not self.has_media)
 
     @property
     def is_command(self) -> bool:
@@ -97,11 +97,11 @@ class Message:
 
     @property
     def is_reply(self) -> bool:
-        return bool(self.raw_data.get("reply_to_message_id") or self.raw_data.get("reply_to_message"))
+        return bool(self.reply_to_message_id or self.raw_data.get("reply_to_message"))
 
     @property
     def is_forwarded(self) -> bool:
-        return bool(self.raw_data.get("forwarded_from"))
+        return self.forwarded_from is not None
 
     @property
     def has_file(self) -> bool:
@@ -235,7 +235,51 @@ class Message:
 
     @property
     def has_link(self) -> bool:
-        return "Link" in self.meta_types or "http://" in self.text.casefold() or "https://" in self.text.casefold()
+        return "Link" in self.meta_types or bool(re.search(r"(?:https?://|www\\.)\\S+", self.text, re.IGNORECASE))
+
+    @property
+    def is_link(self) -> bool:
+        return self.has_link
+
+    @property
+    def is_hashtag(self) -> bool:
+        return bool(re.search(r"#\\w+", self.text))
+
+    @property
+    def is_number(self) -> bool:
+        return bool(re.search(r"\\d+", self.text))
+
+    @property
+    def is_username(self) -> bool:
+        return bool(re.search(r"@\\w+", self.text))
+
+    @property
+    def is_id(self) -> bool:
+        return self.is_username
+
+    @property
+    def is_edited(self) -> bool:
+        return bool(self.raw_data.get("is_edited", False))
+
+    @property
+    def edited_text(self) -> str | None:
+        value = self.raw_data.get("edited_text")
+        return value if self.is_edited and isinstance(value, str) else None
+
+    @property
+    def sender_type(self) -> str | None:
+        value = self.raw_data.get("sender_type")
+        return value if isinstance(value, str) else None
+
+    @property
+    def time(self) -> str | None:
+        value = self.raw_data.get("time")
+        return value if isinstance(value, str) else None
+
+    @property
+    def has_buttons(self) -> bool:
+        buttons = self.raw_data.get("buttons")
+        return isinstance(buttons, (list, dict)) and bool(buttons)
 
     @property
     def is_bold(self) -> bool:
