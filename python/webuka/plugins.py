@@ -78,14 +78,17 @@ class PluginManager:
             return False
         if name in self._active:
             self._stopping.add(name)
+            completed = False
             try:
                 shutdown = getattr(plugin, "shutdown", None)
                 if shutdown is not None:
                     if not callable(shutdown):
                         raise TypeError(f"plugin '{name}' shutdown attribute must be callable")
                     await self.bot._invoke(shutdown, self.bot)
+                completed = True
             finally:
                 self._stopping.discard(name)
+            if completed:
                 self._active.discard(name)
         self._plugins.pop(name, None)
         return True
