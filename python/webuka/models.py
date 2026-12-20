@@ -290,7 +290,7 @@ class Message:
 
     @property
     def is_text(self) -> bool:
-        return bool(self.text and not self.has_media)
+        return bool(self.text)
 
     @property
     def is_command(self) -> bool:
