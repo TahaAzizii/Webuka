@@ -428,3 +428,42 @@ def test_message_metadata_and_file_properties_are_safe_for_malformed_payloads():
     assert not message.is_poll
     assert not message.is_contact
     assert not message.is_location
+
+
+def test_message_exposes_text_link_and_update_predicates():
+    message = Message(None, {
+        "type": "UpdatedMessage",
+        "chat_id": "chat",
+        "new_message": {
+            "message_id": "m",
+            "text": "visit https://example.com #webuka @webuka 42",
+            "is_edited": True,
+            "edited_text": "updated",
+            "sender_type": "User",
+            "time": "123456",
+            "buttons": [{"text": "Open"}],
+        },
+    })
+    assert message.is_text
+    assert message.has_link and message.is_link
+    assert message.is_hashtag
+    assert message.is_number
+    assert message.is_username and message.is_id
+    assert message.is_edited
+    assert message.edited_text == "updated"
+    assert message.sender_type == "User"
+    assert message.time == "123456"
+    assert message.has_buttons
+
+
+def test_message_with_media_caption_is_not_plain_text():
+    message = Message(None, {
+        "type": "NewMessage",
+        "new_message": {
+            "text": "caption",
+            "file": {"file_id": "f", "file_name": "photo.jpg"},
+        },
+    })
+    assert message.has_media
+    assert not message.is_text
+    assert message.is_photo
