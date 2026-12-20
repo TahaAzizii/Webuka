@@ -456,7 +456,7 @@ def test_message_exposes_text_link_and_update_predicates():
     assert message.has_buttons
 
 
-def test_message_with_media_caption_is_not_plain_text():
+def test_message_with_media_caption_still_exposes_text_content():
     message = Message(None, {
         "type": "NewMessage",
         "new_message": {
@@ -465,7 +465,7 @@ def test_message_with_media_caption_is_not_plain_text():
         },
     })
     assert message.has_media
-    assert not message.is_text
+    assert message.is_text
     assert message.is_photo
 
 
