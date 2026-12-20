@@ -800,7 +800,7 @@ class Webot:
         if delay < 0:
             raise ValueError("delay must be non-negative")
         if text is not None:
-            await self.edit_inline_keypad(chat_id, message_id, {}, text=text)
+            await self.edit_message_text(chat_id, message_id, text)
         if delay > 0:
             await asyncio.sleep(delay)
         return await self.edit_inline_keypad(chat_id, message_id, {})
