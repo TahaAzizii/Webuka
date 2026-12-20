@@ -223,3 +223,48 @@ def test_selection_button_rejects_missing_protocol_identifiers():
             InlineBuilder.button_selection_items(
                 "select", "Choose", selection_id, title, []
             )
+
+
+def test_create_simple_keyboard_matches_rubka_text_only_payload():
+    from webuka import create_simple_keyboard
+
+    assert create_simple_keyboard([["A", "B"], ["C"]]) == {
+        "rows": [
+            {"buttons": [{"text": "A"}, {"text": "B"}]},
+            {"buttons": [{"text": "C"}]},
+        ]
+    }
+
+
+def test_create_simple_keyboard_rejects_malformed_rows_and_labels():
+    from webuka import create_simple_keyboard
+
+    with pytest.raises(TypeError, match="list of rows"):
+        create_simple_keyboard("not rows")
+    with pytest.raises(TypeError, match=r"buttons\[0\]"):
+        create_simple_keyboard(["not a row"])
+    with pytest.raises(ValueError, match="non-empty string"):
+        create_simple_keyboard([[""]])
+    with pytest.raises(ValueError, match="at least one row"):
+        create_simple_keyboard([])
+
+
+def test_create_link_button_preserves_legacy_rubka_shape_and_validates_url():
+    assert InlineBuilder.create_link_button("Website", "https://example.com") == {
+        "type": "Link",
+        "button_text": "Website",
+        "url": "https://example.com",
+    }
+    with pytest.raises(ValueError, match="HTTP"):
+        InlineBuilder.create_link_button("Website", "javascript:alert(1)")
+
+
+def test_location_button_can_include_legacy_image_url_without_changing_default():
+    with pytest.raises(ValueError, match="HTTP"):
+        InlineBuilder.button_location(
+            "loc", "Picker", location_image_url="javascript:alert(1)"
+        )
+    button = InlineBuilder.button_location(
+        "loc", "Picker", location_image_url="https://example.com/map.png"
+    )
+    assert button["button_location"]["location_image_url"] == "https://example.com/map.png"
