@@ -855,9 +855,13 @@ class Webot:
         if error is None:
             return
         loop = task.get_loop()
-        if not self._error_handlers:
+        if self._background_tasks_closing or not self._error_handlers:
             loop.call_exception_handler({
-                "message": "Webot background task failed",
+                "message": (
+                    "Webot background task failed during shutdown"
+                    if self._background_tasks_closing
+                    else "Webot background task failed"
+                ),
                 "exception": error,
                 "task": task,
             })
