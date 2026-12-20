@@ -915,3 +915,104 @@ def test_dispatch_groups_preserve_chat_fifo_and_share_global_concurrency_limit()
         assert not bot.is_running
 
     asyncio.run(run())
+
+
+def test_persisted_offset_is_committed_only_after_state_write_succeeds():
+    bot = Webot("test-token", persist_offset=True)
+    calls = []
+
+    class FailingState:
+        async def get(self, key, *, namespace, default=None):
+            return default
+
+        async def set(self, key, value, *, namespace):
+            calls.append((key, value, namespace))
+            raise OSError("state backend unavailable")
+
+        async def delete(self, key, *, namespace):
+            return False
+
+        async def clear(self, *, namespace=None):
+            return None
+
+        async def ttl(self, key, *, namespace):
+            return None
+
+    bot.state = FailingState()
+
+    async def fake_get_updates(**kwargs):
+        return {
+            "data": {
+                "updates": [],
+                "next_offset_id": "candidate-offset",
+            }
+        }
+
+    bot.get_updates = fake_get_updates
+
+    async def run():
+        try:
+            await bot.start()
+        except OSError as exc:
+            assert str(exc) == "state backend unavailable"
+        else:
+            raise AssertionError("state persistence failure must propagate")
+        assert calls == [("polling", "candidate-offset", "webuka.runtime")]
+        assert bot._offset_id is None
+        assert not bot.is_running
+
+    asyncio.run(run())
+
+
+def test_persist_offset_saves_candidate_before_exposing_new_cursor():
+    bot = Webot("test-token", persist_offset=True)
+    persisted = []
+    observed_offsets = []
+
+    class RecordingState:
+        async def get(self, key, *, namespace, default=None):
+            return default
+
+        async def set(self, key, value, *, namespace):
+            observed_offsets.append(bot._offset_id)
+            persisted.append((key, value, namespace))
+
+        async def delete(self, key, *, namespace):
+            return False
+
+        async def clear(self, *, namespace=None):
+            return None
+
+        async def ttl(self, key, *, namespace):
+            return None
+
+    bot.state = RecordingState()
+    responses = 0
+
+    async def fake_get_updates(**kwargs):
+        nonlocal responses
+        responses += 1
+        return {
+            "data": {
+                "updates": [],
+                "next_offset_id": "saved-offset",
+            }
+        }
+
+    bot.get_updates = fake_get_updates
+
+    async def run():
+        async def stop_after_commit():
+            while bot._offset_id is None:
+                await asyncio.sleep(0)
+            await bot.stop()
+
+        stopper = asyncio.create_task(stop_after_commit())
+        await bot.start()
+        await stopper
+        assert observed_offsets == [None]
+        assert persisted == [("polling", "saved-offset", "webuka.runtime")]
+        assert bot._offset_id == "saved-offset"
+        assert responses == 1
+
+    asyncio.run(run())
