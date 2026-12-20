@@ -2049,6 +2049,18 @@ mod redirect_policy_tests {
     }
 
     #[test]
+    fn upload_mime_inference_handles_common_extensions_and_unknown_files() {
+        assert_eq!(infer_content_type(Path::new("photo.JPG")), "image/jpeg");
+        assert_eq!(infer_content_type(Path::new("archive.tar.gz")), "application/gzip");
+        assert_eq!(infer_content_type(Path::new("voice.opus")), "audio/opus");
+        assert_eq!(infer_content_type(Path::new("clip.mp4")), "video/mp4");
+        assert_eq!(
+            infer_content_type(Path::new("unknown.custom")),
+            "application/octet-stream"
+        );
+    }
+
+    #[test]
     fn download_client_allows_cross_origin_https_redirects_without_credentials() {
         let previous = [parse("https://rubika.ir/start")];
         assert!(redirect_is_allowed(
