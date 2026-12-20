@@ -35,7 +35,7 @@ A method name alone is not proof of compatibility. Before marking a feature comp
 - [~] Reconnect policy is polling-only; webhook delivery retry remains the ASGI server/platform responsibility
 - [ ] Persistent delivery checkpoints with crash/replay guarantees
 - [~] Typed immutable message payload models and Update envelope added for messages, inline queries and pass-through unknown events; event-specific schemas remain
-- [x] `on_update` delivers a typed `Update` for every update family, including generic events, messages and inline queries; common fields and `event_data` are available as properties without manual extraction, while legacy `on_event` handlers retain raw-dictionary behavior
+- [x] `on_typed_update` delivers a typed `Update` for every update family, including generic events, messages and inline queries; common fields and `event_data` are available without manual extraction. `on_update` and `on_event` retain their legacy raw-dictionary behavior
 
 ## Messages and interactions
 
