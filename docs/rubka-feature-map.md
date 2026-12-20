@@ -40,7 +40,7 @@ This file is a roadmap; the detailed branch status is maintained in [compatibili
 - [x] Poll, location, contact and media reply helpers
 - [x] Sticker send/reply helper
 - [~] Message file metadata, MIME/type-based media categories, formatting metadata, text/link/update predicates and local sender profile fields added; remote author lookup and membership/admin/owner contracts still need verification
-- [~] InlineMessage text/media replies, polls, files, image/video/document/music/voice/GIF/sticker, location/contact, chat/inline keypad, edit and delete helpers; complete schema and live API contract verification remain
+- [~] InlineMessage now also exposes reply/forward/command/chat-type, edit/time, contact/sticker/media classification, sender-profile and async author lookup metadata; malformed optional fields are normalized safely; complete schema and live API contract verification remain
 - [~] `Markdown` and `HTML` formatting namespaces with escaped text, safe HTTP(S) links, and delimiter-safe code fences; exact parser behavior still needs live API validation
 
 ## 4. Keyboards and callbacks
