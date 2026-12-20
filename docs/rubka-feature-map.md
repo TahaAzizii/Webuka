@@ -37,6 +37,7 @@ This file is a roadmap; the detailed branch status is maintained in [compatibili
 ## 3. Message model and responses
 
 - [x] Message context, reply/edit/delete, copy/forward and command arguments
+- [x] Opt-in bounded message history with `save_message`, `get_message` and `start_save_message`; persistence follows the configured state backend
 - [x] Poll, location, contact and media reply helpers
 - [x] Sticker send/reply helper
 - [~] Message file metadata, MIME/type-based media categories, formatting metadata, text/link/update predicates and local sender profile fields added; remote author lookup and membership/admin/owner contracts still need verification
