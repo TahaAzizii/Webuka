@@ -19,6 +19,7 @@ A method name alone is not proof of compatibility. Before marking a feature comp
 - [x] Nested Router inclusion, cycle rejection and error isolation
 - [~] Router stop/propagation controls
 - [x] Before/after/error middleware manager
+- [x] Rubka-compatible `@bot.middleware()` decorator syntax, backed by Webuka's ordered before-middleware manager
 - [x] Explicit plugin load/unload lifecycle
 - [ ] Context/dependency injection and automatic trusted plugin discovery
 
