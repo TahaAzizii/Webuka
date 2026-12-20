@@ -463,3 +463,45 @@ def test_shutdown_rejects_new_background_tasks_from_cancellation_cleanup():
         assert bot._background_tasks_closing
 
     asyncio.run(run())
+
+
+def test_concurrent_start_is_rejected_and_repeated_stop_is_idempotent():
+    bot = Webot("test-token")
+    poll_entered = asyncio.Event()
+    poll_cancelled = asyncio.Event()
+    stop_calls = []
+
+    async def blocked_get_updates(**kwargs):
+        poll_entered.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            poll_cancelled.set()
+            raise
+
+    bot.get_updates = blocked_get_updates
+
+    async def run():
+        first_start = asyncio.create_task(bot.start())
+        await poll_entered.wait()
+
+        try:
+            await bot.start()
+        except RuntimeError as exc:
+            assert "already running" in str(exc)
+        else:
+            raise AssertionError("a concurrent start must be rejected")
+
+        await bot.stop()
+        stop_calls.append("first")
+        await bot.stop()
+        stop_calls.append("second")
+
+        await asyncio.wait_for(first_start, timeout=0.5)
+        assert stop_calls == ["first", "second"]
+        assert poll_cancelled.is_set()
+        assert not bot.is_running
+        assert bot._stop_event is None
+        assert not bot._ready_event.is_set()
+
+    asyncio.run(run())
