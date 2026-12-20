@@ -45,7 +45,7 @@ A method name alone is not proof of compatibility. Before marking a feature comp
 - [~] `sendSticker`, `send_button_join`, `send_button_link`, `closePoll` and translation wrappers; external API contract still needs live verification
 - [x] Basic Message/InlineMessage context and raw payload access
 - [x] Public `SyncInlineMessage` wrapper export with blocking `reply()` / `answer()` methods
-- [~] Message file metadata, media categories, formatting metadata and text/link/update predicates added; complete author and remaining protocol variants still need verification
+- [~] Message file metadata, MIME/type-based media categories, formatting metadata, text/link/update predicates and local sender profile fields added; full author schema and remaining protocol variants still need verification
 - [x] Handler removal, event registration/removal and event dispatch
 - [~] `setCommands` wrapper; server-side behavior needs integration tests
 - [ ] Dedicated Markdown/HTML/metadata formatting helpers and safe escaping
