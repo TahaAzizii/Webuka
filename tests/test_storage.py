@@ -459,10 +459,16 @@ def test_sqlite_lease_acquisition_surfaces_lock_timeout_and_recovers(tmp_path):
 
     async def run():
         try:
-            try:
-                await store.acquire_lease(
+            acquisition = asyncio.create_task(
+                store.acquire_lease(
                     "locked", "worker", namespace="webuka.polling", ttl=5
                 )
+            )
+            # SQLite waits in a worker thread; the asyncio event loop must
+            # remain responsive while the database lock is held.
+            await asyncio.wait_for(asyncio.sleep(0.01), timeout=0.03)
+            try:
+                await acquisition
             except sqlite3.OperationalError as exc:
                 assert "locked" in str(exc).lower()
             else:
