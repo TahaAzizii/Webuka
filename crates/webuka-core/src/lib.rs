@@ -1,7 +1,7 @@
 use futures_util::StreamExt;
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyList};
+use pyo3::types::{PyAny, PyDict, PyList};
 use reqwest::multipart::{Form, Part};
 use reqwest::{Body, Client, Url};
 use serde_json::Value;
@@ -11,12 +11,125 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::sync::{Mutex, Semaphore};
 use tokio::time::Instant;
 use tokio_util::io::ReaderStream;
 
 static TEMP_FILE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+fn infer_content_type(path: &Path) -> &'static str {
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    match extension.as_str() {
+        "txt" | "log" | "md" | "csv" => "text/plain",
+        "html" | "htm" => "text/html",
+        "css" => "text/css",
+        "js" | "mjs" => "text/javascript",
+        "json" => "application/json",
+        "pdf" => "application/pdf",
+        "xml" => "application/xml",
+        "zip" => "application/zip",
+        "gz" => "application/gzip",
+        "tar" => "application/x-tar",
+        "7z" => "application/x-7z-compressed",
+        "rar" => "application/vnd.rar",
+        "doc" => "application/msword",
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "xls" => "application/vnd.ms-excel",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "ppt" => "application/vnd.ms-powerpoint",
+        "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "bmp" => "image/bmp",
+        "svg" => "image/svg+xml",
+        "ico" => "image/vnd.microsoft.icon",
+        "mp3" => "audio/mpeg",
+        "m4a" => "audio/mp4",
+        "ogg" | "oga" => "audio/ogg",
+        "wav" => "audio/wav",
+        "flac" => "audio/flac",
+        "opus" => "audio/opus",
+        "mp4" | "m4v" => "video/mp4",
+        "mkv" => "video/x-matroska",
+        "mov" => "video/quicktime",
+        "webm" => "video/webm",
+        "avi" => "video/x-msvideo",
+        "3gp" => "video/3gpp",
+        "ttf" => "font/ttf",
+        "otf" => "font/otf",
+        "woff" => "font/woff",
+        "woff2" => "font/woff2",
+        _ => "application/octet-stream",
+    }
+}
+
+fn sniff_content_type(header: &[u8]) -> Option<&'static str> {
+    if header.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return Some("image/png");
+    }
+    if header.starts_with(b"\xff\xd8\xff") {
+        return Some("image/jpeg");
+    }
+    if header.starts_with(b"GIF87a") || header.starts_with(b"GIF89a") {
+        return Some("image/gif");
+    }
+    if header.starts_with(b"%PDF-") {
+        return Some("application/pdf");
+    }
+    if header.starts_with(b"PK\x03\x04")
+        || header.starts_with(b"PK\x05\x06")
+        || header.starts_with(b"PK\x07\x08")
+    {
+        return Some("application/zip");
+    }
+    if header.starts_with(b"\x1f\x8b") {
+        return Some("application/gzip");
+    }
+    if header.starts_with(b"Rar!\x1a\x07") {
+        return Some("application/vnd.rar");
+    }
+    if header.starts_with(b"7z\xbc\xaf\x27\x1c") {
+        return Some("application/x-7z-compressed");
+    }
+    if header.starts_with(b"fLaC") {
+        return Some("audio/flac");
+    }
+    if header.starts_with(b"OggS") {
+        return Some("audio/ogg");
+    }
+    if header.starts_with(b"ID3") {
+        return Some("audio/mpeg");
+    }
+    if header.len() >= 12 && &header[..4] == b"RIFF" {
+        if &header[8..12] == b"WAVE" {
+            return Some("audio/wav");
+        }
+        if &header[8..12] == b"WEBP" {
+            return Some("image/webp");
+        }
+        if &header[8..12] == b"AVI " {
+            return Some("video/x-msvideo");
+        }
+    }
+    if header.len() >= 12 && &header[4..8] == b"ftyp" {
+        return Some("video/mp4");
+    }
+    if header.starts_with(b"\x00\x00\x01\x00") {
+        return Some("image/vnd.microsoft.icon");
+    }
+    None
+}
+
+fn infer_upload_content_type(path: &Path, header: &[u8]) -> &'static str {
+    sniff_content_type(header).unwrap_or_else(|| infer_content_type(path))
+}
 
 fn is_loopback_host(url: &Url) -> bool {
     matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
@@ -105,6 +218,7 @@ struct NativeClient {
     client: Client,
     download_client: Client,
     request_slots: Arc<Semaphore>,
+    transfer_slots: Arc<Semaphore>,
     rate_limit_interval: Option<Duration>,
     rate_gate: Arc<Mutex<Instant>>,
     max_response_bytes: usize,
@@ -114,7 +228,7 @@ struct NativeClient {
 #[pymethods]
 impl NativeClient {
     #[new]
-    #[pyo3(signature = (token, base_url = "https://botapi.rubika.ir/v3", timeout_seconds = 30.0, max_concurrent_requests = 16, max_requests_per_second = 0.0, max_response_bytes = 4194304, max_upload_bytes = 52428800))]
+    #[pyo3(signature = (token, base_url = "https://botapi.rubika.ir/v3", timeout_seconds = 30.0, max_concurrent_requests = 16, max_requests_per_second = 0.0, max_response_bytes = 4194304, max_upload_bytes = 52428800, max_concurrent_transfers = 4))]
     fn new(
         token: String,
         base_url: &str,
@@ -123,6 +237,7 @@ impl NativeClient {
         max_requests_per_second: f64,
         max_response_bytes: usize,
         max_upload_bytes: usize,
+        max_concurrent_transfers: usize,
     ) -> PyResult<Self> {
         if token.trim().is_empty() {
             return Err(PyValueError::new_err("token must not be empty"));
@@ -155,6 +270,11 @@ impl NativeClient {
         if max_upload_bytes == 0 {
             return Err(PyValueError::new_err(
                 "max_upload_bytes must be greater than zero",
+            ));
+        }
+        if max_concurrent_transfers == 0 || max_concurrent_transfers > 1024 {
+            return Err(PyValueError::new_err(
+                "max_concurrent_transfers must be between 1 and 1024",
             ));
         }
         if max_response_bytes == 0 {
@@ -204,6 +324,7 @@ impl NativeClient {
             client,
             download_client,
             request_slots: Arc::new(Semaphore::new(max_concurrent_requests)),
+            transfer_slots: Arc::new(Semaphore::new(max_concurrent_transfers)),
             rate_limit_interval,
             rate_gate: Arc::new(Mutex::new(Instant::now())),
             max_response_bytes,
@@ -321,14 +442,15 @@ impl NativeClient {
     }
 
     /// Upload a file as multipart/form-data without buffering the whole file in memory.
-    #[pyo3(signature = (upload_url, file_path, file_name = None, content_type = "application/octet-stream"))]
+    #[pyo3(signature = (upload_url, file_path, file_name = None, content_type = None, progress_callback = None))]
     fn upload_file<'py>(
         &self,
         py: Python<'py>,
         upload_url: String,
         file_path: String,
         file_name: Option<String>,
-        content_type: &str,
+        content_type: Option<String>,
+        progress_callback: Option<Py<PyAny>>,
     ) -> PyResult<Bound<'py, PyAny>> {
         let url = Url::parse(&upload_url)
             .map_err(|_| PyValueError::new_err("upload_url must be a valid absolute URL"))?;
@@ -354,14 +476,20 @@ impl NativeClient {
                 "file_name must be non-empty and contain no line breaks",
             ));
         }
-        if content_type.trim().is_empty()
-            || content_type.contains('\r')
-            || content_type.contains('\n')
-        {
+        if content_type.as_ref().is_some_and(|value| {
+            value.trim().is_empty() || value.contains('\r') || value.contains('\n')
+        }) {
             return Err(PyValueError::new_err(
                 "content_type must be a valid MIME type",
             ));
         }
+        let transfer_permit = Arc::clone(&self.transfer_slots)
+            .try_acquire_owned()
+            .map_err(|_| {
+                PyRuntimeError::new_err(
+                    "Webuka transfer capacity reached; retry after an active transfer completes",
+                )
+            })?;
         let permit = Arc::clone(&self.request_slots)
             .try_acquire_owned()
             .map_err(|_| {
@@ -373,9 +501,8 @@ impl NativeClient {
         let rate_gate = Arc::clone(&self.rate_gate);
         let rate_limit_interval = self.rate_limit_interval;
         let limit = self.max_upload_bytes;
-        let content_type = content_type.to_owned();
-
         pyo3_async_runtimes::tokio::future_into_py(py, async move {
+            let _transfer_permit = transfer_permit;
             let _permit = permit;
             wait_for_rate_slot(&rate_gate, rate_limit_interval).await;
             let file = tokio::fs::File::open(&path).await.map_err(|err| {
@@ -390,7 +517,37 @@ impl NativeClient {
                     "Upload file is {size} bytes; configured maximum is {limit} bytes"
                 )));
             }
-            let body = Body::wrap_stream(ReaderStream::new(file.take(size)));
+            let mut file = file;
+            let mut header = [0_u8; 512];
+            let header_len = file.read(&mut header).await.map_err(|err| {
+                PyRuntimeError::new_err(format!("Could not inspect upload file signature: {err}"))
+            })?;
+            file.seek(std::io::SeekFrom::Start(0)).await.map_err(|err| {
+                PyRuntimeError::new_err(format!("Could not rewind upload file: {err}"))
+            })?;
+            let detected_content_type = infer_upload_content_type(&path, &header[..header_len]);
+            let content_type = content_type.unwrap_or_else(|| detected_content_type.to_owned());
+            let mut uploaded = 0_u64;
+            let progress_stream = ReaderStream::new(file.take(size)).map(move |chunk| {
+                match chunk {
+                    Ok(bytes) => {
+                        uploaded = uploaded.saturating_add(bytes.len() as u64);
+                        if let Some(callback) = progress_callback.as_ref() {
+                            let callback_result = Python::attach(|py| {
+                                callback.call1(py, (uploaded, size)).map(|_| ())
+                            });
+                            if let Err(err) = callback_result {
+                                return Err(std::io::Error::other(format!(
+                                    "Upload progress callback failed: {err}"
+                                )));
+                            }
+                        }
+                        Ok(bytes)
+                    }
+                    Err(err) => Err(err),
+                }
+            });
+            let body = Body::wrap_stream(progress_stream);
             let part = Part::stream_with_length(body, size)
                 .file_name(name)
                 .mime_str(&content_type)
@@ -453,13 +610,14 @@ impl NativeClient {
     }
 
     /// Download a file to disk using bounded-memory streaming and a temporary file.
-    #[pyo3(signature = (download_url, destination, max_bytes = None))]
+    #[pyo3(signature = (download_url, destination, max_bytes = None, progress_callback = None))]
     fn download_file<'py>(
         &self,
         py: Python<'py>,
         download_url: String,
         destination: String,
         max_bytes: Option<usize>,
+        progress_callback: Option<Py<PyAny>>,
     ) -> PyResult<Bound<'py, PyAny>> {
         let url = Url::parse(&download_url)
             .map_err(|_| PyValueError::new_err("download_url must be a valid absolute URL"))?;
@@ -477,6 +635,13 @@ impl NativeClient {
         if limit == 0 {
             return Err(PyValueError::new_err("max_bytes must be greater than zero"));
         }
+        let transfer_permit = Arc::clone(&self.transfer_slots)
+            .try_acquire_owned()
+            .map_err(|_| {
+                PyRuntimeError::new_err(
+                    "Webuka transfer capacity reached; retry after an active transfer completes",
+                )
+            })?;
         let permit = Arc::clone(&self.request_slots)
             .try_acquire_owned()
             .map_err(|_| {
@@ -489,6 +654,7 @@ impl NativeClient {
         let rate_limit_interval = self.rate_limit_interval;
 
         pyo3_async_runtimes::tokio::future_into_py(py, async move {
+            let _transfer_permit = transfer_permit;
             let _permit = permit;
             wait_for_rate_slot(&rate_gate, rate_limit_interval).await;
             let parent = destination
@@ -539,6 +705,7 @@ impl NativeClient {
                             "Could not create temporary download file: {err}"
                         ))
                     })?;
+                let total = response.content_length().unwrap_or(0);
                 let mut stream = response.bytes_stream();
                 let mut written: usize = 0;
                 while let Some(chunk) = stream.next().await {
@@ -557,6 +724,15 @@ impl NativeClient {
                     file.write_all(&chunk).await.map_err(|err| {
                         PyRuntimeError::new_err(format!("Could not write download file: {err}"))
                     })?;
+                    if let Some(callback) = progress_callback.as_ref() {
+                        Python::attach(|py| {
+                            callback.call1(py, (written as u64, total)).map(|_| ())
+                        }).map_err(|err| {
+                            PyRuntimeError::new_err(format!(
+                                "Download progress callback failed: {err}"
+                            ))
+                        })?;
+                    }
                 }
                 file.flush().await.map_err(|err| {
                     PyRuntimeError::new_err(format!("Could not flush download file: {err}"))
@@ -1993,6 +2169,38 @@ mod redirect_policy_tests {
 
     fn parse(value: &str) -> Url {
         Url::parse(value).expect("test URL must parse")
+    }
+
+    #[test]
+    fn upload_mime_inference_handles_common_extensions_and_unknown_files() {
+        assert_eq!(infer_content_type(Path::new("photo.JPG")), "image/jpeg");
+        assert_eq!(infer_content_type(Path::new("archive.tar.gz")), "application/gzip");
+        assert_eq!(infer_content_type(Path::new("voice.opus")), "audio/opus");
+        assert_eq!(infer_content_type(Path::new("clip.mp4")), "video/mp4");
+        assert_eq!(
+            infer_content_type(Path::new("unknown.custom")),
+            "application/octet-stream"
+        );
+    }
+
+    #[test]
+    fn upload_mime_sniffing_prefers_content_signature_over_extension() {
+        assert_eq!(
+            infer_upload_content_type(Path::new("renamed.jpg"), b"%PDF-1.7"),
+            "application/pdf"
+        );
+        assert_eq!(
+            infer_upload_content_type(Path::new("unknown.bin"), b"\x89PNG\r\n\x1a\n"),
+            "image/png"
+        );
+        assert_eq!(
+            infer_upload_content_type(Path::new("clip.mp4"), b"not-a-known-signature"),
+            "video/mp4"
+        );
+        assert_eq!(
+            infer_upload_content_type(Path::new("plain.bin"), b"not-a-known-signature"),
+            "application/octet-stream"
+        );
     }
 
     #[test]

@@ -155,3 +155,235 @@ def test_get_file_url_rejects_malformed_nested_file_payload():
             raise AssertionError("malformed file metadata must raise ProtocolError")
 
     asyncio.run(run())
+
+
+def test_send_media_reuses_existing_file_id_without_upload():
+    bot = Webot("test-token")
+    calls = []
+
+    async def fake_api_call(method, **params):
+        calls.append((method, params))
+        return {"status": "OK", "data": {"message_id": "sent-message"}}
+
+    async def fail_upload(*args, **kwargs):
+        raise AssertionError("an existing file_id must not trigger an upload")
+
+    bot.api_call = fake_api_call
+    bot.upload_media_file = fail_upload
+
+    async def run():
+        result = await bot.send_document(
+            "chat-1", file_id="stored-file", text="reused caption",
+            reply_to_message_id="message-0",
+        )
+        assert result["data"]["message_id"] == "sent-message"
+        assert calls == [(
+            "sendFile",
+            {
+                "chat_id": "chat-1",
+                "file_id": "stored-file",
+                "text": "reused caption",
+                "reply_to_message_id": "message-0",
+            },
+        )]
+
+    asyncio.run(run())
+
+
+def test_resend_aliases_validate_file_id_and_reuse_send_file():
+    bot = Webot("test-token")
+    calls = []
+
+    async def fake_send_file(chat_id, file_id, **params):
+        calls.append((chat_id, file_id, params))
+        return {"status": "OK"}
+
+    bot.send_file = fake_send_file
+
+    async def run():
+        await bot.re_send("chat-2", file_id="file-2", caption="again")
+        await bot.resend_media("chat-3", file_id="file-3", text="once more")
+        assert calls == [
+            ("chat-2", "file-2", {"text": "again"}),
+            ("chat-3", "file-3", {"text": "once more"}),
+        ]
+        for invalid in ("", "   "):
+            try:
+                await bot.send_media("chat-4", file_id=invalid)
+            except ValueError as exc:
+                assert "file_id" in str(exc)
+            else:
+                raise AssertionError("invalid file_id must be rejected")
+
+    asyncio.run(run())
+
+
+def test_send_media_requires_exactly_one_source():
+    bot = Webot("test-token")
+
+    async def run():
+        for kwargs in ({}, {"path": "local.bin", "file_id": "existing"}):
+            try:
+                await bot.send_media("chat-5", **kwargs)
+            except ValueError as exc:
+                assert "exactly one" in str(exc)
+            else:
+                raise AssertionError("ambiguous media source must be rejected")
+
+    asyncio.run(run())
+
+
+def test_native_upload_infers_mime_in_rust_when_not_overridden(tmp_path):
+    server = ThreadingHTTPServer(("127.0.0.1", 0), TransferHandler)
+    server.download_body = b""
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address
+    bot = Webot("test-token", base_url=f"http://{host}:{port}/v3")
+    # Deliberately misleading extension: Rust should trust the file signature.
+    source = tmp_path / "renamed.jpg"
+    source.write_bytes(b"%PDF-1.7\nminimal")
+
+    try:
+        result = asyncio.run(bot.upload_media_file(
+            f"http://{host}:{port}/upload", str(source)
+        ))
+        assert result["data"]["file_id"] == "uploaded-file"
+        assert b"Content-Type: application/pdf" in server.upload_body
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+
+def test_transfer_admission_is_bounded_independently(tmp_path):
+    started = threading.Event()
+    release = threading.Event()
+
+    class BlockingTransferHandler(TransferHandler):
+        def do_POST(self):
+            started.set()
+            release.wait(timeout=5)
+            super().do_POST()
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), BlockingTransferHandler)
+    server.download_body = b""
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address
+    bot = Webot(
+        "test-token",
+        base_url=f"http://{host}:{port}/v3",
+        max_concurrent_requests=4,
+        max_concurrent_transfers=1,
+    )
+    first = tmp_path / "first.bin"
+    second = tmp_path / "second.bin"
+    first.write_bytes(b"first")
+    second.write_bytes(b"second")
+
+    async def run():
+        task = asyncio.create_task(
+            bot._client.upload_file(f"http://{host}:{port}/upload", str(first))
+        )
+        try:
+            assert await asyncio.to_thread(started.wait, 2), "first upload did not reach server"
+            try:
+                await bot._client.upload_file(
+                    f"http://{host}:{port}/upload", str(second)
+                )
+            except RuntimeError as exc:
+                assert "transfer capacity reached" in str(exc)
+            else:
+                raise AssertionError("second transfer must be rejected at the configured limit")
+        finally:
+            release.set()
+        await task
+
+    try:
+        asyncio.run(run())
+    finally:
+        release.set()
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+
+def test_upload_reports_native_progress_in_monotonic_order(tmp_path):
+    server = ThreadingHTTPServer(("127.0.0.1", 0), TransferHandler)
+    server.download_body = b""
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address
+    bot = Webot("test-token", base_url=f"http://{host}:{port}/v3")
+    source = tmp_path / "progress.bin"
+    source.write_bytes(b"x" * (256 * 1024))
+    progress = []
+
+    try:
+        result = asyncio.run(bot.upload_media_file(
+            f"http://{host}:{port}/upload", str(source),
+            progress_callback=lambda sent, total: progress.append((sent, total)),
+        ))
+        assert result["data"]["file_id"] == "uploaded-file"
+        assert progress
+        assert progress == sorted(progress)
+        assert progress[-1] == (source.stat().st_size, source.stat().st_size)
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+
+
+def test_download_reports_native_progress_and_callback_errors_preserve_destination(tmp_path):
+    server = ThreadingHTTPServer(("127.0.0.1", 0), TransferHandler)
+    server.download_body = b"download-progress" * 8192
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address
+    bot = Webot("test-token", base_url=f"http://{host}:{port}/v3")
+    destination = tmp_path / "progress-download.bin"
+    progress = []
+
+    async def download():
+        return await bot._client.download_file(
+            f"http://{host}:{port}/download", str(destination), None,
+            lambda received, total: progress.append((received, total)),
+        )
+
+    try:
+        asyncio.run(download())
+        assert destination.read_bytes() == server.download_body
+        assert progress
+        assert progress == sorted(progress)
+        assert progress[-1] == (len(server.download_body), len(server.download_body))
+        destination.write_bytes(b"keep-existing")
+        async def fail_download():
+            await bot._client.download_file(
+                f"http://{host}:{port}/download", str(destination), None,
+                lambda received, total: (_ for _ in ()).throw(ValueError("stop")),
+            )
+        try:
+            asyncio.run(fail_download())
+        except RuntimeError as exc:
+            assert "progress callback failed" in str(exc).lower()
+        else:
+            raise AssertionError("callback failure must abort the transfer")
+        assert destination.read_bytes() == b"keep-existing"
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+
+
+def test_progress_callback_must_be_sync_callable(tmp_path):
+    bot = Webot("test-token")
+    async def callback(sent, total):
+        return None
+    async def run():
+        try:
+            await bot.download("file-id", str(tmp_path / "x"), progress_callback=callback)
+        except TypeError as exc:
+            assert "synchronous callable" in str(exc)
+        else:
+            raise AssertionError("async progress callback must be rejected")
+    asyncio.run(run())
+

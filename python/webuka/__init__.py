@@ -10,7 +10,6 @@ import asyncio
 import inspect
 import math
 import sys
-import mimetypes
 import time
 import uuid
 from typing import Any, Iterable
@@ -91,6 +90,7 @@ class Webot:
         max_requests_per_second: float = 0,
         max_response_bytes: int = 4 * 1024 * 1024,
         max_upload_bytes: int = 50 * 1024 * 1024,
+        max_concurrent_transfers: int = 4,
         max_concurrent_handlers: int = 32,
         max_background_tasks: int = 1000,
         state_store: Any = None,
@@ -106,6 +106,7 @@ class Webot:
             ("max_concurrent_requests", max_concurrent_requests),
             ("max_response_bytes", max_response_bytes),
             ("max_upload_bytes", max_upload_bytes),
+            ("max_concurrent_transfers", max_concurrent_transfers),
             ("max_concurrent_handlers", max_concurrent_handlers),
             ("max_background_tasks", max_background_tasks),
         ):
@@ -117,6 +118,8 @@ class Webot:
             raise ValueError("max_response_bytes must not exceed 1 GiB")
         if max_upload_bytes > 1024 * 1024 * 1024:
             raise ValueError("max_upload_bytes must not exceed 1 GiB")
+        if max_concurrent_transfers > 1024:
+            raise ValueError("max_concurrent_transfers must not exceed 1024")
         max_requests_per_second = _finite_number(
             max_requests_per_second, "max_requests_per_second"
         )
@@ -207,6 +210,7 @@ class Webot:
             max_requests_per_second=max_requests_per_second,
             max_response_bytes=max_response_bytes,
             max_upload_bytes=max_upload_bytes,
+            max_concurrent_transfers=max_concurrent_transfers,
         )
 
     async def api_call(self, method: str, **params: Any) -> dict[str, Any]:
@@ -624,54 +628,99 @@ class Webot:
 
     async def upload_media_file(
         self, upload_url: str, path: str, *, file_name: str | None = None,
-        content_type: str | None = None,
+        content_type: str | None = None, progress_callback: Any = None,
     ) -> dict[str, Any]:
-        mime = content_type or mimetypes.guess_type(str(path))[0] or "application/octet-stream"
+        if progress_callback is not None and (
+            not callable(progress_callback) or inspect.iscoroutinefunction(progress_callback)
+        ):
+            raise TypeError("progress_callback must be a synchronous callable")
         try:
-            return await self._client.upload_file(upload_url, str(path), file_name, mime)
+            return await self._client.upload_file(
+                upload_url, str(path), file_name, content_type, progress_callback
+            )
         except RuntimeError as exc:
             raise translate_native_error(exc) from exc
 
     async def send_media(
-        self, chat_id: str, path: str, *, media_type: str = "File",
-        text: str | None = None, file_name: str | None = None,
-        content_type: str | None = None, **options: Any,
+        self, chat_id: str, path: str | None = None, *, file_id: str | None = None,
+        media_type: str = "File", text: str | None = None,
+        file_name: str | None = None, content_type: str | None = None,
+        progress_callback: Any = None, **options: Any,
     ) -> dict[str, Any]:
-        requested = await self.request_send_file(media_type)
-        data = requested.get("data", requested)
-        upload_url = data.get("upload_url") if isinstance(data, dict) else None
-        if not isinstance(upload_url, str) or not upload_url:
-            raise ProtocolError("requestSendFile response did not contain data.upload_url")
-        uploaded = await self.upload_media_file(
-            upload_url, path, file_name=file_name, content_type=content_type
-        )
-        uploaded_data = uploaded.get("data", uploaded)
-        file_id = uploaded_data.get("file_id") if isinstance(uploaded_data, dict) else None
-        if not isinstance(file_id, str) or not file_id:
-            raise ProtocolError("Upload response did not contain file_id")
+        """Send a local file or reuse an existing Rubika file ID.
+
+        progress_callback, when provided, is called synchronously with
+        (transferred_bytes, total_bytes) during a local file upload.
+        """
+        allowed = {"File", "Image", "Voice", "Music", "Gif", "Video"}
+        if media_type not in allowed:
+            raise ValueError(f"media_type must be one of: {', '.join(sorted(allowed))}")
+        if (path is None) == (file_id is None):
+            raise ValueError("provide exactly one of path or file_id")
+        if file_id is not None:
+            if not isinstance(file_id, str) or not file_id.strip():
+                raise ValueError("file_id must be a non-empty string")
+            resolved_file_id = file_id.strip()
+        else:
+            requested = await self.request_send_file(media_type)
+            data = requested.get("data", requested)
+            upload_url = data.get("upload_url") if isinstance(data, dict) else None
+            if not isinstance(upload_url, str) or not upload_url:
+                raise ProtocolError("requestSendFile response did not contain data.upload_url")
+            uploaded = await self.upload_media_file(
+                upload_url, str(path), file_name=file_name, content_type=content_type,
+                progress_callback=progress_callback,
+            )
+            uploaded_data = uploaded.get("data", uploaded)
+            resolved_file_id = (
+                uploaded_data.get("file_id") if isinstance(uploaded_data, dict) else None
+            )
+            if not isinstance(resolved_file_id, str) or not resolved_file_id:
+                raise ProtocolError("Upload response did not contain file_id")
         if text is not None:
             options["text"] = text
-        return await self.send_file(chat_id, file_id, **options)
+        return await self.send_file(chat_id, resolved_file_id, **options)
 
-    async def send_image(self, chat_id: str, path: str, **options: Any) -> dict[str, Any]:
+    async def re_send(
+        self, chat_id: str, path: str | None = None, *,
+        file_id: str | None = None, caption: str | None = None,
+        media_type: str = "File", **options: Any,
+    ) -> dict[str, Any]:
+        """Rubka-compatible helper accepting a local path or existing file ID."""
+        if caption is not None:
+            options["text"] = caption
+        return await self.send_media(
+            chat_id, path, file_id=file_id, media_type=media_type, **options
+        )
+
+    async def resend_media(
+        self, chat_id: str, *, file_id: str, text: str | None = None,
+        media_type: str = "File", **options: Any,
+    ) -> dict[str, Any]:
+        """Descriptive alias for sending media again by its existing file ID."""
+        return await self.send_media(
+            chat_id, file_id=file_id, media_type=media_type, text=text, **options
+        )
+
+    async def send_image(self, chat_id: str, path: str | None = None, **options: Any) -> dict[str, Any]:
         return await self.send_media(chat_id, path, media_type="Image", **options)
 
-    async def send_photo(self, chat_id: str, path: str, **options: Any) -> dict[str, Any]:
+    async def send_photo(self, chat_id: str, path: str | None = None, **options: Any) -> dict[str, Any]:
         return await self.send_image(chat_id, path, **options)
 
-    async def send_video(self, chat_id: str, path: str, **options: Any) -> dict[str, Any]:
+    async def send_video(self, chat_id: str, path: str | None = None, **options: Any) -> dict[str, Any]:
         return await self.send_media(chat_id, path, media_type="Video", **options)
 
-    async def send_document(self, chat_id: str, path: str, **options: Any) -> dict[str, Any]:
+    async def send_document(self, chat_id: str, path: str | None = None, **options: Any) -> dict[str, Any]:
         return await self.send_media(chat_id, path, media_type="File", **options)
 
-    async def send_music(self, chat_id: str, path: str, **options: Any) -> dict[str, Any]:
+    async def send_music(self, chat_id: str, path: str | None = None, **options: Any) -> dict[str, Any]:
         return await self.send_media(chat_id, path, media_type="Music", **options)
 
-    async def send_voice(self, chat_id: str, path: str, **options: Any) -> dict[str, Any]:
+    async def send_voice(self, chat_id: str, path: str | None = None, **options: Any) -> dict[str, Any]:
         return await self.send_media(chat_id, path, media_type="Voice", **options)
 
-    async def send_gif(self, chat_id: str, path: str, **options: Any) -> dict[str, Any]:
+    async def send_gif(self, chat_id: str, path: str | None = None, **options: Any) -> dict[str, Any]:
         return await self.send_media(chat_id, path, media_type="Gif", **options)
 
     @staticmethod
@@ -687,10 +736,17 @@ class Webot:
             raise ProtocolError("getFile response did not contain a download_url")
         return url
 
-    async def download(self, file_id: str, save_as: str, *, max_bytes: int | None = None) -> str:
+    async def download(
+        self, file_id: str, save_as: str, *, max_bytes: int | None = None,
+        progress_callback: Any = None,
+    ) -> str:
+        if progress_callback is not None and not callable(progress_callback):
+            raise TypeError("progress_callback must be callable")
         download_url = self._extract_download_url(await self.get_file(file_id))
         try:
-            return await self._client.download_file(download_url, str(save_as), max_bytes)
+            return await self._client.download_file(
+                download_url, str(save_as), max_bytes, progress_callback
+            )
         except RuntimeError as exc:
             raise translate_native_error(exc) from exc
 

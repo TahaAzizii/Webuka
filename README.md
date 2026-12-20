@@ -192,6 +192,30 @@ await bot.send_message("CHAT_ID", html_text, parse_mode="HTML")
 
 Available helpers include bold, italic, underline, strikethrough, spoiler, inline code, fenced code, links, and quotes. Text is escaped automatically. Generated links accept absolute HTTP(S) URLs only. Confirm the platform's parser behavior for the selected parse mode before relying on advanced formatting.
 
+## Media transfer progress
+
+Uploads and downloads stream through the Rust core and can report progress to a synchronous callback. The callback receives `(transferred_bytes, total_bytes)`; `total_bytes` is zero when the download server does not provide a content length. Keep callbacks lightweight because they run synchronously on the transfer task.
+
+```python
+def show_progress(transferred: int, total: int) -> None:
+    if total:
+        print(f"{transferred * 100 // total}%")
+
+await bot.send_media(
+    chat_id,
+    path="video.mp4",
+    progress_callback=show_progress,
+)
+
+await bot.download(
+    file_id,
+    "video.mp4",
+    progress_callback=show_progress,
+)
+```
+
+Asynchronous callback functions are intentionally rejected. Callback exceptions abort the transfer; downloads use a temporary file and do not replace an existing destination when the callback fails.
+
 ## Plugins
 
 ```python
