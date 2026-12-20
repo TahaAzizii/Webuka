@@ -90,6 +90,13 @@ Webuka exposes additional group/member helpers (for example member/admin listing
 - [~] Pin/unpin messages and invite-link export/revoke wrappers; server API behavior remains to verify
 - [~] Create group/channel and leave-chat wrappers; server-side permission behavior remains to verify
 
+## Keyboards and callbacks
+
+- [x] Rubka-compatible chat keypad output uses `on_time_keyboard`; the former Webuka `one_time_keyboard` keyword remains accepted as an alias but is not emitted.
+- [x] `ChatKeypadBuilder` inherits the inline button helper family, matching Rubka builder inheritance and method surface.
+- [x] Legacy `button_link`, phone/location request button enum values, and positional `location_image_url` follow the inspected Rubka payload contract; nested URL buttons remain available through `button_url_link`.
+- [~] Payloads still require live Bot API validation and callback integration tests.
+
 ## State, operations and extensibility
 
 - [x] Bounded MemoryStateStore and SQLiteStateStore with TTL
