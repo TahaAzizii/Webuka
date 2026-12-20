@@ -50,7 +50,7 @@ registered handler.
 
 The rule applies by default to every update family:
 
-- `NewMessage` and `UpdatedMessage`: fields are read from the nested message payload first,
+- `NewMessage` and `UpdatedMessage`: the payload matching the exact event type is selected (`new_message` versus `updated_message`); fields are read from that nested payload first,
   then filled from the outer Update envelope when absent.
 - `ReceiveQuery`: `InlineMessage` uses the same nested-first, envelope-fallback rule,
   including identifiers, text, file metadata, sender type, time and auxiliary data.
