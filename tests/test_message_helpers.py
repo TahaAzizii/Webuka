@@ -287,3 +287,63 @@ def test_inline_message_rejects_malformed_aux_data_and_button_id():
             pass
         else:
             raise AssertionError(f"malformed inline payload accepted: {payload!r}")
+
+
+def test_inline_message_reply_media_edit_and_delete_helpers():
+    from webuka import InlineMessage
+
+    calls = []
+
+    class FakeBot:
+        async def send_image(self, chat_id, path, **params):
+            calls.append(("send_image", chat_id, path, params))
+            return {"ok": True}
+
+        async def edit_message_text(self, chat_id, message_id, text, **params):
+            calls.append(("edit", chat_id, message_id, text, params))
+            return {"ok": True}
+
+        async def delete_message(self, chat_id, message_id):
+            calls.append(("delete", chat_id, message_id))
+            return {"ok": True}
+
+    message = InlineMessage(FakeBot(), {
+        "chat_id": "chat-1",
+        "message_id": "message-7",
+        "text": "query",
+        "file": {"file_id": "file-1"},
+    })
+
+    async def run():
+        assert message.is_text
+        assert message.has_file
+        assert message.is_media
+        assert await message.reply_image("photo.png", disable_notification=True) == {"ok": True}
+        assert await message.edit("updated") == {"ok": True}
+        assert await message.delete() == {"ok": True}
+
+    asyncio.run(run())
+    assert calls == [
+        ("send_image", "chat-1", "photo.png", {
+            "reply_to_message_id": "message-7",
+            "disable_notification": True,
+        }),
+        ("edit", "chat-1", "message-7", "updated", {}),
+        ("delete", "chat-1", "message-7"),
+    ]
+
+
+def test_inline_message_edit_and_delete_require_message_context():
+    from webuka import InlineMessage
+
+    message = InlineMessage(object(), {"chat_id": "chat-1"})
+    async def run():
+        for operation in (message.edit("text"), message.delete()):
+            try:
+                await operation
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("edit/delete without message_id must fail")
+
+    asyncio.run(run())
