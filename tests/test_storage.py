@@ -285,3 +285,52 @@ def test_sqlite_lease_same_owner_reacquire_after_expiry_gets_new_fencing_token(t
         assert await store.release_lease("poller", "worker-a", second) is True
 
     asyncio.run(run())
+
+
+def test_sqlite_fenced_state_write_rejects_stale_owner_after_takeover(tmp_path):
+    path = str(tmp_path / "fenced-state.sqlite3")
+    old_owner = SQLiteStateStore(path)
+    new_owner = SQLiteStateStore(path)
+
+    async def run():
+        old_token = await old_owner.acquire_lease("poller", "old", ttl=0.02)
+        assert old_token == 1
+        await asyncio.sleep(0.04)
+        new_token = await new_owner.acquire_lease("poller", "new", ttl=30)
+        assert new_token == 2
+
+        assert await old_owner.set_with_lease(
+            "cursor", "stale-cursor", "poller", "old", old_token,
+            namespace="webuka.runtime",
+        ) is False
+        assert await new_owner.set_with_lease(
+            "cursor", "current-cursor", "poller", "new", new_token,
+            namespace="webuka.runtime",
+        ) is True
+        assert await old_owner.get("cursor", namespace="webuka.runtime") == "current-cursor"
+
+    asyncio.run(run())
+
+
+def test_sqlite_fenced_state_write_and_lease_takeover_are_serialized(tmp_path):
+    path = str(tmp_path / "fenced-race.sqlite3")
+    first = SQLiteStateStore(path)
+    second = SQLiteStateStore(path)
+
+    async def run():
+        token = await first.acquire_lease("poller", "first", ttl=30)
+        assert token == 1
+        results = await asyncio.gather(
+            first.set_with_lease(
+                "cursor", "first-cursor", "poller", "first", token,
+                namespace="webuka.runtime",
+            ),
+            second.acquire_lease("poller", "second", ttl=30),
+        )
+        # The atomic write either precedes takeover or is rejected after it;
+        # it can never commit under a stale generation.
+        assert results[1] is None
+        assert results[0] is True
+        assert await second.get("cursor", namespace="webuka.runtime") == "first-cursor"
+
+    asyncio.run(run())
