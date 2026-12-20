@@ -544,3 +544,45 @@ def test_shutdown_all_propagates_cancellation_after_cleaning_remaining_plugins()
         assert not bot.plugins._shutting_down
 
     asyncio.run(run())
+
+
+def test_setup_all_failure_preserves_primary_error_and_allows_retry():
+    bot = Webot("test-token")
+    calls = []
+
+    class Plugin:
+        name = "retryable-setup"
+
+        def __init__(self):
+            self.fail = True
+
+        async def setup(self, instance):
+            calls.append("setup")
+            if self.fail:
+                raise ValueError("primary setup failure")
+
+        async def shutdown(self, instance):
+            calls.append("cleanup")
+            raise RuntimeError("secondary cleanup failure")
+
+    async def run():
+        plugin = Plugin()
+        await bot.load_plugin(plugin)
+        try:
+            await bot.plugins.setup_all()
+        except ValueError as exc:
+            assert str(exc) == "primary setup failure"
+        else:
+            raise AssertionError("setup failure must propagate")
+
+        assert bot.get_plugins() == [plugin.name]
+        assert not bot.plugins.is_active(plugin.name)
+        assert plugin.name not in bot.plugins._starting
+        assert calls == ["setup", "cleanup"]
+
+        plugin.fail = False
+        await bot.plugins.setup_all()
+        assert bot.plugins.is_active(plugin.name)
+        assert calls == ["setup", "cleanup", "setup"]
+
+    asyncio.run(run())
