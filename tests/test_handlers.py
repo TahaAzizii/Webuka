@@ -785,3 +785,27 @@ def test_direct_message_command_matching_uses_nested_payload_by_default():
     }))
 
     assert seen == [("/nested hello", ["hello"])]
+
+
+
+def test_edited_message_command_matching_uses_nested_payload_by_default():
+    bot = Webot("test-token")
+    seen = []
+
+    @bot.on_edited_message(commands=["edited"])
+    async def handler(instance, message):
+        seen.append((message.message_id, message.text, message.args))
+
+    asyncio.run(bot._dispatch_update({
+        "type": "UpdatedMessage",
+        "chat_id": "outer-chat",
+        "text": "/wrong outer",
+        "updated_message": {
+            "chat_id": "nested-chat",
+            "message_id": "edited-message",
+            "sender_id": "nested-sender",
+            "text": "/edited corrected",
+        },
+    }))
+
+    assert seen == [("edited-message", "/edited corrected", ["corrected"])]
