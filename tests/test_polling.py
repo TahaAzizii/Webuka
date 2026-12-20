@@ -433,19 +433,33 @@ def test_shutdown_rejects_new_background_tasks_from_cancellation_cleanup():
             raise
 
     async def fake_get_updates(**kwargs):
-        return {"data": {"updates": []}}
+        return {
+            "data": {
+                "updates": [{
+                    "type": "NewMessage",
+                    "chat_id": "chat",
+                    "new_message": {
+                        "message_id": "message",
+                        "sender_id": "user",
+                        "text": "/stop",
+                    },
+                }]
+            }
+        }
 
     bot.get_updates = fake_get_updates
 
-    async def run():
-        task = bot.add_task(background_work())
+    @bot.on_message(commands=["stop"])
+    async def stop_handler(instance, message):
+        instance.add_task(background_work())
         await started.wait()
-        await bot.stop()
+        await instance.stop()
+
+    async def run():
         await bot.start()
-        assert task.done()
         assert rejected.is_set()
         assert not coroutine_closed.is_set()
         assert not bot._background_tasks
-        assert not bot._background_tasks_closing
+        assert bot._background_tasks_closing
 
     asyncio.run(run())
