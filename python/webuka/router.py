@@ -101,7 +101,7 @@ class Router:
         elif update_type == "ReceiveQuery":
             if "inline_message" not in update or not isinstance(update["inline_message"], dict):
                 raise ProtocolError("ReceiveQuery update must contain an inline_message object")
-            kind, context = "callback", InlineMessage(bot, update["inline_message"])
+            kind, context = "callback", InlineMessage(bot, update["inline_message"], update)
         else:
             kind, context = "event", update
 
