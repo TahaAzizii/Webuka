@@ -817,6 +817,13 @@ class Webot:
             return False
         if not isinstance(value, str) or not value:
             raise ValueError("offset_id must be a non-empty string")
+        if (
+            self.polling_lease_ttl is not None
+            and self._polling_lease_token is None
+        ):
+            raise RuntimeError(
+                "polling offsets can only be saved while this Webot holds its lease"
+            )
         if self._polling_lease_token is not None:
             saved = await self.state.set_with_lease(
                 self.offset_key, value, self.offset_key,
