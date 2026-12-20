@@ -240,7 +240,8 @@ def test_native_upload_infers_mime_in_rust_when_not_overridden(tmp_path):
     thread.start()
     host, port = server.server_address
     bot = Webot("test-token", base_url=f"http://{host}:{port}/v3")
-    source = tmp_path / "report.pdf"
+    # Deliberately misleading extension: Rust should trust the file signature.
+    source = tmp_path / "renamed.jpg"
     source.write_bytes(b"%PDF-1.7\nminimal")
 
     try:
