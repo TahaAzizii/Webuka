@@ -1427,3 +1427,51 @@ def test_lease_release_failure_does_not_mask_polling_error(tmp_path, monkeypatch
         assert bot._polling_lease_token is None
 
     asyncio.run(run())
+
+
+def test_cancellation_during_lease_acquisition_releases_acquired_lease(
+    tmp_path, monkeypatch
+):
+    from webuka.storage import SQLiteStateStore
+
+    async def run():
+        database = str(tmp_path / "cancel-during-acquire.sqlite3")
+        bot = Webot(
+            "test-token", state_db=database, persist_offset=True,
+            offset_key="cancel-acquire", polling_lease_ttl=5,
+        )
+        original_acquire = SQLiteStateStore.acquire_lease
+        acquire_entered = asyncio.Event()
+        allow_acquire = asyncio.Event()
+
+        async def delayed_acquire(self, *args, **kwargs):
+            acquire_entered.set()
+            await allow_acquire.wait()
+            return await original_acquire(self, *args, **kwargs)
+
+        monkeypatch.setattr(SQLiteStateStore, "acquire_lease", delayed_acquire)
+
+        task = asyncio.create_task(bot.start())
+        await asyncio.wait_for(acquire_entered.wait(), timeout=2)
+        task.cancel()
+        await asyncio.sleep(0)
+        allow_acquire.set()
+
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        else:
+            raise AssertionError("cancellation during lease acquisition did not propagate")
+
+        assert bot._polling_lease_token is None
+        assert bot._polling_lease_owner is None
+        assert not bot.is_running
+
+        replacement = await original_acquire(
+            bot.state, "cancel-acquire", "replacement",
+            namespace="webuka.polling", ttl=5,
+        )
+        assert replacement == 2
+
+    asyncio.run(run())
