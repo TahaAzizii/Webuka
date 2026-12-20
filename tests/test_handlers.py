@@ -664,3 +664,21 @@ def test_message_context_uses_nested_chat_id_when_update_omits_it():
     }))
 
     assert received == ["nested-chat"]
+
+
+def test_message_context_falls_back_to_update_level_sender_type_and_time():
+    bot = Webot("test-token")
+    received = []
+
+    @bot.on_message()
+    async def handler(instance, message):
+        received.append((message.sender_type, message.time))
+
+    asyncio.run(bot._dispatch_update({
+        "type": "NewMessage",
+        "sender_type": "User",
+        "time": "1700000000",
+        "new_message": {"text": "hello"},
+    }))
+
+    assert received == [("User", "1700000000")]
