@@ -1739,7 +1739,9 @@ class Webot:
                 {"kind": "inline_query", "button_id": entry["button_id"]}
                 for entry in self._inline_query_handlers
             ]
-            selected = match_handler_indices(update, registrations)
+            routing_update = dict(update)
+            routing_update["inline_message"] = inline_message.raw_data
+            selected = match_handler_indices(routing_update, registrations)
             combined = [
                 ("callback", entry) for entry in tuple(self._callback_handlers)
             ] + [
