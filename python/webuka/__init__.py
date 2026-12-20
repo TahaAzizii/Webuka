@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import json
 import math
 import sys
 import time
@@ -148,6 +149,9 @@ class Webot:
         self.max_message_sessions = max_message_sessions
         self.message_session_ttl = message_session_ttl
         self._message_sessions: dict[str, tuple[dict[str, Any], float]] = {}
+        self._message_history_enabled = False
+        self._message_history_limit = 1000
+        self._message_history_lock = asyncio.Lock()
         self.max_concurrent_requests = max_concurrent_requests
         self._message_handlers: list[dict[str, Any]] = []
         self._edited_message_handlers: list[dict[str, Any]] = []
@@ -257,6 +261,80 @@ class Webot:
         if not isinstance(chat_id, str) or not chat_id:
             raise ValueError("chat_id must be a non-empty string")
         return int(self._message_sessions.pop(chat_id, None) is not None)
+
+    @staticmethod
+    def _message_history_key(chat_id: str, message_id: str) -> str:
+        return json.dumps([chat_id, message_id], ensure_ascii=False, separators=(",", ":"))
+
+    async def save_message(self, message: Message) -> None:
+        """Save a message snapshot in the configured bounded state store."""
+        if not isinstance(message, Message):
+            raise TypeError("message must be a Webuka Message instance")
+        if not message.chat_id or not message.message_id:
+            raise ValueError("message must have non-empty chat_id and message_id")
+        record = {
+            "chat_id": message.chat_id,
+            "message_id": message.message_id,
+            "sender_id": message.sender_id,
+            "text": message.text,
+            "raw_data": message.raw_data,
+            "time": message.time,
+            "saved_at": time.time(),
+        }
+        record_key = self._message_history_key(message.chat_id, message.message_id)
+        async with self._message_history_lock:
+            index = await self.state.get(
+                "index", namespace="webuka.message_history", default=[]
+            )
+            if not isinstance(index, list):
+                index = []
+            index = [
+                item for item in index
+                if isinstance(item, dict)
+                and (item.get("chat_id"), item.get("message_id"))
+                != (message.chat_id, message.message_id)
+            ]
+            index.append({
+                "chat_id": message.chat_id,
+                "message_id": message.message_id,
+            })
+            overflow = max(0, len(index) - self._message_history_limit)
+            removed = index[:overflow]
+            index = index[overflow:]
+            await self.state.set(
+                record_key, record, namespace="webuka.message_history"
+            )
+            for item in removed:
+                old_chat = item.get("chat_id")
+                old_message = item.get("message_id")
+                if isinstance(old_chat, str) and isinstance(old_message, str):
+                    await self.state.delete(
+                        self._message_history_key(old_chat, old_message),
+                        namespace="webuka.message_history",
+                    )
+            await self.state.set(
+                "index", index, namespace="webuka.message_history"
+            )
+
+    async def get_message(self, chat_id: str, message_id: str) -> dict[str, Any] | None:
+        """Retrieve a saved message snapshot, or None when it is absent."""
+        if not isinstance(chat_id, str) or not chat_id:
+            raise ValueError("chat_id must be a non-empty string")
+        if not isinstance(message_id, str) or not message_id:
+            raise ValueError("message_id must be a non-empty string")
+        return await self.state.get(
+            self._message_history_key(chat_id, message_id),
+            namespace="webuka.message_history",
+        )
+
+    def start_save_message(self, max_messages: int = 1000) -> None:
+        """Automatically save incoming and edited messages, keeping only the newest N."""
+        if isinstance(max_messages, bool) or not isinstance(max_messages, int):
+            raise TypeError("max_messages must be an integer")
+        if not 1 <= max_messages <= 1_000_000:
+            raise ValueError("max_messages must be between 1 and 1000000")
+        self._message_history_limit = max_messages
+        self._message_history_enabled = True
 
     async def api_call(self, method: str, **params: Any) -> dict[str, Any]:
         """Call any Rubika Bot API method, including methods added in the future."""
@@ -1482,6 +1560,12 @@ class Webot:
             message = Message(self, update)
             handlers = tuple(self._edited_message_handlers)
             kind = "edited_message"
+
+        if self._message_history_enabled:
+            try:
+                await self.save_message(message)
+            except Exception as exc:
+                await self._report_handler_error(exc)
 
         if update_type == "NewMessage":
             self.conversations.resolve_message(message)
