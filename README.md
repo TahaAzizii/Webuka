@@ -172,6 +172,26 @@ state = await bot.get_state("user:123", namespace="registration")
 
 Both stores support namespaces, TTL, deletion and clearing. State values must be JSON-serializable.
 
+## Safe text formatting
+
+Use the `Markdown` and `HTML` helpers to format messages without treating untrusted text as markup:
+
+```python
+from webuka import HTML, Markdown
+
+markdown_text = Markdown.bold("Welcome") + "\n" + Markdown.link(
+    "Open Webuka", "https://github.com/TahaAzizii/Webuka"
+)
+html_text = HTML.bold("Welcome") + "<br>" + HTML.link(
+    "Open Webuka", "https://github.com/TahaAzizii/Webuka"
+)
+
+await bot.send_message("CHAT_ID", markdown_text)
+await bot.send_message("CHAT_ID", html_text, parse_mode="HTML")
+```
+
+Available helpers include bold, italic, underline, strikethrough, spoiler, inline code, fenced code, links, and quotes. Text is escaped automatically. Generated links accept absolute HTTP(S) URLs only. Confirm the platform's parser behavior for the selected parse mode before relying on advanced formatting.
+
 ## Plugins
 
 ```python
