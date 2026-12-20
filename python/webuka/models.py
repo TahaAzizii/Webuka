@@ -1026,6 +1026,16 @@ class InlineMessage:
             raise ProtocolError("inline message button_id must be a non-empty string")
         self.button_id = button_id
 
+    @property
+    def session(self) -> dict[str, Any]:
+        """Mutable per-chat session shared with Message and other inline updates."""
+        if not self.chat_id:
+            raise RuntimeError("inline message sessions require a non-empty chat_id")
+        getter = getattr(self.bot, "_get_message_session", None)
+        if not callable(getter):
+            raise RuntimeError("inline_message.session requires a Webot instance")
+        return getter(self.chat_id)
+
     async def reply(self, text: str, **options: Any) -> dict[str, Any]:
         if not self.chat_id:
             raise ValueError("Cannot reply to inline interaction: chat_id is missing")
