@@ -273,7 +273,11 @@ class Message:
             raise ProtocolError("message update must be an object")
         self.bot = bot
         self.type = str(update.get("type", ""))
-        if "new_message" in update:
+        if self.type == "NewMessage" and "new_message" in update:
+            raw = update["new_message"]
+        elif self.type == "UpdatedMessage" and "updated_message" in update:
+            raw = update["updated_message"]
+        elif "new_message" in update:
             raw = update["new_message"]
         elif "updated_message" in update:
             raw = update["updated_message"]
@@ -1394,7 +1398,9 @@ class Update:
         message = None
         inline_message = None
         if update_type in {"NewMessage", "UpdatedMessage"}:
-            message_key = "new_message" if "new_message" in value else "updated_message"
+            message_key = (
+                "new_message" if update_type == "NewMessage" else "updated_message"
+            )
             if message_key not in value:
                 raise ProtocolError(f"{update_type} update is missing its message payload")
             message = Message(bot, value)
