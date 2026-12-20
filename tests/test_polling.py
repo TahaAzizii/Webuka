@@ -1353,3 +1353,44 @@ def test_cancelling_lease_owned_poller_releases_lease(tmp_path):
         assert new_token == 2
 
     asyncio.run(run())
+
+
+def test_polling_lease_is_released_before_user_shutdown_handlers(tmp_path):
+    database = str(tmp_path / "release-before-hooks.sqlite3")
+
+    async def run():
+        bot = Webot(
+            "test-token", state_db=database, persist_offset=True,
+            offset_key="shutdown-order", polling_lease_ttl=5,
+        )
+        hook_entered = asyncio.Event()
+        allow_hook_exit = asyncio.Event()
+        replacement = None
+
+        async def blocked_poll(*, offset_id=None, limit=None):
+            await asyncio.Future()
+
+        bot.get_updates = blocked_poll
+
+        @bot.on_shutdown
+        async def wait_shutdown(instance):
+            hook_entered.set()
+            await allow_hook_exit.wait()
+
+        task = asyncio.create_task(bot.start(poll_interval=0.01))
+        await asyncio.wait_for(bot.wait_until_ready(), timeout=2)
+        await bot.stop()
+        await asyncio.wait_for(hook_entered.wait(), timeout=2)
+
+        # The old poller is already out of polling; ownership should be free
+        # even though its user shutdown hook is still awaiting.
+        replacement = await bot.state.acquire_lease(
+            "shutdown-order", "replacement",
+            namespace="webuka.polling", ttl=5,
+        )
+        assert replacement == 2
+
+        allow_hook_exit.set()
+        await asyncio.wait_for(task, timeout=2)
+
+    asyncio.run(run())
