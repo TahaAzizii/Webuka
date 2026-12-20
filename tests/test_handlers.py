@@ -377,3 +377,56 @@ def test_inline_query_prefix_accepts_explicit_slash_and_ignores_non_string_text(
 
     asyncio.run(run())
     assert seen == ["/search cats"]
+
+
+def test_private_message_filters_match_rubka_style_options():
+    bot = Webot("test-token")
+    seen = []
+
+    @bot.on_message_private(
+        chat_id=["private-chat"],
+        sender_id="user-7",
+        sender_type="User",
+        allow_forwarded=False,
+        min_text_length=5,
+        max_text_length=20,
+        contains="HELLO",
+        startswith="hello",
+        endswith="WORLD",
+        case_sensitive=False,
+    )
+    async def handler(instance, message):
+        seen.append(message.text)
+
+    async def run():
+        await bot._dispatch_update({
+            "type": "NewMessage", "chat_id": "private-chat", "chat_type": "User",
+            "new_message": {"message_id": "1", "sender_id": "user-7",
+                            "sender_type": "User", "text": "Hello World"},
+        })
+        await bot._dispatch_update({
+            "type": "NewMessage", "chat_id": "other-chat", "chat_type": "User",
+            "new_message": {"message_id": "2", "sender_id": "user-7",
+                            "sender_type": "User", "text": "Hello World"},
+        })
+        await bot._dispatch_update({
+            "type": "NewMessage", "chat_id": "private-chat", "chat_type": "User",
+            "new_message": {"message_id": "3", "sender_id": "user-7",
+                            "sender_type": "User", "text": "Hello World",
+                            "forwarded_from": {"type_from": "User"}},
+        })
+    asyncio.run(run())
+    assert seen == ["Hello World"]
+
+
+def test_private_message_filters_reject_invalid_options():
+    bot = Webot("test-token")
+    import pytest
+    with pytest.raises(ValueError, match="min_text_length"):
+        bot.on_message_private(min_text_length=-1)
+    with pytest.raises(ValueError, match="cannot exceed"):
+        bot.on_message_private(min_text_length=5, max_text_length=2)
+    with pytest.raises(TypeError, match="allow_files"):
+        bot.on_message_private(allow_files=1)
+    with pytest.raises(ValueError, match="sender_id"):
+        bot.on_message_private(sender_id=["user", ""])
