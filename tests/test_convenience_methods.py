@@ -520,3 +520,52 @@ def test_single_and_bulk_ban_member_helpers_use_documented_endpoints():
         ("unbanChatMember", {"chat_id": "chat-1", "user_id": "user-3"}),
         ("unbanChatMember", {"chat_id": "chat-1", "user_id": "user-4"}),
     ]
+
+
+
+def test_bulk_member_actions_respect_request_limit_and_preserve_order():
+    bot = Webot("test-token", max_concurrent_requests=2)
+    active = 0
+    peak = 0
+    completed = []
+
+    async def fake_ban(chat_id, user_id):
+        nonlocal active, peak
+        assert chat_id == "chat-1"
+        active += 1
+        peak = max(peak, active)
+        await asyncio.sleep(0)
+        completed.append(user_id)
+        active -= 1
+        return {"user_id": user_id}
+
+    bot.ban_chat_member = fake_ban
+    result = asyncio.run(
+        bot.ban_members_chat(
+            "chat-1", ["u1", "u2", "u3", "u4", "u5"]
+        )
+    )
+
+    assert peak <= 2
+    assert completed == ["u1", "u2", "u3", "u4", "u5"]
+    assert result == [{"user_id": user_id} for user_id in completed]
+
+
+def test_bulk_member_actions_validate_chat_and_user_ids():
+    bot = Webot("test-token")
+
+    async def run():
+        for chat_id, user_ids, error in (
+            (" ", ["u1"], ValueError),
+            ("chat-1", "u1", TypeError),
+            ("chat-1", ["u1", ""], ValueError),
+            ("chat-1", ["u1", None], ValueError),
+        ):
+            try:
+                await bot.ban_members_chat(chat_id, user_ids)
+            except error:
+                pass
+            else:
+                raise AssertionError("invalid bulk member arguments must fail")
+
+    asyncio.run(run())
