@@ -65,7 +65,12 @@ class Message:
             raise ProtocolError("message update must be an object")
         self.bot = bot
         self.type = str(update.get("type", ""))
-        raw = update.get("new_message") or update.get("updated_message") or update
+        if "new_message" in update:
+            raw = update["new_message"]
+        elif "updated_message" in update:
+            raw = update["updated_message"]
+        else:
+            raw = update
         if not isinstance(raw, dict):
             raise ProtocolError("message payload must be an object")
         self.raw_data = raw

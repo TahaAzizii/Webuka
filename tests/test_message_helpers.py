@@ -228,3 +228,34 @@ def test_membership_batch_cancels_sibling_requests_on_failure():
         assert cancelled.is_set()
 
     asyncio.run(run())
+
+
+
+def test_message_model_rejects_empty_non_object_nested_payloads():
+    from webuka import Message, ProtocolError
+
+    for key, payload in (
+        ("new_message", []),
+        ("new_message", ""),
+        ("new_message", None),
+        ("updated_message", []),
+        ("updated_message", "broken"),
+    ):
+        update = {"type": "NewMessage", "chat_id": "chat", key: payload}
+        try:
+            Message(None, update)
+        except ProtocolError as error:
+            assert "message payload must be an object" in str(error)
+        else:
+            raise AssertionError(f"invalid {key} payload must raise ProtocolError")
+
+
+def test_message_model_prefers_new_message_when_both_payload_keys_exist():
+    message = Message(None, {
+        "type": "NewMessage",
+        "chat_id": "chat",
+        "new_message": {"message_id": "new", "text": "new payload"},
+        "updated_message": {"message_id": "old", "text": "old payload"},
+    })
+    assert message.message_id == "new"
+    assert message.text == "new payload"
