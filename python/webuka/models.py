@@ -257,7 +257,7 @@ class Message:
     """A normalized view of a Rubika message update."""
 
     __slots__ = (
-        "bot", "raw_data", "chat_id", "message_id", "sender_id",
+        "bot", "raw_data", "_update_data", "chat_id", "message_id", "sender_id",
         "text", "args", "type", "file", "aux_data", "chat_type",
     )
 
@@ -275,11 +275,12 @@ class Message:
         if not isinstance(raw, dict):
             raise ProtocolError("message payload must be an object")
         self.raw_data = raw
+        self._update_data = update
         self.chat_id = str(update.get("chat_id") or raw.get("chat_id") or "")
         self.chat_type = str(raw.get("chat_type") or update.get("chat_type") or "")
-        self.message_id = str(raw.get("message_id") or "")
-        self.sender_id = str(raw.get("sender_id") or "")
-        self.text = str(raw.get("text") or "")
+        self.message_id = str(raw.get("message_id") or update.get("message_id") or "")
+        self.sender_id = str(raw.get("sender_id") or update.get("sender_id") or "")
+        self.text = str(raw.get("text") or update.get("text") or "")
         self.args: list[str] = (
             self.text.lstrip()[1:].split()[1:]
             if self.text.lstrip().startswith("/") and len(self.text.lstrip().split()) > 1
@@ -627,12 +628,12 @@ class Message:
 
     @property
     def sender_type(self) -> str | None:
-        value = self.raw_data.get("sender_type")
+        value = self.raw_data.get("sender_type") or self._update_data.get("sender_type")
         return value if isinstance(value, str) else None
 
     @property
     def time(self) -> str | None:
-        value = self.raw_data.get("time")
+        value = self.raw_data.get("time") or self._update_data.get("time")
         return value if isinstance(value, str) else None
 
     @property
