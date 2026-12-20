@@ -266,3 +266,54 @@ def test_callback_routing_does_not_use_noncanonical_top_level_button_id():
     }))
 
     assert seen == []
+
+
+
+def test_callback_wildcard_and_specific_handlers_keep_registration_order():
+    bot = Webot("test-token")
+    seen = []
+
+    @bot.on_callback()
+    async def first_wildcard(instance, message):
+        seen.append(("wildcard-first", message.button_id))
+
+    @bot.on_callback("confirm")
+    async def specific(instance, message):
+        seen.append(("specific", message.button_id))
+
+    @bot.on_callback()
+    async def second_wildcard(instance, message):
+        seen.append(("wildcard-second", message.button_id))
+
+    asyncio.run(bot._dispatch_update({
+        "type": "ReceiveQuery",
+        "inline_message": {
+            "chat_id": "chat-1",
+            "aux_data": {"button_id": "confirm"},
+        },
+    }))
+
+    assert seen == [
+        ("wildcard-first", "confirm"),
+        ("specific", "confirm"),
+        ("wildcard-second", "confirm"),
+    ]
+
+
+def test_callback_specific_handler_does_not_run_for_different_button():
+    bot = Webot("test-token")
+    seen = []
+
+    @bot.on_callback("confirm")
+    async def callback(instance, message):
+        seen.append(message.button_id)
+
+    asyncio.run(bot._dispatch_update({
+        "type": "ReceiveQuery",
+        "inline_message": {
+            "chat_id": "chat-1",
+            "aux_data": {"button_id": "cancel"},
+        },
+    }))
+
+    assert seen == []
