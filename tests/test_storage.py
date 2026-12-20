@@ -435,6 +435,7 @@ def test_sqlite_lease_acquisition_is_exclusive_across_processes(tmp_path):
             process.join(timeout=10)
             assert process.exitcode == 0
 
+        assert {owner for owner, _ in results} == {"worker-a", "worker-b"}
         acquired = [(owner, token) for owner, token in results if token is not None]
         rejected = [(owner, token) for owner, token in results if token is None]
         assert len(acquired) == 1
@@ -446,3 +447,73 @@ def test_sqlite_lease_acquisition_is_exclusive_across_processes(tmp_path):
                 process.terminate()
                 process.join(timeout=5)
         result_queue.close()
+
+
+def test_sqlite_lease_acquisition_surfaces_lock_timeout_and_recovers(tmp_path):
+    import sqlite3
+
+    path = str(tmp_path / "lease-lock-timeout.sqlite3")
+    store = SQLiteStateStore(path, timeout=0.05)
+    blocker = store._connect()
+    blocker.execute("BEGIN IMMEDIATE")
+
+    async def run():
+        try:
+            try:
+                await store.acquire_lease(
+                    "locked", "worker", namespace="webuka.polling", ttl=5
+                )
+            except sqlite3.OperationalError as exc:
+                assert "locked" in str(exc).lower()
+            else:
+                raise AssertionError("lease acquisition unexpectedly bypassed SQLite write lock")
+        finally:
+            blocker.rollback()
+            blocker.close()
+
+        token = await store.acquire_lease(
+            "locked", "worker", namespace="webuka.polling", ttl=5
+        )
+        assert token == 1
+
+    asyncio.run(run())
+
+
+def test_sqlite_fenced_write_surfaces_lock_timeout_without_partial_state(tmp_path):
+    import sqlite3
+
+    path = str(tmp_path / "fenced-write-lock.sqlite3")
+    store = SQLiteStateStore(path, timeout=0.05)
+    blocker = store._connect()
+    blocker.execute("BEGIN IMMEDIATE")
+
+    async def run():
+        try:
+            try:
+                await store.set_with_lease(
+                    "cursor", "should-not-write", "locked", "worker", 1,
+                    namespace="webuka.runtime", lease_namespace="webuka.polling",
+                )
+            except sqlite3.OperationalError as exc:
+                assert "locked" in str(exc).lower()
+            else:
+                raise AssertionError("fenced write unexpectedly bypassed SQLite write lock")
+        finally:
+            blocker.rollback()
+            blocker.close()
+
+        assert await store.get(
+            "cursor", namespace="webuka.runtime"
+        ) is None
+
+        token = await store.acquire_lease(
+            "locked", "worker", namespace="webuka.polling", ttl=5
+        )
+        assert token == 1
+        assert await store.set_with_lease(
+            "cursor", "committed", "locked", "worker", token,
+            namespace="webuka.runtime", lease_namespace="webuka.polling",
+        ) is True
+        assert await store.get("cursor", namespace="webuka.runtime") == "committed"
+
+    asyncio.run(run())
