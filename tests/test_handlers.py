@@ -317,3 +317,63 @@ def test_callback_specific_handler_does_not_run_for_different_button():
     }))
 
     assert seen == []
+
+
+def test_inline_query_prefix_handler_matches_prefix_and_button_id():
+    bot = Webot("test-token")
+    seen = []
+
+    @bot.on_inline_query_prefix("help", button_id="help-button")
+    async def help_query(instance, message):
+        seen.append((message.raw_data["text"], message.button_id))
+
+    async def run():
+        await bot._dispatch_update({
+            "type": "ReceiveQuery",
+            "inline_message": {
+                "chat_id": "chat-1",
+                "text": "/help me",
+                "aux_data": {"button_id": "help-button"},
+            },
+        })
+        await bot._dispatch_update({
+            "type": "ReceiveQuery",
+            "inline_message": {
+                "chat_id": "chat-1",
+                "text": "/hello",
+                "aux_data": {"button_id": "help-button"},
+            },
+        })
+        await bot._dispatch_update({
+            "type": "ReceiveQuery",
+            "inline_message": {
+                "chat_id": "chat-1",
+                "text": "/help me",
+                "aux_data": {"button_id": "other-button"},
+            },
+        })
+
+    asyncio.run(run())
+    assert seen == [("/help me", "help-button")]
+
+
+def test_inline_query_prefix_accepts_explicit_slash_and_ignores_non_string_text():
+    bot = Webot("test-token")
+    seen = []
+
+    @bot.on_inline_query_prefix("/search")
+    def search_query(instance, message):
+        seen.append(message.raw_data["text"])
+
+    async def run():
+        await bot._dispatch_update({
+            "type": "ReceiveQuery",
+            "inline_message": {"chat_id": "chat-1", "text": 123},
+        })
+        await bot._dispatch_update({
+            "type": "ReceiveQuery",
+            "inline_message": {"chat_id": "chat-1", "text": "/search cats"},
+        })
+
+    asyncio.run(run())
+    assert seen == ["/search cats"]
