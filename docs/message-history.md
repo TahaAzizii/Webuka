@@ -13,8 +13,8 @@ bot.start_save_message(max_messages=1000)
 
 @bot.on_message()
 async def handle(bot, message):
-    previous = await bot.get_message(message.chat_id, message.message_id)
-    await message.reply("Message captured")
+    saved = await bot.get_message(message.chat_id, message.message_id)
+    await message.reply(f"Saved: {saved is not None}")
     
 bot.run()
 ```
