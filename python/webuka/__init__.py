@@ -1400,8 +1400,11 @@ class Webot:
                         try:
                             await asyncio.shield(cleanup_task)
                         except asyncio.CancelledError:
-                            await cleanup_task
-                            raise
+                            await asyncio.gather(cleanup_task, return_exceptions=True)
+                        except BaseException:
+                            # Preserve the cancellation that interrupted startup;
+                            # an unreleased lease will expire through its TTL.
+                            pass
                     self._polling_lease_owner = None
                     raise
                 if self._polling_lease_token is None:
