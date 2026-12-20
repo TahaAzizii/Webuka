@@ -1649,11 +1649,11 @@ class Webot:
         return decorator
 
     def on_update(self, event_type: Any = None):
-        """Register a handler that receives a typed Update for every update family.
+        """Register a legacy raw-dictionary handler for non-message events."""
+        return self.on_event(event_type)
 
-        Unlike on_event(), this handler receives Update rather than the legacy
-        raw dictionary. Existing on_event() callbacks keep their dictionary API.
-        """
+    def on_typed_update(self, event_type: Any = None):
+        """Register a handler that receives a typed Update for every update family."""
         allowed = _normalize_event_types(event_type)
 
         def decorator(function):
