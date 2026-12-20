@@ -5,30 +5,28 @@ import inspect
 from typing import Any, Callable
 
 from .models import InlineMessage, Message
+from ._native import NativeHandlerTable
+from .validation import normalize_commands, normalize_event_types, optional_nonempty_string
 
 
 class Router:
     """Group message, edited-message, callback and event handlers."""
 
-    __slots__ = ("name", "_handlers", "_routers")
+    __slots__ = ("name", "_handlers", "_routers", "_native_table")
 
     def __init__(self, *, name: str | None = None) -> None:
         self.name = name or "router"
         self._handlers: list[dict[str, Any]] = []
         self._routers: list["Router"] = []
+        self._native_table: NativeHandlerTable | None = None
 
     def _register(self, kind, *, predicates=(), commands=None, button_id=None, event_types=None):
         for predicate in predicates:
             if not callable(predicate):
                 raise TypeError("router filters must be callable")
-        normalized_commands = None if not commands else (
-            frozenset({commands.lstrip("/")}) if isinstance(commands, str)
-            else frozenset(str(item).lstrip("/") for item in commands)
-        )
-        normalized_events = None if event_types is None else (
-            frozenset({event_types}) if isinstance(event_types, str)
-            else frozenset(event_types)
-        )
+        normalized_commands = normalize_commands(commands)
+        normalized_events = normalize_event_types(event_types)
+        button_id = optional_nonempty_string(button_id, "button_id")
         def decorator(function):
             if not callable(function):
                 raise TypeError("router handler must be callable")
@@ -37,6 +35,7 @@ class Router:
                 "commands": normalized_commands, "button_id": button_id,
                 "event_types": normalized_events,
             })
+            self._native_table = None
             return function
         return decorator
 
@@ -58,7 +57,10 @@ class Router:
         self._handlers[:] = [
             entry for entry in self._handlers if entry["function"] != function
         ]
-        return len(self._handlers) != original_size
+        changed = len(self._handlers) != original_size
+        if changed:
+            self._native_table = None
+        return changed
 
     def include_router(self, router: "Router") -> "Router":
         if not isinstance(router, Router):
@@ -89,6 +91,8 @@ class Router:
         if not isinstance(update, dict):
             raise TypeError("router update must be a dictionary")
         update_type = update.get("type")
+        if not isinstance(update_type, str) or not update_type.strip():
+            raise ValueError("router update must contain a non-empty type field")
         if update_type == "NewMessage":
             kind, context = "message", Message(bot, update)
         elif update_type == "UpdatedMessage":
@@ -100,26 +104,23 @@ class Router:
 
         invoked = 0
         for router in self._walk():
-            for entry in tuple(router._handlers):
-                if entry["kind"] != kind:
-                    continue
+            entries = tuple(router._handlers)
+            if router._native_table is None or len(router._native_table) != len(entries):
+                registrations = [
+                    {
+                        "kind": entry["kind"],
+                        "commands": sorted(entry["commands"]) if entry["commands"] is not None else None,
+                        "button_id": entry["button_id"],
+                        "event_types": sorted(entry["event_types"], key=str) if entry["event_types"] is not None else None,
+                    }
+                    for entry in entries
+                ]
+                router._native_table = NativeHandlerTable(registrations)
+            for index in router._native_table.match_indices(update):
+                entry = entries[index]
                 try:
-                    if kind == "callback" and entry["button_id"] is not None:
-                        if entry["button_id"] != context.button_id:
-                            continue
-                    if kind == "event" and entry["event_types"] is not None:
-                        if update_type not in entry["event_types"]:
-                            continue
-                    commands = entry["commands"]
-                    if commands is not None:
-                        text = context.text
-                        normalized = text.lstrip()
-                        if not normalized.startswith("/"):
-                            continue
-                        parts = normalized[1:].split(maxsplit=1)
-                        first = parts[0].split("@", 1)[0] if parts else ""
-                        if first not in commands:
-                            continue
+                    if entry["commands"] is not None:
+                        normalized = context.text.lstrip()
                         context.args = normalized.split()[1:]
                     matched = True
                     for predicate in entry["predicates"]:

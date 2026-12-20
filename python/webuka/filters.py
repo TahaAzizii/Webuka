@@ -1,108 +1,102 @@
-"""Composable, async-aware message predicates for Webot handlers."""
+"""Composable message predicates backed by the native Rust runtime.
+
+Only composition of user-defined predicates remains in Python because those
+callbacks must execute in the interpreter that owns them.
+"""
 from __future__ import annotations
 
 import inspect
-import re
 from typing import Any, Callable
+
+from ._native import NativeRegexFilter, evaluate_message_filter
+
+
+def _native(message: Any, kind: str, *values: str, case_sensitive: bool = False) -> bool:
+    return evaluate_message_filter(message, kind, list(values), case_sensitive)
 
 
 def is_text(message: Any) -> bool:
-    return bool(getattr(message, "text", ""))
+    return _native(message, "is_text")
 
 
 def is_command(message: Any) -> bool:
-    return str(getattr(message, "text", "")).lstrip().startswith("/")
+    return _native(message, "is_command")
 
 
 def command(*names: str) -> Callable[[Any], bool]:
-    allowed = frozenset(name.lstrip("/") for name in names)
-
-    def predicate(message: Any) -> bool:
-        text = str(getattr(message, "text", "")).strip()
-        if not text.startswith("/"):
-            return False
-        parts = text[1:].split(maxsplit=1)
-        if not parts:
-            return False
-        actual = parts[0].split("@", 1)[0]
-        return not allowed or actual in allowed
-
-    return predicate
+    allowed = tuple(name.lstrip("/") for name in names)
+    return lambda message: _native(message, "command", *allowed)
 
 
 def contains(value: str, *, case_sensitive: bool = False) -> Callable[[Any], bool]:
-    needle = value if case_sensitive else value.casefold()
-
-    def predicate(message: Any) -> bool:
-        text = str(getattr(message, "text", ""))
-        haystack = text if case_sensitive else text.casefold()
-        return needle in haystack
-
-    return predicate
+    if not isinstance(value, str):
+        raise TypeError("contains value must be a string")
+    return lambda message: _native(message, "contains", value, case_sensitive=case_sensitive)
 
 
 def regex(pattern: str, flags: int = 0) -> Callable[[Any], bool]:
-    compiled = re.compile(pattern, flags)
-    return lambda message: bool(compiled.search(str(getattr(message, "text", ""))))
+    """Compile a linear-time Rust regex.
+
+    Uses Rust's regex syntax (no look-around or backreferences). Unsupported
+    Python-only flags are rejected instead of being silently ignored.
+    """
+    return NativeRegexFilter(pattern, flags)
 
 
 def sender(*sender_ids: str) -> Callable[[Any], bool]:
-    allowed = frozenset(sender_ids)
-    return lambda message: str(getattr(message, "sender_id", "")) in allowed
+    return lambda message: _native(message, "sender", *sender_ids)
 
 
 def chat(*chat_ids: str) -> Callable[[Any], bool]:
-    allowed = frozenset(chat_ids)
-    return lambda message: str(getattr(message, "chat_id", "")) in allowed
+    return lambda message: _native(message, "chat", *chat_ids)
 
 
 def chat_type(*types: str) -> Callable[[Any], bool]:
-    allowed = frozenset(value.casefold() for value in types)
-    return lambda message: str(getattr(message, "chat_type", "")).casefold() in allowed
+    return lambda message: _native(message, "chat_type", *types)
 
 
 def private(message: Any) -> bool:
-    return bool(getattr(message, "is_private", False))
+    return _native(message, "private")
 
 
 def group(message: Any) -> bool:
-    return bool(getattr(message, "is_group", False))
+    return _native(message, "group")
 
 
 def channel(message: Any) -> bool:
-    return bool(getattr(message, "is_channel", False))
+    return _native(message, "channel")
 
 
 def has_file(message: Any) -> bool:
-    return bool(getattr(message, "has_file", False))
+    return _native(message, "has_file")
 
 
 def is_media(message: Any) -> bool:
-    return bool(getattr(message, "is_media", False))
+    return _native(message, "is_media")
 
 
 def is_sticker(message: Any) -> bool:
-    return bool(getattr(message, "is_sticker", False))
+    return _native(message, "is_sticker")
 
 
 def is_poll(message: Any) -> bool:
-    return bool(getattr(message, "is_poll", False))
+    return _native(message, "is_poll")
 
 
 def is_contact(message: Any) -> bool:
-    return bool(getattr(message, "is_contact", False))
+    return _native(message, "is_contact")
 
 
 def is_location(message: Any) -> bool:
-    return bool(getattr(message, "is_location", False))
+    return _native(message, "is_location")
 
 
 def is_reply(message: Any) -> bool:
-    return bool(getattr(message, "is_reply", False))
+    return _native(message, "is_reply")
 
 
 def is_forwarded(message: Any) -> bool:
-    return bool(getattr(message, "is_forwarded", False))
+    return _native(message, "is_forwarded")
 
 
 def all_of(*predicates: Callable[[Any], Any]) -> Callable[[Any], Any]:

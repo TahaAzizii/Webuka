@@ -9,20 +9,30 @@ from __future__ import annotations
 import asyncio
 import inspect
 import math
+import sys
 import mimetypes
 import time
 from typing import Any, Iterable
 
-from ._native import NativeClient, version
-from .models import InlineMessage, JoinResult, Message
+from ._native import NativeClient, NativePollScheduler, NativePollingOffset, NativeRetryPolicy, NativeUpdateQueue, match_handler_indices, parse_poll_response, version
+from .models import (
+    InlineMessage, JoinResult, Message,
+    _is_active_member, _member_payload, _member_status,
+)
 from .keyboards import ChatKeypadBuilder, InlineBuilder
 from .router import Router
-from .middleware import MiddlewareManager, MiddlewarePriority
+from .middleware import MiddlewareExecutionError, MiddlewareManager, MiddlewarePriority
 from .conversations import Conversation, ConversationManager
 from .webhook import WebhookApp
 from .plugins import PluginManager
 from .storage import MemoryStateStore, SQLiteStateStore, StateCapacityError
 from . import filters
+from .validation import (
+    finite_number as _finite_number,
+    normalize_commands as _normalize_commands,
+    normalize_event_types as _normalize_event_types,
+    optional_nonempty_string as _optional_nonempty_string,
+)
 from .errors import (
     APIError,
     CapacityError,
@@ -85,7 +95,8 @@ class Webot:
         persist_offset: bool = False,
         offset_key: str = "polling",
     ) -> None:
-        if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or timeout <= 0 or timeout > 31_536_000:
+        timeout = _finite_number(timeout, "timeout")
+        if timeout <= 0 or timeout > 31_536_000:
             raise ValueError("timeout must be finite and between zero and one year")
         for name, value in (
             ("max_concurrent_requests", max_concurrent_requests),
@@ -96,11 +107,17 @@ class Webot:
         ):
             if isinstance(value, bool) or not isinstance(value, int) or value < 1:
                 raise ValueError(f"{name} must be a positive integer")
+        if max_concurrent_requests > 1024:
+            raise ValueError("max_concurrent_requests must not exceed 1024")
+        if max_response_bytes > 1024 * 1024 * 1024:
+            raise ValueError("max_response_bytes must not exceed 1 GiB")
+        if max_upload_bytes > 1024 * 1024 * 1024:
+            raise ValueError("max_upload_bytes must not exceed 1 GiB")
+        max_requests_per_second = _finite_number(
+            max_requests_per_second, "max_requests_per_second"
+        )
         if (
-            isinstance(max_requests_per_second, bool)
-            or not isinstance(max_requests_per_second, (int, float))
-            or not math.isfinite(max_requests_per_second)
-            or max_requests_per_second < 0
+            max_requests_per_second < 0
             or max_requests_per_second > 1_000_000
             or (0 < max_requests_per_second < 1 / 86_400)
         ):
@@ -128,7 +145,13 @@ class Webot:
         self.conversations = ConversationManager(self)
         self.plugins = PluginManager(self)
         if state_store is not None and state_db is not None:
-            raise ValueError('pass either state_store or state_db, not both')
+            raise ValueError("pass either state_store or state_db, not both")
+        if state_db is not None and (
+            not isinstance(state_db, str) or not state_db.strip()
+        ):
+            raise ValueError("state_db must be None or a non-empty path string")
+        if not isinstance(persist_offset, bool):
+            raise TypeError("persist_offset must be a boolean")
         self.state = (
             state_store
             if state_store is not None
@@ -142,12 +165,12 @@ class Webot:
         self._created_at = time.monotonic()
         self._started_at: float | None = None
         self._ready_event = asyncio.Event()
-        self._background_tasks: set[asyncio.Task] = set()
-        self._offset_id: str | None = None
+        self._background_tasks: set[asyncio.Future[Any]] = set()
+        self._native_offset = NativePollingOffset()
         if not isinstance(offset_key, str) or not offset_key.strip():
             raise ValueError("offset_key must be a non-empty string")
-        self.persist_offset = bool(persist_offset)
-        self.offset_key = offset_key
+        self.persist_offset = persist_offset
+        self.offset_key = offset_key.strip()
 
         self.api = _APIProxy(self)
         self._client = NativeClient(
@@ -253,9 +276,31 @@ class Webot:
     async def translate_message(self, **params: Any) -> dict[str, Any]:
         return await self.api.translate_message(**params)
 
-    async def send_location(self, chat_id: str, latitude: float, longitude: float, **params: Any) -> dict[str, Any]:
+    async def send_location(
+        self, chat_id: str, latitude: str | float, longitude: str | float,
+        **params: Any,
+    ) -> dict[str, Any]:
+        """Send coordinates using Rubika's string-valued wire fields."""
+        def coordinate(value: str | float, name: str, minimum: float, maximum: float) -> str:
+            if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+                raise ValueError(f"{name} must be a numeric coordinate")
+            result = value.strip() if isinstance(value, str) else str(value)
+            try:
+                number = float(result)
+            except ValueError:
+                raise ValueError(f"{name} must be a numeric coordinate") from None
+            if not math.isfinite(number) or not minimum <= number <= maximum:
+                raise ValueError(f"{name} must be between {minimum} and {maximum}")
+            return result
+
+        latitude_value = coordinate(latitude, "latitude", -90.0, 90.0)
+        longitude_value = coordinate(longitude, "longitude", -180.0, 180.0)
         return await self.api_call(
-            "sendLocation", chat_id=chat_id, latitude=latitude, longitude=longitude, **params
+            "sendLocation",
+            chat_id=chat_id,
+            latitude=latitude_value,
+            longitude=longitude_value,
+            **params,
         )
 
     async def send_contact(
@@ -273,8 +318,9 @@ class Webot:
     async def get_chat(self, chat_id: str) -> dict[str, Any]:
         return await self.api_call("getChat", chat_id=chat_id)
 
-    async def get_chat_info(self, **params: Any) -> dict[str, Any]:
-        return await self.api.get_chat_info(**params)
+    async def get_chat_info(self, chat_id: str) -> dict[str, Any]:
+        """Alias for the documented getChat endpoint."""
+        return await self.get_chat(chat_id)
 
     async def get_chat_type(self, **params: Any) -> dict[str, Any]:
         return await self.api.get_chat_type(**params)
@@ -295,12 +341,12 @@ class Webot:
         return await self.api.get_chat_member(**params)
 
     async def is_joined(self, chat_id: str, user_id: str) -> bool:
-        if not chat_id or not user_id:
-            raise ValueError("chat_id and user_id must be non-empty strings")
+        if not isinstance(chat_id, str) or not chat_id.strip():
+            raise ValueError("chat_id must be a non-empty string")
+        if not isinstance(user_id, str) or not user_id.strip():
+            raise ValueError("user_id must be a non-empty string")
         response = await self.get_chat_member(chat_id=chat_id, user_id=user_id)
-        data = response.get("data", response) if isinstance(response, dict) else {}
-        member = data.get("chat_member") or data.get("member") if isinstance(data, dict) else None
-        return isinstance(member, dict) and bool(member)
+        return _is_active_member(_member_payload(response))
 
     async def check_join(self, chat_id: str, user_id: str) -> bool:
         return await self.is_joined(chat_id, user_id)
@@ -309,18 +355,22 @@ class Webot:
         return await self.is_joined(chat_id, user_id)
 
     async def member_is_admin(self, chat_id: str, user_id: str) -> bool:
-        member = await self.get_chat_member(chat_id=chat_id, user_id=user_id)
-        data = member.get("data", member) if isinstance(member, dict) else {}
-        payload = (data.get("chat_member") or data.get("member")) if isinstance(data, dict) else None
-        status = str(payload.get("status", "")).casefold() if isinstance(payload, dict) else ""
-        return status in {"admin", "administrator", "creator", "owner"}
+        if not isinstance(chat_id, str) or not chat_id.strip():
+            raise ValueError("chat_id must be a non-empty string")
+        if not isinstance(user_id, str) or not user_id.strip():
+            raise ValueError("user_id must be a non-empty string")
+        response = await self.get_chat_member(chat_id=chat_id, user_id=user_id)
+        member = _member_payload(response)
+        return _member_status(member) in {"admin", "administrator", "creator", "owner"}
 
     async def member_is_owner(self, chat_id: str, user_id: str) -> bool:
-        member = await self.get_chat_member(chat_id=chat_id, user_id=user_id)
-        data = member.get("data", member) if isinstance(member, dict) else {}
-        payload = (data.get("chat_member") or data.get("member")) if isinstance(data, dict) else None
-        status = str(payload.get("status", "")).casefold() if isinstance(payload, dict) else ""
-        return status in {"creator", "owner"}
+        if not isinstance(chat_id, str) or not chat_id.strip():
+            raise ValueError("chat_id must be a non-empty string")
+        if not isinstance(user_id, str) or not user_id.strip():
+            raise ValueError("user_id must be a non-empty string")
+        response = await self.get_chat_member(chat_id=chat_id, user_id=user_id)
+        member = _member_payload(response)
+        return _member_status(member) in {"creator", "owner"}
 
     async def get_admin_permissions(self, **params: Any) -> dict[str, Any]:
         return await self.api.get_admin_permissions(**params)
@@ -420,26 +470,66 @@ class Webot:
         )
 
     async def set_commands(self, commands: list[dict[str, Any]]) -> dict[str, Any]:
-        return await self.api_call("setCommands", commands=commands)
+        return await self.api_call("setCommands", bot_commands=commands)
 
     async def update_bot_endpoints(self, url: str, endpoint_type: str) -> dict[str, Any]:
+        allowed_types = {
+            "ReceiveUpdate", "ReceiveInlineMessage",
+            "GetSelectionItem", "SearchSelectionItems",
+        }
+        if not isinstance(url, str) or not url.startswith("https://"):
+            raise ValueError("url must be an HTTPS endpoint URL")
+        if endpoint_type not in allowed_types:
+            raise ValueError(
+                "endpoint_type must be one of: " + ", ".join(sorted(allowed_types))
+            )
         return await self.api_call("updateBotEndpoints", url=url, type=endpoint_type)
 
     async def update_bot_endpoint(self, **params: Any) -> dict[str, Any]:
-        return await self.api.update_bot_endpoint(**params)
+        """Compatibility alias routed to the documented updateBotEndpoints method."""
+        url = params.pop("url", None)
+        endpoint_type = params.pop("endpoint_type", params.pop("type", "ReceiveUpdate"))
+        if params:
+            raise TypeError(f"unexpected endpoint parameters: {', '.join(sorted(params))}")
+        if url is None:
+            raise TypeError("url is required")
+        return await self.update_bot_endpoints(url, endpoint_type)
 
-    async def update_webhook(self, **params: Any) -> dict[str, Any]:
-        return await self.api.update_webhook(**params)
+    async def update_webhook(
+        self, url: str, *, endpoint_type: str = "ReceiveUpdate"
+    ) -> dict[str, Any]:
+        """Compatibility helper for configuring a receiveUpdate endpoint."""
+        return await self.update_bot_endpoints(url, endpoint_type)
 
-    async def set_webhook(self, **params: Any) -> dict[str, Any]:
-        return await self.api.set_webhook(**params)
+    async def set_webhook(
+        self, url: str, *, endpoint_type: str = "ReceiveUpdate"
+    ) -> dict[str, Any]:
+        """Alias for update_webhook; uses the official updateBotEndpoints API."""
+        return await self.update_webhook(url, endpoint_type=endpoint_type)
 
     async def edit_chat_keypad(
-        self, chat_id: str, chat_keypad: dict[str, Any] | None
+        self,
+        chat_id: str,
+        chat_keypad: dict[str, Any] | None = None,
+        *,
+        chat_keypad_type: str | None = None,
     ) -> dict[str, Any]:
-        return await self.api_call(
-            "editChatKeypad", chat_id=chat_id, chat_keypad=chat_keypad
-        )
+        """Create/update a chat keypad or remove it using Rubika's enum."""
+        if chat_keypad_type is None:
+            chat_keypad_type = "New" if chat_keypad is not None else "Remove"
+        if chat_keypad_type not in {"New", "Remove"}:
+            raise ValueError("chat_keypad_type must be 'New' or 'Remove'")
+        if chat_keypad_type == "New" and chat_keypad is None:
+            raise ValueError("chat_keypad is required when chat_keypad_type is 'New'")
+        if chat_keypad_type == "Remove" and chat_keypad is not None:
+            raise ValueError("chat_keypad must be None when chat_keypad_type is 'Remove'")
+        params: dict[str, Any] = {
+            "chat_id": chat_id,
+            "chat_keypad_type": chat_keypad_type,
+        }
+        if chat_keypad is not None:
+            params["chat_keypad"] = chat_keypad
+        return await self.api_call("editChatKeypad", **params)
 
     async def edit_inline_keypad(
         self, chat_id: str, message_id: str, inline_keypad: dict[str, Any]
@@ -449,7 +539,9 @@ class Webot:
 
     async def remove_keypad(self, chat_id: str) -> dict[str, Any]:
         """Remove the persistent chat keypad."""
-        return await self.edit_chat_keypad(chat_id, None)
+        return await self.edit_chat_keypad(
+            chat_id, None, chat_keypad_type="Remove"
+        )
 
     async def request_send_file(self, media_type: str = "File") -> dict[str, Any]:
         allowed = {"File", "Image", "Voice", "Music", "Gif", "Video"}
@@ -495,7 +587,7 @@ class Webot:
             raise ProtocolError("Upload response did not contain file_id")
         if text is not None:
             options["text"] = text
-        return await self.send_file(chat_id, file_id, type=media_type, **options)
+        return await self.send_file(chat_id, file_id, **options)
 
     async def send_image(self, chat_id: str, path: str, **options: Any) -> dict[str, Any]:
         return await self.send_media(chat_id, path, media_type="Image", **options)
@@ -565,9 +657,7 @@ class Webot:
 
     def on_message(self, filters: Any = None, commands: Any = None):
         """Register a NewMessage handler. Supports commands and composable callables."""
-        normalized = None if not commands else (
-            {commands.lstrip('/')} if isinstance(commands, str) else {str(item).lstrip('/') for item in commands}
-        )
+        normalized = _normalize_commands(commands)
         if filters is not None and not callable(filters):
             raise TypeError("filters must be a callable predicate")
         def decorator(function):
@@ -644,9 +734,7 @@ class Webot:
         return removed
 
     def add_event_handler(self, function, event_type=None):
-        allowed = None if event_type is None else (
-            {event_type} if isinstance(event_type, str) else set(event_type)
-        )
+        allowed = _normalize_event_types(event_type)
         self._event_handlers.append({"function": function, "event_types": allowed})
         return function
 
@@ -681,23 +769,37 @@ class Webot:
         if timeout is None:
             await self._ready_event.wait()
         else:
-            await asyncio.wait_for(self._ready_event.wait(), timeout)
+            timeout = _finite_number(timeout, "timeout")
+            if timeout < 0:
+                raise ValueError("timeout must be non-negative")
+            try:
+                await asyncio.wait_for(self._ready_event.wait(), timeout)
+            except asyncio.TimeoutError as exc:
+                raise TimeoutError("Webot did not become ready before the timeout") from exc
 
     def add_task(self, awaitable):
         if not inspect.isawaitable(awaitable):
             raise TypeError("add_task expects an awaitable object")
-        loop = asyncio.get_running_loop()
+
+        def close_unsubmitted() -> None:
+            close = getattr(awaitable, "close", None)
+            if callable(close):
+                close()
+
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            close_unsubmitted()
+            raise RuntimeError("Webot.add_task() must be called from a running event loop") from None
         if len(self._background_tasks) >= self.max_background_tasks:
-            if inspect.iscoroutine(awaitable):
-                awaitable.close()
+            close_unsubmitted()
             raise CapacityError(
                 f"Background task capacity reached ({self.max_background_tasks} tasks)"
             )
         try:
-            task = loop.create_task(awaitable)
+            task = asyncio.ensure_future(awaitable, loop=loop)
         except BaseException:
-            if inspect.iscoroutine(awaitable):
-                awaitable.close()
+            close_unsubmitted()
             raise
         self._background_tasks.add(task)
         task.add_done_callback(self._background_tasks.discard)
@@ -754,7 +856,8 @@ class Webot:
     ) -> list[Any]:
         if isinstance(chat_ids, (str, bytes)):
             raise TypeError("chat_ids must be an iterable of chat ID strings, not a single string")
-        if isinstance(delay_between, bool) or not math.isfinite(delay_between) or delay_between < 0:
+        delay_between = _finite_number(delay_between, "delay_between")
+        if delay_between < 0:
             raise ValueError("delay_between must be a finite non-negative number")
         recipients = []
         for chat_id in chat_ids:
@@ -763,10 +866,22 @@ class Webot:
             if len(recipients) >= 1000:
                 raise ValueError("send_bulk_message is limited to 1000 recipients per call")
             recipients.append(chat_id)
+        loop = asyncio.get_running_loop()
+        next_start = loop.time()
+        schedule_lock = asyncio.Lock()
+
         async def send(chat_id):
+            nonlocal next_start
             if delay_between:
-                await asyncio.sleep(delay_between)
+                # Serialize reservation and waiting so timer coalescing on
+                # Windows cannot make multiple sends start in the same tick.
+                async with schedule_lock:
+                    wait = next_start - loop.time()
+                    if wait > 0:
+                        await asyncio.sleep(wait)
+                    next_start = loop.time() + delay_between
             return await self.send_message(chat_id, text, **options)
+
         return await self._bounded_map(recipients, send, concurrency)
 
     async def edit_bulk_message(self, chat_id: str, messages: dict[str, str], *, concurrency: int = 5) -> list[Any]:
@@ -795,7 +910,8 @@ class Webot:
         return await self._bounded_map(ids, delete, concurrency)
 
     def send_scheduled_message(self, chat_id: str, text: str, *, delay: float, **options: Any):
-        if not math.isfinite(delay) or delay < 0:
+        delay = _finite_number(delay, "delay")
+        if delay < 0:
             raise ValueError("delay must be a finite non-negative number")
         async def scheduled():
             await asyncio.sleep(delay)
@@ -803,22 +919,22 @@ class Webot:
         return self.add_task(scheduled())
 
     async def delete_after(self, chat_id: str, message_id: str, *, delay: float):
-        if not math.isfinite(delay) or delay < 0:
+        delay = _finite_number(delay, "delay")
+        if delay < 0:
             raise ValueError("delay must be a finite non-negative number")
         await asyncio.sleep(delay)
         return await self.delete_message(chat_id, message_id)
 
     async def edit_after(self, chat_id: str, message_id: str, text: str, *, delay: float):
-        if not math.isfinite(delay) or delay < 0:
+        delay = _finite_number(delay, "delay")
+        if delay < 0:
             raise ValueError("delay must be a finite non-negative number")
         await asyncio.sleep(delay)
         return await self.edit_message_text(chat_id, message_id, text)
 
     def on_edited_message(self, filters: Any = None, commands: Any = None):
         """Register an UpdatedMessage handler."""
-        normalized = None if not commands else (
-            {commands.lstrip('/')} if isinstance(commands, str) else {str(item).lstrip('/') for item in commands}
-        )
+        normalized = _normalize_commands(commands)
         if filters is not None and not callable(filters):
             raise TypeError("filters must be a callable predicate")
         def decorator(function):
@@ -848,6 +964,7 @@ class Webot:
 
     def on_callback(self, button_id: str | None = None):
         """Register a callback handler, optionally for one inline button ID."""
+        button_id = _optional_nonempty_string(button_id, "button_id")
         def decorator(function):
             self._callback_handlers.append({"function": function, "button_id": button_id})
             return function
@@ -857,6 +974,7 @@ class Webot:
 
     def on_inline_query(self, button_id: str | None = None):
         """Register a handler for Rubika inline interaction updates."""
+        button_id = _optional_nonempty_string(button_id, "button_id")
         def decorator(function):
             self._inline_query_handlers.append({"function": function, "button_id": button_id})
             return function
@@ -864,9 +982,7 @@ class Webot:
 
     def on_event(self, event_type: Any = None):
         """Register a handler for non-message update events."""
-        allowed = None if event_type is None else (
-            {event_type} if isinstance(event_type, str) else set(event_type)
-        )
+        allowed = _normalize_event_types(event_type)
         def decorator(function):
             self._event_handlers.append({"function": function, "event_types": allowed})
             return function
@@ -974,25 +1090,45 @@ class Webot:
         if not isinstance(update, dict):
             raise ProtocolError("getUpdates returned an update that is not an object")
         update_type = update.get("type")
+        if not isinstance(update_type, str) or not update_type.strip():
+            raise ProtocolError("update is missing a non-empty type field")
         if update_type == "ReceiveQuery":
             inline_message = InlineMessage(self, update.get("inline_message") or {})
             self.conversations.resolve_callback(inline_message)
-            for registry in (self._callback_handlers, self._inline_query_handlers):
-                for entry in tuple(registry):
-                    button_id = entry["button_id"]
-                    if button_id is not None and button_id != inline_message.button_id:
-                        continue
-                    try:
-                        await self._run_registered_handler(entry["function"], inline_message, self, inline_message)
-                    except Exception as exc:
-                        await self._report_handler_error(exc)
+            registrations = [
+                {"kind": "callback", "button_id": entry["button_id"]}
+                for entry in self._callback_handlers
+            ] + [
+                {"kind": "inline_query", "button_id": entry["button_id"]}
+                for entry in self._inline_query_handlers
+            ]
+            selected = match_handler_indices(update, registrations)
+            combined = [
+                ("callback", entry) for entry in tuple(self._callback_handlers)
+            ] + [
+                ("inline_query", entry) for entry in tuple(self._inline_query_handlers)
+            ]
+            for index in selected:
+                _, entry = combined[index]
+                try:
+                    await self._run_registered_handler(
+                        entry["function"], inline_message, self, inline_message
+                    )
+                except Exception as exc:
+                    await self._report_handler_error(exc)
             await self._dispatch_routers(update)
             return
         if update_type not in {"NewMessage", "UpdatedMessage"}:
-            for entry in tuple(self._event_handlers):
-                event_types = entry["event_types"]
-                if event_types is not None and update_type not in event_types:
-                    continue
+            handlers = tuple(self._event_handlers)
+            registrations = [
+                {
+                    "kind": "event",
+                    "event_types": sorted(entry["event_types"], key=str) if entry["event_types"] is not None else None,
+                }
+                for entry in handlers
+            ]
+            for index in match_handler_indices(update, registrations):
+                entry = handlers[index]
                 try:
                     await self._run_registered_handler(entry["function"], update, self, update)
                 except Exception as exc:
@@ -1001,26 +1137,28 @@ class Webot:
             return
         if update_type == "NewMessage":
             message = Message(self, update)
-            handlers = self._message_handlers
-        elif update_type == "UpdatedMessage":
-            message = Message(self, update)
-            handlers = self._edited_message_handlers
+            handlers = tuple(self._message_handlers)
+            kind = "message"
         else:
-            return
+            message = Message(self, update)
+            handlers = tuple(self._edited_message_handlers)
+            kind = "edited_message"
 
         if update_type == "NewMessage":
             self.conversations.resolve_message(message)
 
-        for entry in tuple(handlers):
+        registrations = [
+            {
+                "kind": kind,
+                "commands": sorted(entry["commands"]) if entry["commands"] is not None else None,
+            }
+            for entry in handlers
+        ]
+        for index in match_handler_indices(update, registrations):
+            entry = handlers[index]
             try:
                 if entry["commands"] is not None:
                     command_text = message.text.lstrip()
-                    if not command_text.startswith("/"):
-                        continue
-                    parts = command_text[1:].split(maxsplit=1)
-                    command = parts[0].split("@", 1)[0] if parts else ""
-                    if command not in entry["commands"]:
-                        continue
                     message.args = command_text.split()[1:]
                 predicate = entry["filters"]
                 if predicate is not None:
@@ -1039,21 +1177,30 @@ class Webot:
         retry_initial_delay: float = 0.5, retry_max_delay: float = 30.0,
     ) -> None:
         """Poll updates with bounded exponential retry for transient network failures."""
-        if isinstance(poll_interval, bool) or not isinstance(poll_interval, (int, float)) or not math.isfinite(poll_interval) or poll_interval <= 0:
+        poll_interval = _finite_number(poll_interval, "poll_interval")
+        if poll_interval <= 0:
             raise ValueError("poll_interval must be a finite number greater than zero")
         if isinstance(update_limit, bool) or not isinstance(update_limit, int) or not 1 <= update_limit <= 100:
             raise ValueError("update_limit must be between 1 and 100")
-        if isinstance(retry_initial_delay, bool) or not isinstance(retry_initial_delay, (int, float)) or not math.isfinite(retry_initial_delay) or retry_initial_delay <= 0:
+        retry_initial_delay = _finite_number(
+            retry_initial_delay, "retry_initial_delay"
+        )
+        retry_max_delay = _finite_number(retry_max_delay, "retry_max_delay")
+        if retry_initial_delay <= 0:
             raise ValueError("retry_initial_delay must be a finite number greater than zero")
-        if isinstance(retry_max_delay, bool) or not isinstance(retry_max_delay, (int, float)) or not math.isfinite(retry_max_delay) or retry_max_delay < retry_initial_delay:
+        if retry_max_delay < retry_initial_delay:
             raise ValueError("retry_max_delay must be finite and at least retry_initial_delay")
         if self._running:
             raise RuntimeError("This Webot instance is already running")
         self._stop_event = asyncio.Event()
         stop_event = self._stop_event
+        # Native bounded FIFO ingress buffer. The public handler API remains Python.
+        update_queue = NativeUpdateQueue(capacity=max(1024, update_limit))
         self._running = True
         self._started_at = time.monotonic()
-        retry_delay = retry_initial_delay
+        poll_scheduler = NativePollScheduler(
+            poll_interval, retry_initial_delay, retry_max_delay
+        )
         try:
             if self.persist_offset and self._offset_id is None:
                 await self.load_offset_id()
@@ -1088,51 +1235,44 @@ class Webot:
                 try:
                     response = request_task.result()
                 except (TransportError, HTTPError) as exc:
-                    retryable = isinstance(exc, TransportError) or (
-                        isinstance(exc, HTTPError)
-                        and exc.status_code is not None
-                        and (exc.status_code in {408, 425, 429} or exc.status_code >= 500)
+                    retry_delay = poll_scheduler.on_failure(
+                        isinstance(exc, TransportError),
+                        exc.status_code if isinstance(exc, HTTPError) else None,
                     )
-                    if not retryable:
+                    if retry_delay is None:
                         raise
                     try:
-                        await asyncio.wait_for(stop_event.wait(), timeout=retry_delay)
+                        await asyncio.wait_for(
+                            stop_event.wait(), timeout=retry_delay
+                        )
                         break
-                    except TimeoutError:
+                    except asyncio.TimeoutError:
                         pass
-                    retry_delay = min(retry_delay * 2, retry_max_delay)
                     continue
-                retry_delay = retry_initial_delay
-                data = response.get("data", response)
-                updates = data.get("updates", []) if isinstance(data, dict) else []
-                if not isinstance(updates, list):
-                    raise ProtocolError("getUpdates returned a non-list 'updates' field")
+                try:
+                    updates, next_offset = parse_poll_response(response)
+                except ValueError as exc:
+                    raise ProtocolError(str(exc)) from exc
+                # Rust validates the response envelope and update objects before
+                # the bounded native queue accepts the batch.
+                idle_delay = poll_scheduler.on_success(len(updates))
+                # Atomically enqueue the complete response batch in Rust. Capacity
+                # failure cannot leave a partially accepted batch behind.
+                if not update_queue.try_push_many(updates):
+                    raise CapacityError("Native update queue capacity reached")
+                # Rust drains and partitions by chat in one native operation.
+                # FIFO is retained within each chat; unrelated chats remain concurrent.
+                groups = update_queue.drain_grouped()
+
                 async def dispatch_group(group):
-                    # Preserve FIFO for one chat while keeping unrelated chats concurrent.
                     for update in group:
                         async with semaphore:
                             await self._dispatch_update(update)
 
-                if updates:
-                    groups: dict[tuple[str, str], list[Any]] = {}
-                    for index, update in enumerate(updates):
-                        if isinstance(update, dict):
-                            nested = (
-                                update.get("inline_message")
-                                or update.get("new_message")
-                                or update.get("updated_message")
-                                or {}
-                            )
-                            chat_id = update.get("chat_id") or (
-                                nested.get("chat_id") if isinstance(nested, dict) else None
-                            )
-                            key = ("chat", str(chat_id)) if chat_id is not None else ("update", str(index))
-                        else:
-                            key = ("update", str(index))
-                        groups.setdefault(key, []).append(update)
+                if groups:
                     dispatch_tasks = [
                         asyncio.create_task(dispatch_group(group))
-                        for group in groups.values()
+                        for group in groups
                     ]
                     try:
                         await asyncio.gather(*dispatch_tasks)
@@ -1145,17 +1285,22 @@ class Webot:
                                 task.cancel()
                         await asyncio.gather(*dispatch_tasks, return_exceptions=True)
                         raise
-                    next_offset = data.get("next_offset_id")
-                    if next_offset is not None:
-                        self._offset_id = str(next_offset)
-                        if self.persist_offset:
-                            await self.save_offset_id()
-                else:
+                # Commit the server cursor only after every update in this
+                # response has been dispatched successfully. Empty batches may
+                # still carry a newer cursor and must not pin polling in place.
+                if next_offset is not None:
+                    self._native_offset.advance(next_offset)
+                    if self.persist_offset:
+                        await self.save_offset_id()
+                if idle_delay is not None:
                     try:
-                        await asyncio.wait_for(stop_event.wait(), timeout=poll_interval)
-                    except TimeoutError:
+                        await asyncio.wait_for(stop_event.wait(), timeout=idle_delay)
+                    except asyncio.TimeoutError:
                         pass
         finally:
+            # A shutdown-hook failure must never replace the exception that
+            # caused polling to exit. It is still propagated on normal shutdown.
+            active_exception = sys.exc_info()[0] is not None
             self._running = False
             self._ready_event.clear()
             pending_tasks = tuple(self._background_tasks)
@@ -1177,7 +1322,7 @@ class Webot:
                     shutdown_error = exc
             finally:
                 self._stop_event = None
-            if shutdown_error is not None:
+            if shutdown_error is not None and not active_exception:
                 raise shutdown_error
 
     def _request_stop(self) -> None:
@@ -1211,17 +1356,24 @@ class Webot:
         return self._running
 
     @property
+    def _offset_id(self) -> str | None:
+        """Compatibility view of the Rust-owned polling offset."""
+        return self._native_offset.get()
+
+    @_offset_id.setter
+    def _offset_id(self, value: str | None) -> None:
+        self._native_offset.set(value)
+
+    @property
     def available_request_slots(self) -> int:
         """Number of immediately available native request slots."""
         return self._client.available_request_slots()
 
 
-# Robot remains as a compatibility alias; Webot is the canonical public name.
-Robot = Webot
 from .sync import Bot, SyncScheduledTask
 
 __all__ = [
     "APIError", "Bot", "SyncScheduledTask", "ChatKeypadBuilder", "CapacityError", "HTTPError", "NativeClient",
-    "ProtocolError", "ResponseLimitError", "Robot", "TransportError", "TransferError", "TransferLimitError",
-    "InlineBuilder", "InlineMessage", "JoinResult", "Message", "Webot", "WebukaError", "Router", "MiddlewareManager", "MiddlewarePriority", "Conversation", "ConversationManager", "WebhookApp", "PluginManager", "MemoryStateStore", "SQLiteStateStore", "StateCapacityError", "__version__", "filters", "version",
+    "ProtocolError", "ResponseLimitError", "TransportError", "TransferError", "TransferLimitError",
+    "InlineBuilder", "InlineMessage", "JoinResult", "Message", "Webot", "WebukaError", "Router", "MiddlewareManager", "MiddlewarePriority", "MiddlewareExecutionError", "Conversation", "ConversationManager", "WebhookApp", "PluginManager", "MemoryStateStore", "SQLiteStateStore", "StateCapacityError", "__version__", "filters", "version",
 ]

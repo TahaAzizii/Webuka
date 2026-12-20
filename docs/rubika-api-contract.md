@@ -24,7 +24,11 @@ Successful responses commonly use a status field and a data field. The transport
 ## Message and keyboard payloads
 
 - Chat identifiers and message identifiers are strings.
-- sendMessage accepts chat_id and text, with optional chat_keypad, inline_keypad, chat_keypad_type, notification and reply fields as documented by Rubika.
+- `sendMessage` accepts `chat_id` and `text`, with optional `chat_keypad`, `inline_keypad`, `chat_keypad_type`, `disable_notification` and `reply_to_message_id`.
+- `setCommands` receives the command list under `bot_commands`.
+- `editChatKeypad` uses `chat_keypad_type="New"` with `chat_keypad`, or `chat_keypad_type="Remove"` without a keypad.
+- `sendFile` receives `chat_id`, `file_id` and optional message/keypad fields; the upload `type` belongs to `requestSendFile`, not the final `sendFile` request.
+- `sendLocation` documents latitude and longitude as strings; wrappers must preserve that wire type.
 - Chat keypads and inline keypads have distinct payload shapes; do not normalize them into a Telegram-specific object in the transport layer.
 
 ## Media
@@ -42,3 +46,10 @@ The bot token is embedded in the request path. Therefore:
 ## Source of truth
 
 The official Rubika Bot API reference is the authority for endpoint methods and schemas. The Rubka library documentation and implementation are compatibility references, not authority to assume that every convenience method maps to a supported API method.
+
+
+## Verified webhook envelope and endpoint enum notes
+
+The official receive-update webhook envelope wraps the update object in `{"update": {...}}`. The inline-message endpoint delivers `{"inline_message": {...}}`; Webuka normalizes that envelope to its internal callback dispatch shape. The internal `ReceiveQuery` marker is not an `UpdateEndpointTypeEnum` value.
+
+The documented endpoint types accepted by `updateBotEndpoints` are `ReceiveUpdate`, `ReceiveInlineMessage`, `GetSelectionItem`, and `SearchSelectionItems`. The webhook `secret_token` option is a Webuka/reverse-proxy convention, not a documented Rubika request header.

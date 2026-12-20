@@ -79,3 +79,34 @@ def test_router_can_remove_bound_method_handler():
     router.message()(handlers.message)
     assert router.remove_handler(handlers.message)
     assert not router.remove_handler(handlers.message)
+
+
+
+def test_router_registration_rejects_invalid_metadata():
+    router = Router()
+    for register in (
+        lambda: router.message(commands=[1]),
+        lambda: router.callback(button_id=123),
+        lambda: router.event(event_type=["EventData", ""]),
+    ):
+        try:
+            register()
+        except (TypeError, ValueError):
+            pass
+        else:
+            raise AssertionError("invalid router metadata must be rejected")
+
+
+
+def test_router_rejects_updates_without_type():
+    router = Router()
+
+    async def run():
+        try:
+            await router.dispatch(None, {})
+        except ValueError as error:
+            assert "type" in str(error)
+        else:
+            raise AssertionError("router must reject an update without type")
+
+    asyncio.run(run())

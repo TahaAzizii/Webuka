@@ -324,3 +324,30 @@ def test_failed_update_batch_cancels_and_drains_other_chat_dispatchers():
         ]
 
     asyncio.run(run())
+
+def test_shutdown_failure_does_not_mask_primary_polling_error():
+    from webuka import ProtocolError
+
+    bot = Webot("test-token")
+
+    async def broken_get_updates(**kwargs):
+        raise ProtocolError("primary polling failure")
+
+    bot.get_updates = broken_get_updates
+
+    @bot.on_shutdown()
+    async def broken_shutdown():
+        raise RuntimeError("secondary shutdown failure")
+
+    async def run():
+        try:
+            await bot.start()
+        except ProtocolError as exc:
+            assert str(exc).endswith("primary polling failure")
+        else:
+            raise AssertionError("the primary polling error must propagate")
+        assert bot._stop_event is None
+        assert not bot.is_running
+
+    asyncio.run(run())
+

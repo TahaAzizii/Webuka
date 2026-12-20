@@ -82,7 +82,7 @@ def test_sync_scheduled_message_can_be_cancelled(monkeypatch):
 
 def test_sync_scheduled_message_validates_delay():
     bot = Bot("test-token")
-    with pytest.raises(ValueError, match="finite non-negative"):
+    with pytest.raises(ValueError, match="finite number"):
         bot.send_scheduled_message("chat", "hello", delay=float("nan"))
 
 
@@ -153,4 +153,66 @@ def test_sync_add_task_uses_persistent_loop_and_returns_thread_safe_future():
     bot = Bot("test-token")
     future = bot.add_task(asyncio.sleep(0.01, result="finished"))
     assert future.result(timeout=2) == "finished"
+    bot.close()
+
+
+
+def test_sync_scheduled_delay_and_close_reject_wrong_numeric_types():
+    bot = Bot("test-token")
+    for delay in ("1", True, 10**1000):
+        with pytest.raises(ValueError):
+            bot.send_scheduled_message("chat", "hello", delay=delay)
+    with pytest.raises(ValueError):
+        bot.close(timeout="1")
+    bot.close()
+
+
+
+def test_sync_message_handler_rejects_returned_coroutine():
+    bot = Bot("test-token")
+
+    @bot.on_message()
+    def handler(instance, message):
+        async def later():
+            return "not allowed"
+        return later()
+
+    async def run():
+        with pytest.raises(TypeError, match="return synchronously"):
+            await bot._webot._dispatch_update({
+                "type": "NewMessage",
+                "chat_id": "chat",
+                "new_message": {"message_id": "m1", "sender_id": "u1", "text": "hello"},
+            })
+
+    asyncio.run(run())
+    bot.close()
+
+
+
+def test_sync_scheduled_task_timeout_uses_builtin_timeout_error():
+    from webuka import SyncScheduledTask
+
+    task = SyncScheduledTask(10, lambda: "done")
+    with pytest.raises(TimeoutError, match="scheduled task"):
+        task.result(timeout=0.001)
+    with pytest.raises(TimeoutError, match="scheduled task"):
+        task.exception(timeout=0.001)
+    assert task.cancel()
+
+
+
+def test_sync_run_and_close_are_rejected_inside_handlers_without_deadlock():
+    bot = Bot("test-token")
+
+    async def run():
+        for operation in (bot.run, bot.close):
+            try:
+                await bot._invoke_sync_handler(operation)
+            except RuntimeError as error:
+                assert "inside a synchronous handler" in str(error)
+            else:
+                raise AssertionError("blocking lifecycle operations must be rejected")
+
+    asyncio.run(run())
     bot.close()

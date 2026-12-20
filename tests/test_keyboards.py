@@ -29,10 +29,10 @@ def test_chat_keypad_builder_options_and_custom_type():
             ChatKeypadBuilder.button("profile", "Profile"),
             ChatKeypadBuilder.button("photo", "Photo", type="CameraImage"),
         )
-        .build(resize_keyboard=False, on_time_keyboard=True)
+        .build(resize_keyboard=False, one_time_keyboard=True)
     )
     assert keyboard["resize_keyboard"] is False
-    assert keyboard["on_time_keyboard"] is True
+    assert keyboard["one_time_keyboard"] is True
     assert keyboard["rows"][0]["buttons"][1]["type"] == "CameraImage"
 
 
@@ -54,10 +54,10 @@ def test_inline_simple_typed_button_families():
         (InlineBuilder.button_file, "File"),
         (InlineBuilder.button_audio, "Audio"),
         (InlineBuilder.button_record_audio, "RecordAudio"),
-        (InlineBuilder.button_my_phone_number, "MyPhoneNumber"),
+        (InlineBuilder.button_my_phone_number, "AskMyPhoneNumber"),
         (InlineBuilder.button_ask_my_phone_number, "AskMyPhoneNumber"),
-        (InlineBuilder.button_my_location, "MyLocation"),
-        (InlineBuilder.button_ask_location, "AskLocation"),
+        (InlineBuilder.button_my_location, "AskMyLocation"),
+        (InlineBuilder.button_ask_location, "AskMyLocation"),
         (InlineBuilder.button_barcode, "Barcode"),
     ]
     for index, (builder, expected_type) in enumerate(builders):
@@ -83,7 +83,7 @@ def test_link_button_payloads_are_distinct_and_well_formed():
         "joinchannel_data": {"username": "news", "ask_join": True},
     }
     assert url["button_link"] == {"type": "url", "link_url": "https://example.com"}
-    assert legacy_url["url"] == "https://example.com"
+    assert legacy_url["button_link"] == url["button_link"]
 
 
 def test_payment_calendar_and_picker_payloads():
@@ -118,7 +118,7 @@ def test_selection_location_and_textbox_payloads():
         columns_count=2, is_multi_selection=True,
     )
     location = InlineBuilder.button_location(
-        "location", "Picker", "https://example.com/map.png",
+        "location", "Picker",
         default_pointer_location={"latitude": "1", "longitude": "2"},
         title="Pick location",
     )
@@ -155,3 +155,31 @@ def test_link_button_helpers_reject_blank_destinations():
         InlineBuilder.button_open_chat("open", "Open", " ")
     with pytest.raises(ValueError, match="channel username"):
         InlineBuilder.button_join_channel("join", "Join", " @ ")
+
+
+
+def test_chat_keypad_uses_official_one_time_keyboard_field():
+    keypad = ChatKeypadBuilder().row(
+        ChatKeypadBuilder.button("ok", "OK")
+    ).build(one_time_keyboard=True)
+    assert keypad["one_time_keyboard"] is True
+    assert "on_time_keyboard" not in keypad
+
+
+def test_location_button_uses_only_documented_button_location_fields():
+    button = InlineBuilder.button_location(
+        "loc", "Picker",
+        default_pointer_location={"latitude": "35.7", "longitude": "51.4"},
+        title="Pick",
+    )
+    assert button["button_location"] == {
+        "type": "Picker",
+        "default_pointer_location": {"latitude": "35.7", "longitude": "51.4"},
+        "title": "Pick",
+    }
+
+
+def test_phone_and_location_request_buttons_use_official_enum_values():
+    assert InlineBuilder.button_my_phone_number("phone", "Phone")["type"] == "AskMyPhoneNumber"
+    assert InlineBuilder.button_my_location("location", "Location")["type"] == "AskMyLocation"
+    assert InlineBuilder.button_ask_location("location", "Location")["type"] == "AskMyLocation"

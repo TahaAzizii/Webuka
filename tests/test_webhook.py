@@ -187,3 +187,143 @@ def test_webhook_secret_accepts_non_ascii_configured_value():
         body=b'{"type":"StartedBot"}',
     ))
     assert status == 200
+
+
+
+def test_webhook_normalizes_official_receive_update_envelope():
+    bot = Webot("test-token")
+    seen = []
+
+    async def dispatch(update):
+        seen.append(update)
+
+    bot._dispatch_update = dispatch
+    app = bot.webhook_app()
+    payload = {
+        "update": {
+            "type": "NewMessage",
+            "chat_id": "chat-1",
+            "new_message": {"message_id": "m-1", "text": "hello"},
+        }
+    }
+    status, _ = asyncio.run(call_asgi(app, body=json.dumps(payload).encode()))
+    assert status == 200
+    assert seen == [payload["update"]]
+
+
+def test_webhook_normalizes_official_inline_message_envelope():
+    bot = Webot("test-token")
+    seen = []
+
+    async def dispatch(update):
+        seen.append(update)
+
+    bot._dispatch_update = dispatch
+    app = bot.webhook_app()
+    inline_message = {
+        "sender_id": "user-1",
+        "chat_id": "chat-1",
+        "message_id": "m-1",
+        "text": "clicked",
+        "aux_data": {"button_id": "confirm"},
+    }
+    status, _ = asyncio.run(call_asgi(
+        app, body=json.dumps({"inline_message": inline_message}).encode()
+    ))
+    assert status == 200
+    assert seen == [{
+        "type": "ReceiveQuery",
+        "inline_message": inline_message,
+    }]
+
+
+def test_webhook_rejects_malformed_official_envelopes():
+    bot = Webot("test-token")
+    app = bot.webhook_app()
+
+    async def run():
+        bad_update = await call_asgi(app, body=b'{"update":[]}') 
+        bad_inline = await call_asgi(app, body=b'{"inline_message":[]}') 
+        return bad_update, bad_inline
+
+    first, second = asyncio.run(run())
+    assert first[0] == 400
+    assert second[0] == 400
+
+
+
+def test_webhook_deduplicates_official_updates_without_update_id():
+    bot = Webot("test-token")
+    seen = []
+
+    async def dispatch(update):
+        seen.append(update)
+
+    bot._dispatch_update = dispatch
+    app = bot.webhook_app()
+    payload = {
+        "update": {
+            "type": "NewMessage",
+            "chat_id": "chat-1",
+            "new_message": {"message_id": "m-1", "sender_id": "u-1", "text": "hello"},
+        }
+    }
+
+    async def run():
+        first = await call_asgi(app, body=json.dumps(payload).encode())
+        duplicate = await call_asgi(app, body=json.dumps(payload).encode())
+        edited_payload = {
+            "update": {
+                "type": "UpdatedMessage",
+                "chat_id": "chat-1",
+                "updated_message": {
+                    "message_id": "m-1", "sender_id": "u-1", "text": "edited",
+                },
+            }
+        }
+        edited = await call_asgi(app, body=json.dumps(edited_payload).encode())
+        return first, duplicate, edited
+
+    first, duplicate, edited = asyncio.run(run())
+    assert first[0] == 200 and duplicate[0] == 200 and edited[0] == 200
+    assert b'"duplicate":true' in duplicate[1]
+    assert len(seen) == 2
+
+
+def test_webhook_deduplicates_official_inline_messages():
+    bot = Webot("test-token")
+    seen = []
+
+    async def dispatch(update):
+        seen.append(update)
+
+    bot._dispatch_update = dispatch
+    app = bot.webhook_app()
+    payload = {
+        "inline_message": {
+            "sender_id": "u-1", "chat_id": "chat-1", "message_id": "m-1",
+            "text": "clicked", "aux_data": {"button_id": "ok"},
+        }
+    }
+
+    async def run():
+        first = await call_asgi(app, body=json.dumps(payload).encode())
+        second = await call_asgi(app, body=json.dumps(payload).encode())
+        return first, second
+
+    first, second = asyncio.run(run())
+    assert first[0] == 200 and second[0] == 200
+    assert b'"duplicate":true' in second[1]
+    assert len(seen) == 1
+
+
+
+def test_webhook_rejects_empty_update_type():
+    bot = Webot("test-token")
+    app = bot.webhook_app()
+
+    async def run():
+        return await call_asgi(app, body=b'{"update":{"type":""}}')
+
+    response, _ = asyncio.run(run())
+    assert response == 400

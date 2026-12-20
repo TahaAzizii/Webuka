@@ -54,8 +54,8 @@ def test_keypad_helpers_delegate_to_existing_api_methods():
     bot = Webot("test-token")
     calls = []
 
-    async def edit_chat_keypad(chat_id, keypad):
-        calls.append(("chat", chat_id, keypad))
+    async def edit_chat_keypad(chat_id, keypad=None, *, chat_keypad_type=None):
+        calls.append(("chat", chat_id, keypad, chat_keypad_type))
         return {"ok": True}
 
     async def edit_message_keypad(chat_id, message_id, keypad):
@@ -68,7 +68,7 @@ def test_keypad_helpers_delegate_to_existing_api_methods():
     assert asyncio.run(bot.remove_keypad("chat-1")) == {"ok": True}
     assert asyncio.run(bot.edit_inline_keypad("chat-1", "m-1", {"rows": []})) == {"ok": True}
     assert calls == [
-        ("chat", "chat-1", None),
+        ("chat", "chat-1", None, "Remove"),
         ("inline", "chat-1", "m-1", {"rows": []}),
     ]
 
@@ -97,7 +97,7 @@ def test_chat_management_methods_delegate_to_dynamic_api_proxy():
 
     asyncio.run(run())
     assert calls == [
-        ("getChatInfo", {"chat_id": "c"}),
+        ("getChat", {"chat_id": "c"}),
         ("getChatMembers", {"chat_id": "c", "start_id": "m"}),
         ("getChatAdmins", {"chat_id": "c"}),
         ("getChatMember", {"chat_id": "c", "user_id": "u"}),
@@ -125,17 +125,17 @@ def test_bot_identity_and_webhook_helpers_use_api_proxy():
         await bot.get_bot_description()
         await bot.get_avatar_me(size="small")
         await bot.update_webhook(url="https://example.test/hook")
-        await bot.set_webhook(url="https://example.test/hook")
-        await bot.update_bot_endpoint(url="https://example.test/hook", type="Webhook")
+        await bot.set_webhook(url="https://example.test/hook", endpoint_type="ReceiveInlineMessage")
+        await bot.update_bot_endpoint(url="https://example.test/hook", type="GetSelectionItem")
 
     asyncio.run(run())
     assert calls == [
         ("getBotUsername", {}),
         ("getBotDescription", {}),
         ("getAvatarMe", {"size": "small"}),
-        ("updateWebhook", {"url": "https://example.test/hook"}),
-        ("setWebhook", {"url": "https://example.test/hook"}),
-        ("updateBotEndpoint", {"url": "https://example.test/hook", "type": "Webhook"}),
+        ("updateBotEndpoints", {"url": "https://example.test/hook", "type": "ReceiveUpdate"}),
+        ("updateBotEndpoints", {"url": "https://example.test/hook", "type": "ReceiveInlineMessage"}),
+        ("updateBotEndpoints", {"url": "https://example.test/hook", "type": "GetSelectionItem"}),
     ]
 
 
@@ -218,3 +218,207 @@ def test_send_button_helpers_build_inline_keypads():
     assert calls[1][2]["inline_keypad"]["rows"][0]["buttons"][0]["button_link"] == {
         "type": "url", "link_url": "https://example.com"
     }
+
+def test_webot_membership_helpers_reject_inactive_and_unknown_statuses():
+    bot = Webot("test-token")
+    members = {
+        "member": {"status": "Member"},
+        "admin": {"status": "Administrator"},
+        "owner": {"status": "Creator"},
+        "left": {"status": "Left"},
+        "banned": {"status": "Banned"},
+        "unknown": {"role": "guest"},
+        "explicit": {"is_member": True},
+    }
+
+    async def get_chat_member(*, chat_id, user_id):
+        assert user_id == "user-1"
+        return {"data": {"chat_member": members.get(chat_id, {})}}
+
+    bot.get_chat_member = get_chat_member
+
+    async def run():
+        assert await bot.is_joined("member", "user-1")
+        assert await bot.is_joined("admin", "user-1")
+        assert await bot.is_joined("owner", "user-1")
+        assert await bot.is_joined("explicit", "user-1")
+        assert not await bot.is_joined("left", "user-1")
+        assert not await bot.is_joined("banned", "user-1")
+        assert not await bot.is_joined("unknown", "user-1")
+        assert await bot.member_is_admin("admin", "user-1")
+        assert not await bot.member_is_admin("member", "user-1")
+        assert await bot.member_is_owner("owner", "user-1")
+        assert not await bot.member_is_owner("admin", "user-1")
+
+    asyncio.run(run())
+
+
+
+
+def test_set_commands_uses_official_bot_commands_parameter():
+    bot = Webot("test-token")
+    calls = []
+
+    async def api_call(method, **params):
+        calls.append((method, params))
+        return {"ok": True}
+
+    bot.api_call = api_call
+    commands = [{"command": "start", "description": "Start"}]
+    assert asyncio.run(bot.set_commands(commands)) == {"ok": True}
+    assert calls == [("setCommands", {"bot_commands": commands})]
+
+
+def test_edit_chat_keypad_uses_official_new_and_remove_enum():
+    bot = Webot("test-token")
+    calls = []
+
+    async def api_call(method, **params):
+        calls.append((method, params))
+        return {"ok": True}
+
+    bot.api_call = api_call
+    keypad = {"rows": [{"buttons": []}]}
+
+    async def run():
+        await bot.edit_chat_keypad("chat-1", keypad)
+        await bot.remove_keypad("chat-1")
+
+    asyncio.run(run())
+    assert calls == [
+        ("editChatKeypad", {
+            "chat_id": "chat-1",
+            "chat_keypad_type": "New",
+            "chat_keypad": keypad,
+        }),
+        ("editChatKeypad", {
+            "chat_id": "chat-1",
+            "chat_keypad_type": "Remove",
+        }),
+    ]
+
+
+def test_edit_chat_keypad_rejects_invalid_enum_and_payload_combinations():
+    bot = Webot("test-token")
+    keypad = {"rows": []}
+
+    async def run():
+        for args, kwargs in (
+            (("chat-1", None), {"chat_keypad_type": "New"}),
+            (("chat-1", keypad), {"chat_keypad_type": "Remove"}),
+            (("chat-1", keypad), {"chat_keypad_type": "Invalid"}),
+        ):
+            try:
+                await bot.edit_chat_keypad(*args, **kwargs)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("invalid keypad contract must be rejected")
+
+    asyncio.run(run())
+
+
+def test_send_media_does_not_send_upload_type_to_send_file():
+    bot = Webot("test-token")
+    calls = []
+
+    async def request_send_file(media_type):
+        assert media_type == "Image"
+        return {"data": {"upload_url": "https://upload.example/file"}}
+
+    async def upload_media_file(*args, **kwargs):
+        return {"data": {"file_id": "file-1"}}
+
+    async def send_file(chat_id, file_id, **params):
+        calls.append((chat_id, file_id, params))
+        return {"ok": True}
+
+    bot.request_send_file = request_send_file
+    bot.upload_media_file = upload_media_file
+    bot.send_file = send_file
+
+    result = asyncio.run(bot.send_media(
+        "chat-1", "image.png", media_type="Image", text="caption"
+    ))
+    assert result == {"ok": True}
+    assert calls == [("chat-1", "file-1", {"text": "caption"})]
+
+
+
+def test_send_location_serializes_coordinates_as_official_strings():
+    bot = Webot("test-token")
+    calls = []
+
+    async def api_call(method, **params):
+        calls.append((method, params))
+        return {"ok": True}
+
+    bot.api_call = api_call
+
+    async def run():
+        await bot.send_location("chat-1", 35.7, 51.4)
+        await bot.send_location("chat-1", "35.700", "51.400")
+
+    asyncio.run(run())
+    assert calls == [
+        ("sendLocation", {
+            "chat_id": "chat-1", "latitude": "35.7", "longitude": "51.4",
+        }),
+        ("sendLocation", {
+            "chat_id": "chat-1", "latitude": "35.700", "longitude": "51.400",
+        }),
+    ]
+
+
+def test_send_location_rejects_invalid_coordinates():
+    bot = Webot("test-token")
+
+    async def run():
+        for latitude, longitude in (
+            (True, 1), (91, 0), (0, 181), ("nan", 0), ("north", 0),
+        ):
+            try:
+                await bot.send_location("chat-1", latitude, longitude)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("invalid coordinates must be rejected")
+
+    asyncio.run(run())
+
+
+def test_update_bot_endpoints_validates_official_endpoint_types():
+    bot = Webot("test-token")
+
+    async def run():
+        for url, endpoint_type in (
+            ("http://example.test/hook", "ReceiveUpdate"),
+            ("https://example.test/hook", "Webhook"),
+        ):
+            try:
+                await bot.update_bot_endpoints(url, endpoint_type)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("invalid endpoint contract must be rejected")
+
+    asyncio.run(run())
+
+
+
+def test_handler_registration_rejects_invalid_command_event_and_button_metadata():
+    bot = Webot("test-token")
+    for register in (
+        lambda: bot.on_message(commands=[1]),
+        lambda: bot.on_edited_message(commands=123),
+        lambda: bot.on_callback(button_id=123),
+        lambda: bot.on_inline_query(button_id=" "),
+        lambda: bot.on_event(123),
+        lambda: bot.on_event(["NewMessage", ""]),
+    ):
+        try:
+            register()
+        except (TypeError, ValueError):
+            pass
+        else:
+            raise AssertionError("invalid handler metadata must be rejected")

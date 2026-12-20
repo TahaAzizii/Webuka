@@ -5,17 +5,17 @@ resolver = "2"
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
-license = "MIT"
-rust-version = "1.75"
+license = "LicenseRef-Webuka-Proprietary-1.0"
+rust-version = "1.85"
 
 [workspace.dependencies]
-pyo3 = { version = "0.27", features = ["extension-module"] }
-pyo3-async-runtimes = { version = "0.27", features = ["tokio-runtime"] }
+pyo3 = { version = "0.30", features = ["extension-module"] }
+pyo3-async-runtimes = { version = "0.30", features = ["tokio-runtime"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "http2", "stream", "multipart"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-pythonize = "0.27"
-thiserror = "2"
+pythonize = "0.30"
 tokio = { version = "1", features = ["sync", "time", "fs", "io-util"] }
 tokio-util = { version = "0.7", features = ["io"] }
 futures-util = "0.3"
+regex = "1"

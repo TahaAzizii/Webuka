@@ -2,10 +2,28 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import hmac
 import json
 from collections import OrderedDict
 from typing import Any
+
+
+def _deduplication_key(update: dict[str, Any]) -> str | None:
+    explicit_id = update.get("update_id")
+    if explicit_id is not None and str(explicit_id):
+        return "id:" + str(explicit_id)
+    update_type = update.get("type")
+    if update_type not in {"NewMessage", "UpdatedMessage", "RemovedMessage", "ReceiveQuery"}:
+        return None
+    try:
+        canonical = json.dumps(
+            update, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+            allow_nan=False,
+        ).encode("utf-8")
+    except (TypeError, ValueError):
+        return None
+    return "payload:" + hashlib.sha256(canonical).hexdigest()
 
 
 class WebhookApp:
@@ -109,10 +127,11 @@ class WebhookApp:
                     return
                 if event["type"] != "http.request":
                     continue
-                body.extend(event.get("body", b""))
-                if len(body) > self.max_body_bytes:
+                chunk = event.get("body", b"")
+                if len(body) + len(chunk) > self.max_body_bytes:
                     await self._respond(send, 413, b'{"error":"payload_too_large"}')
                     return
+                body.extend(chunk)
                 if not event.get("more_body", False):
                     break
 
@@ -121,13 +140,32 @@ class WebhookApp:
             except (UnicodeDecodeError, json.JSONDecodeError):
                 await self._respond(send, 400, b'{"error":"invalid_json"}')
                 return
-            if not isinstance(update, dict) or not isinstance(update.get("type"), str):
+            if not isinstance(update, dict):
+                await self._respond(send, 400, b'{"error":"invalid_update"}')
+                return
+            # Rubika sends receiveUpdate as {"update": {...}} and
+            # receiveInlineMessage as {"inline_message": {...}}.
+            if "update" in update:
+                update = update["update"]
+                if not isinstance(update, dict) or not isinstance(update.get("type"), str) or not update.get("type").strip():
+                    await self._respond(send, 400, b'{"error":"invalid_update"}')
+                    return
+            elif "inline_message" in update:
+                inline_message = update["inline_message"]
+                if not isinstance(inline_message, dict):
+                    await self._respond(send, 400, b'{"error":"invalid_update"}')
+                    return
+                update = {
+                    "type": "ReceiveQuery",
+                    "inline_message": inline_message,
+                }
+            elif not isinstance(update.get("type"), str) or not update.get("type").strip():
                 await self._respond(send, 400, b'{"error":"invalid_update"}')
                 return
 
-            update_id = update.get("update_id")
-            if update_id is not None and self._seen_limit:
-                key = str(update_id)
+            update_key = _deduplication_key(update)
+            if update_key is not None and self._seen_limit:
+                key = update_key
                 if key in self._seen:
                     self._seen.move_to_end(key)
                     await self._respond(send, 200, b'{"ok":true,"duplicate":true}')

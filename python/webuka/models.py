@@ -129,7 +129,7 @@ class Message:
 
     @property
     def is_private(self) -> bool:
-        return self.chat_type.casefold() in {"user", "private", "privatechat"}
+        return self.chat_type.casefold() in {"user", "bot", "private", "privatechat"}
 
     @property
     def is_channel(self) -> bool:
@@ -203,26 +203,43 @@ class Message:
         self, chat_id: str | list[str] | None = None, user_id: str | None = None
     ) -> bool | JoinResult:
         """Check membership in one chat or a bounded list of chats."""
-        target_chats = [self.chat_id] if chat_id is None else (
-            [chat_id] if isinstance(chat_id, str) else list(chat_id)
-        )
-        target_user = user_id or self.sender_id
-        if not target_chats or any(not isinstance(item, str) or not item for item in target_chats):
+        if chat_id is None:
+            target_chats = [self.chat_id]
+        elif isinstance(chat_id, str):
+            target_chats = [chat_id]
+        elif isinstance(chat_id, (list, tuple)):
+            target_chats = list(chat_id)
+        else:
+            raise ValueError("chat_id must be a string or a list of strings")
+        target_user = self.sender_id if user_id is None else user_id
+        if not target_chats or any(
+            not isinstance(item, str) or not item.strip() for item in target_chats
+        ):
             raise ValueError("chat_id must be a non-empty string or list of chat IDs")
         if len(target_chats) > 64:
             raise ValueError("membership checks are limited to 64 chats per call")
-        if not target_user:
-            raise ValueError("user_id is required when the message has no sender_id")
+        if not isinstance(target_user, str) or not target_user.strip():
+            raise ValueError("user_id is required and must be a non-empty string")
 
         joined: list[str] = []
         not_joined: list[str] = []
         concurrency = min(16, max(1, int(getattr(self.bot, "max_concurrent_requests", 16))))
         for start in range(0, len(target_chats), concurrency):
             batch = target_chats[start:start + concurrency]
-            responses = await asyncio.gather(*(
-                self.bot.get_chat_member(chat_id=target_chat, user_id=target_user)
+            tasks = [
+                asyncio.create_task(
+                    self.bot.get_chat_member(chat_id=target_chat, user_id=target_user)
+                )
                 for target_chat in batch
-            ))
+            ]
+            try:
+                responses = await asyncio.gather(*tasks)
+            except BaseException:
+                for task in tasks:
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+                raise
             for target_chat, response in zip(batch, responses):
                 (joined if _is_active_member(_member_payload(response)) else not_joined).append(target_chat)
 
@@ -235,10 +252,13 @@ class Message:
     async def is_admin(
         self, chat_id: str | None = None, user_id: str | None = None
     ) -> bool:
-        target_chat = chat_id or self.chat_id
-        target_user = user_id or self.sender_id
-        if not target_chat or not target_user:
-            raise ValueError("chat_id and user_id are required for an admin check")
+        target_chat = self.chat_id if chat_id is None else chat_id
+        target_user = self.sender_id if user_id is None else user_id
+        if (
+            not isinstance(target_chat, str) or not target_chat.strip()
+            or not isinstance(target_user, str) or not target_user.strip()
+        ):
+            raise ValueError("chat_id and user_id must be non-empty strings for an admin check")
         member = await self.bot.get_chat_member(
             chat_id=target_chat,
             user_id=target_user,
@@ -250,10 +270,13 @@ class Message:
     async def is_creator(
         self, chat_id: str | None = None, user_id: str | None = None
     ) -> bool:
-        target_chat = chat_id or self.chat_id
-        target_user = user_id or self.sender_id
-        if not target_chat or not target_user:
-            raise ValueError("chat_id and user_id are required for a creator check")
+        target_chat = self.chat_id if chat_id is None else chat_id
+        target_user = self.sender_id if user_id is None else user_id
+        if (
+            not isinstance(target_chat, str) or not target_chat.strip()
+            or not isinstance(target_user, str) or not target_user.strip()
+        ):
+            raise ValueError("chat_id and user_id must be non-empty strings for a creator check")
         member = await self.bot.get_chat_member(
             chat_id=target_chat,
             user_id=target_user,

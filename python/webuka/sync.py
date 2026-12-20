@@ -2,13 +2,19 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import inspect
-import math
 import threading
-from concurrent.futures import Future
+from concurrent.futures import Future, TimeoutError as FutureTimeoutError
 from typing import Any, Callable
 
 from .models import Message as AsyncMessage
+from .validation import finite_number
+
+
+_SYNC_HANDLER_ACTIVE: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "webuka_sync_handler_active", default=False
+)
 
 
 class SyncScheduledTask:
@@ -17,6 +23,11 @@ class SyncScheduledTask:
     __slots__ = ("_future", "_timer")
 
     def __init__(self, delay: float, operation: Callable[[], Any]) -> None:
+        delay = finite_number(delay, "delay")
+        if delay < 0:
+            raise ValueError("delay must be a finite non-negative number")
+        if not callable(operation):
+            raise TypeError("operation must be callable")
         self._future: Future[Any] = Future()
 
         def execute() -> None:
@@ -44,10 +55,24 @@ class SyncScheduledTask:
         return self._future.done()
 
     def result(self, timeout: float | None = None) -> Any:
-        return self._future.result(timeout)
+        if timeout is not None:
+            timeout = finite_number(timeout, "timeout")
+            if timeout < 0:
+                raise ValueError("timeout must be non-negative")
+        try:
+            return self._future.result(timeout)
+        except FutureTimeoutError as exc:
+            raise TimeoutError("scheduled task did not finish before the timeout") from exc
 
     def exception(self, timeout: float | None = None) -> BaseException | None:
-        return self._future.exception(timeout)
+        if timeout is not None:
+            timeout = finite_number(timeout, "timeout")
+            if timeout < 0:
+                raise ValueError("timeout must be non-negative")
+        try:
+            return self._future.exception(timeout)
+        except FutureTimeoutError as exc:
+            raise TimeoutError("scheduled task did not finish before the timeout") from exc
 
 
 class SyncMessage:
@@ -228,13 +253,27 @@ class Bot:
             return blocking
         return target
 
+    async def _invoke_sync_handler(self, function: Callable[..., Any], *args: Any) -> Any:
+        token = _SYNC_HANDLER_ACTIVE.set(True)
+        try:
+            result = await asyncio.to_thread(function, *args)
+        finally:
+            _SYNC_HANDLER_ACTIVE.reset(token)
+        if inspect.isawaitable(result):
+            if inspect.iscoroutine(result):
+                result.close()
+            raise TypeError(
+                "Bot handlers must return synchronously; use Webot for async handlers"
+            )
+        return result
+
     def on_message(self, filters: Any = None, commands: Any = None):
         def decorator(function: Callable[..., Any]):
             if inspect.iscoroutinefunction(function):
                 raise TypeError("Bot handlers must be regular def functions; use Webot for async handlers")
 
             async def dispatch(_webot: Any, message: AsyncMessage) -> None:
-                await asyncio.to_thread(function, self, SyncMessage(self, message))
+                await self._invoke_sync_handler(function, self, SyncMessage(self, message))
 
             self._webot.on_message(filters=filters, commands=commands)(dispatch)
             return function
@@ -333,7 +372,7 @@ class Bot:
                 raise TypeError("Bot handlers must be regular def functions; use Webot for async handlers")
 
             async def dispatch(_webot: Any, update: dict[str, Any]) -> None:
-                await asyncio.to_thread(function, self, update)
+                await self._invoke_sync_handler(function, self, update)
 
             self._webot.on_event(event_type)(dispatch)
             return function
@@ -348,7 +387,7 @@ class Bot:
                 raise TypeError("Bot lifecycle handlers must be regular def functions; use Webot for async handlers")
 
             async def dispatch() -> None:
-                await asyncio.to_thread(function)
+                await self._invoke_sync_handler(function)
 
             self._webot.on_startup()(dispatch)
             return function
@@ -372,7 +411,7 @@ class Bot:
                 raise TypeError("Bot error handlers must be regular def functions; use Webot for async handlers")
 
             async def dispatch(_webot: Any, error: BaseException) -> None:
-                await asyncio.to_thread(function, self, error)
+                await self._invoke_sync_handler(function, self, error)
 
             self._webot.on_error()(dispatch)
             return function
@@ -409,7 +448,8 @@ class Bot:
         self, chat_id: str, text: str, *, delay: float, **options: Any
     ) -> SyncScheduledTask:
         """Schedule a blocking send; return a cancellable, result-bearing handle."""
-        if not math.isfinite(delay) or delay < 0:
+        delay = finite_number(delay, "delay")
+        if delay < 0:
             raise ValueError("delay must be a finite non-negative number")
         return SyncScheduledTask(
             delay, lambda: self.send_message(chat_id, text, **options)
@@ -419,6 +459,8 @@ class Bot:
         self, *, poll_interval: float = 1.0, update_limit: int = 100,
         retry_initial_delay: float = 0.5, retry_max_delay: float = 30.0,
     ) -> None:
+        if _SYNC_HANDLER_ACTIVE.get():
+            raise RuntimeError("Bot.run() cannot be called from inside a synchronous handler")
         self._run(self._webot.start(
             poll_interval=poll_interval,
             update_limit=update_limit,
@@ -437,7 +479,12 @@ class Bot:
 
     def close(self, timeout: float = 30.0) -> None:
         """Stop the bot, cancel remaining tasks and close its dedicated event loop."""
-        if not math.isfinite(timeout) or timeout <= 0:
+        if _SYNC_HANDLER_ACTIVE.get():
+            raise RuntimeError(
+                "Bot.close() cannot be called from inside a synchronous handler; call Bot.stop() instead"
+            )
+        timeout = finite_number(timeout, "timeout")
+        if timeout <= 0:
             raise ValueError("timeout must be a finite number greater than zero")
         thread = self._loop_thread
         loop = self._loop
@@ -473,7 +520,7 @@ class Bot:
         future = asyncio.run_coroutine_threadsafe(wait_until_stopped(), loop)
         try:
             future.result(timeout=timeout)
-        except TimeoutError:
+        except FutureTimeoutError:
             loop.call_soon_threadsafe(loop.stop)
             thread.join(timeout=timeout)
             self._closed = True

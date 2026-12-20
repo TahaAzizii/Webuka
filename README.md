@@ -30,7 +30,7 @@ bot = Webot(
 
 The native transport rejects new calls immediately when all request slots are occupied. This avoids silently accumulating an unbounded queue of pending request futures.
 
-Polling automatically retries only safe, read-only `getUpdates` requests after transient transport failures and HTTP 408, 425, 429 or 5xx responses. Retry delay starts at 0.5 seconds and doubles up to 30 seconds by default. You can tune it:
+Polling automatically retries only safe, read-only `getUpdates` requests after transient transport failures and HTTP 408, 425, 429 or 5xx responses. Rust owns retry classification, capped exponential-backoff state, and the decision to wait between empty polling batches; Python only performs interruptible async waits so shutdown remains responsive. Retry delay starts at 0.5 seconds and doubles up to 30 seconds by default. You can tune it:
 
 ```python
 await bot.start(
@@ -44,7 +44,7 @@ Permanent HTTP errors and Rubika API rejections are surfaced immediately. Webuka
 
 ## Current Python API
 
-`Webot` is the canonical async client. `Robot` is retained as an async compatibility alias. `Bot` is a separate synchronous facade.
+`Webot` is the canonical async client. `Bot` is the synchronous facade. No `Robot` alias is exported.
 
 Async-first syntax:
 
@@ -81,7 +81,7 @@ with Bot("YOUR_TOKEN") as bot:
 The blocking `Bot` facade reuses one dedicated background event loop for all API and state calls. Sync handlers run outside that loop, and per-chat update order is preserved. Use `close()` or the context manager to shut the loop down cleanly. Use `Webot` in applications that already use asyncio.
 
 
-`Webot` is the canonical client name. `Robot` remains an alias for `Webot`; `Bot` is the separate blocking interface.
+`Webot` is the canonical async client; `Bot` is the separate blocking interface. The public `Robot` name is intentionally not provided.
 
 ```python
 import asyncio
@@ -190,7 +190,7 @@ app = bot.webhook_app(
 )
 ```
 
-Mount the returned ASGI application in an ASGI server. It validates the HTTP method and path, caps request size, optionally checks a secret header, bounds concurrent updates, and deduplicates recent update IDs when supplied by the platform.
+Mount the returned ASGI application in an ASGI server. It validates the HTTP method and path, caps request size, optionally checks a secret header, bounds concurrent updates, and deduplicates stable message/callback payloads. The optional `secret_token` is checked through the `X-Webhook-Secret` header; Rubika does not document sending that header itself, so configure a trusted reverse proxy to inject it before enabling this check.
 
 ## Routers and middleware
 
@@ -228,7 +228,7 @@ No Rust or SDK source changes are needed for a new endpoint. Use the generic cus
 
 ```python
 button = InlineBuilder.button_custom(
-    "Link", "website", "Open website", url="https://example.com"
+    "Simple", "custom-id", "Custom label"
 )
 ```
 
@@ -248,10 +248,10 @@ The button type and extra fields are passed through as supplied; verify them aga
 After a compatible release is published to PyPI, install Webuka with:
 
 ```bash
-python -m pip install webuka
+pip install webuka
 ```
 
-The release pipeline builds native wheels for supported 64-bit Linux, Windows, and macOS targets and CPython 3.10–3.13. A matching wheel installs without requiring users to install Rust.
+The release pipeline builds native wheels for supported 64-bit Linux, Windows, and macOS targets and CPython 3.10–3.15. A matching wheel installs without requiring users to install Rust. The release workflow also builds a source distribution as a fallback for platforms without a matching wheel; source builds require Rust 1.85+ and a C build toolchain.
 
 ## Development build
 
