@@ -289,6 +289,93 @@ class Message:
         self.aux_data = raw.get("aux_data")
 
     @property
+    def object_guid(self) -> str:
+        """Rubka-compatible alias for the chat identifier."""
+        return self.chat_id
+
+    @property
+    def author_guid(self) -> str:
+        """Rubka-compatible alias for the sender identifier."""
+        return self.sender_id
+
+    @property
+    def is_user(self) -> bool:
+        return self.is_private
+
+    @property
+    def is_live_location(self) -> bool:
+        return self.live_location is not None
+
+    @property
+    def has_any_media(self) -> bool:
+        return self.has_media
+
+    @property
+    def poll_data(self) -> dict[str, Any]:
+        return self.poll if isinstance(self.poll, dict) else {}
+
+    @property
+    def poll_question(self) -> str:
+        value = self.poll_data.get("question")
+        return value if isinstance(value, str) else ""
+
+    @property
+    def poll_options(self) -> list[str]:
+        value = self.poll_data.get("options", [])
+        return [item for item in value if isinstance(item, str)] if isinstance(value, list) else []
+
+    @property
+    def poll_status(self) -> dict[str, Any]:
+        value = self.poll_data.get("poll_status")
+        return value if isinstance(value, dict) else {}
+
+    @property
+    def poll_state(self) -> str | None:
+        value = self.poll_status.get("state")
+        return value if isinstance(value, str) else None
+
+    @property
+    def poll_selection_index(self) -> int | None:
+        value = self.poll_status.get("selection_index")
+        return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+    @property
+    def poll_percent_vote_options(self) -> list[int]:
+        value = self.poll_status.get("percent_vote_options", [])
+        return [item for item in value if isinstance(item, int) and not isinstance(item, bool)] if isinstance(value, list) else []
+
+    @property
+    def poll_total_vote(self) -> int | None:
+        value = self.poll_status.get("total_vote")
+        return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+    @property
+    def poll_show_total_votes(self) -> bool | None:
+        value = self.poll_status.get("show_total_votes")
+        return value if isinstance(value, bool) else None
+
+    @property
+    def is_mention(self) -> bool:
+        return "MentionText" in self.meta_types or bool(re.search(r"@[A-Za-z0-9_]+", self.text))
+
+    @property
+    def meta_parts(self) -> list[dict[str, Any]]:
+        parts = self.metadata.get("meta_data_parts", [])
+        return [part for part in parts if isinstance(part, dict)] if isinstance(parts, list) else []
+
+    @property
+    def meta_link_positions(self) -> list[dict[str, Any]]:
+        return [
+            {
+                "from": part.get("from_index"),
+                "length": part.get("length"),
+                "url": part.get("link_url"),
+            }
+            for part in self.meta_parts
+            if part.get("type") == "Link"
+        ]
+
+    @property
     def is_text(self) -> bool:
         return bool(self.text)
 
