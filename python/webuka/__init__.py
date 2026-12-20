@@ -630,8 +630,10 @@ class Webot:
         self, upload_url: str, path: str, *, file_name: str | None = None,
         content_type: str | None = None, progress_callback: Any = None,
     ) -> dict[str, Any]:
-        if progress_callback is not None and not callable(progress_callback):
-            raise TypeError("progress_callback must be callable")
+        if progress_callback is not None and (
+            not callable(progress_callback) or inspect.iscoroutinefunction(progress_callback)
+        ):
+            raise TypeError("progress_callback must be a synchronous callable")
         try:
             return await self._client.upload_file(
                 upload_url, str(path), file_name, content_type, progress_callback
@@ -647,8 +649,8 @@ class Webot:
     ) -> dict[str, Any]:
         """Send a local file or reuse an existing Rubika file ID.
 
-        Exactly one of path and file_id must be supplied. Existing file IDs
-        bypass upload negotiation and multipart transfer entirely.
+        progress_callback, when provided, is called synchronously with
+        (transferred_bytes, total_bytes) during a local file upload.
         """
         allowed = {"File", "Image", "Voice", "Music", "Gif", "Video"}
         if media_type not in allowed:
