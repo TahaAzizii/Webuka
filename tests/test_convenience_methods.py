@@ -441,8 +441,6 @@ def test_group_channel_and_member_helpers_route_through_native_api_proxy():
         ("get_admin_chat", {"chat_id": "chat-1"}, "getAdminChat"),
         ("get_chat_member", {"chat_id": "chat-1", "user_id": "user-1"}, "getChatMember"),
         ("get_admin_permissions", {"chat_id": "chat-1", "user_id": "user-1"}, "getAdminPermissions"),
-        ("get_name", {"chat_id": "chat-1"}, "getName"),
-        ("get_username", {"chat_id": "chat-1"}, "getUsername"),
         ("set_chat_title", {"chat_id": "chat-1", "title": "New title"}, "setChatTitle"),
         ("set_chat_description", {"chat_id": "chat-1", "description": "About"}, "setChatDescription"),
         ("set_chat_photo", {"chat_id": "chat-1", "file_id": "file-1"}, "setChatPhoto"),
@@ -470,6 +468,50 @@ def test_group_channel_and_member_helpers_route_through_native_api_proxy():
     asyncio.run(run())
     assert calls == [(method, params) for _name, params, method in cases]
 
+
+
+def test_get_name_and_username_match_rubka_chat_response_helpers():
+    bot = Webot("test-token")
+    chats = {
+        "user": {"chat_type": "User", "first_name": "Ada", "last_name": "Lovelace", "username": "ada"},
+        "group": {"chat_type": "Group", "title": "Developers", "username": "devs"},
+        "channel": {"chat_type": "Channel", "title": "News"},
+        "unknown": {"chat_type": "Bot"},
+        "empty": {},
+    }
+
+    async def get_chat(chat_id):
+        return {"data": {"chat": chats[chat_id]}}
+
+    bot.get_chat = get_chat
+
+    async def run():
+        assert await bot.get_name("user") == "Ada Lovelace"
+        assert await bot.get_name("group") == "Developers"
+        assert await bot.get_name("channel") == "News"
+        assert await bot.get_name("unknown") == "null"
+        assert await bot.get_name("empty") == "null"
+        assert await bot.get_username("user") == "ada"
+        assert await bot.get_username("group") == "devs"
+        assert await bot.get_username("channel") == "None"
+        assert await bot.get_username("empty") == "None"
+
+    asyncio.run(run())
+
+
+def test_get_name_and_username_validate_chat_id():
+    bot = Webot("test-token")
+
+    async def run():
+        for method in (bot.get_name, bot.get_username):
+            try:
+                await method(" ")
+            except ValueError as exc:
+                assert "chat_id" in str(exc)
+            else:
+                raise AssertionError("blank chat IDs must be rejected")
+
+    asyncio.run(run())
 
 def test_single_and_bulk_ban_member_helpers_use_documented_endpoints():
     bot = Webot("test-token")
