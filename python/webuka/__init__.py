@@ -1480,6 +1480,10 @@ class Webot:
                         await asyncio.wait_for(stop_event.wait(), timeout=idle_delay)
                     except asyncio.TimeoutError:
                         pass
+            if self._polling_lease_lost:
+                raise RuntimeError(
+                    "polling lease was lost; Webot stopped without committing a stale cursor"
+                )
         finally:
             # A shutdown-hook failure must never replace the exception that
             # caused polling to exit. It is still propagated on normal shutdown.
