@@ -200,8 +200,8 @@ def test_sqlite_lease_is_exclusive_and_fencing_token_increases_after_release(tmp
         assert await first.renew_lease("poller", "worker-a", token_a, ttl=10) is True
         assert await second.release_lease("poller", "worker-b", token_a) is False
 
-        # The renewed lease is still live; release it, then acquire a new generation.
-        await first.release_lease("poller", "worker-a", token_a)
+        # Release retains the fencing counter; the next owner receives a new generation.
+        assert await first.release_lease("poller", "worker-a", token_a) is True
         token_b = await second.acquire_lease("poller", "worker-b", ttl=10)
         assert token_b == 2
         assert await first.release_lease("poller", "worker-a", token_a) is False
@@ -268,5 +268,20 @@ def test_sqlite_expired_lease_can_be_acquired_with_new_fencing_token(tmp_path):
         assert await store_a.renew_lease("poller", "owner-a", first, ttl=10) is False
         assert await store_a.release_lease("poller", "owner-a", first) is False
         assert await store_b.release_lease("poller", "owner-b", second) is True
+
+    asyncio.run(run())
+
+
+def test_sqlite_lease_same_owner_reacquire_after_expiry_gets_new_fencing_token(tmp_path):
+    store = SQLiteStateStore(str(tmp_path / "same-owner-expiry.sqlite3"))
+
+    async def run():
+        first = await store.acquire_lease("poller", "worker-a", ttl=0.02)
+        assert first == 1
+        await asyncio.sleep(0.04)
+        second = await store.acquire_lease("poller", "worker-a", ttl=10)
+        assert second == 2
+        assert await store.release_lease("poller", "worker-a", first) is False
+        assert await store.release_lease("poller", "worker-a", second) is True
 
     asyncio.run(run())
