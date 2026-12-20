@@ -250,3 +250,71 @@ def test_router_callback_does_not_match_top_level_button_id_without_aux_data():
     }))
 
     assert seen == []
+
+
+
+def test_nested_router_dispatch_preserves_parent_child_and_sibling_order():
+    bot = Webot("test-token")
+    root = Router(name="root")
+    left = Router(name="left")
+    right = Router(name="right")
+    seen = []
+
+    @root.message()
+    async def root_handler(instance, message):
+        seen.append("root")
+
+    @left.message()
+    async def left_handler(instance, message):
+        seen.append("left")
+
+    @right.message()
+    async def right_handler(instance, message):
+        seen.append("right")
+
+    root.include_router(left)
+    root.include_router(right)
+
+    count = asyncio.run(root.dispatch(bot, {
+        "type": "NewMessage",
+        "chat_id": "chat",
+        "new_message": {"message_id": "m1", "sender_id": "u1", "text": "hello"},
+    }))
+
+    assert seen == ["root", "left", "right"]
+    assert count == 3
+
+
+def test_router_awaits_async_filters_and_short_circuits_false_results():
+    bot = Webot("test-token")
+    router = Router()
+    seen = []
+    filter_calls = []
+
+    async def reject(message):
+        await asyncio.sleep(0)
+        filter_calls.append("reject")
+        return False
+
+    async def accept(message):
+        await asyncio.sleep(0)
+        filter_calls.append("accept")
+        return True
+
+    @router.message(reject, accept)
+    async def should_not_run(instance, message):
+        seen.append("rejected")
+
+    @router.message(accept)
+    async def should_run(instance, message):
+        seen.append("accepted")
+
+    count = asyncio.run(router.dispatch(bot, {
+        "type": "NewMessage",
+        "chat_id": "chat",
+        "new_message": {"message_id": "m2", "sender_id": "u2", "text": "hello"},
+    }))
+
+    assert filter_calls == ["reject", "accept"]
+    assert seen == ["accepted"]
+    assert count == 1
