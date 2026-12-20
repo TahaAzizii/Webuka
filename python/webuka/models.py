@@ -1367,6 +1367,25 @@ class Update:
     def from_payload(cls, bot: Any, value: Any) -> Update:
         if not isinstance(value, dict):
             raise ProtocolError("update payload must be an object")
+        if "update" in value:
+            nested_update = value["update"]
+            if not isinstance(nested_update, dict):
+                raise ProtocolError("update envelope must contain an update object")
+            envelope = {key: item for key, item in value.items() if key != "update"}
+            value = {**envelope, **nested_update}
+        elif "inline_message" in value and "type" not in value:
+            inline_payload = value["inline_message"]
+            if not isinstance(inline_payload, dict):
+                raise ProtocolError("inline message envelope must contain an object")
+            envelope = {
+                key: item for key, item in value.items()
+                if key not in {"inline_message", "type"}
+            }
+            value = {
+                **envelope,
+                "type": "ReceiveQuery",
+                "inline_message": inline_payload,
+            }
         update_type = value.get("type")
         if not isinstance(update_type, str) or not update_type.strip():
             raise ProtocolError("update type must be a non-empty string")
