@@ -43,7 +43,7 @@ def test_message_history_is_bounded_and_keeps_newest_records():
     bot = Webot("test-token")
 
     async def run():
-        bot._message_history_limit = 2
+        bot.start_save_message(max_messages=2)
         await bot.save_message(make_message(bot, "chat-1", "m-1"))
         await bot.save_message(make_message(bot, "chat-1", "m-2"))
         await bot.save_message(make_message(bot, "chat-2", "m-3"))
