@@ -1749,8 +1749,11 @@ class Webot:
 
 from .sync import Bot, SyncInlineMessage, SyncScheduledTask
 
+# Rubka-compatible async client name; Bot remains the blocking facade.
+Robot = Webot
+
 __all__ = [
-    "APIError", "Bot", "SyncInlineMessage", "SyncScheduledTask", "ChatKeypadBuilder", "create_simple_keyboard", "CapacityError", "HTTPError", "NativeClient",
+    "APIError", "Bot", "Robot", "SyncInlineMessage", "SyncScheduledTask", "ChatKeypadBuilder", "create_simple_keyboard", "CapacityError", "HTTPError", "NativeClient",
     "ProtocolError", "ResponseLimitError", "TransportError", "TransferError", "TransferLimitError",
     "HTML", "Markdown", "InlineBuilder", "InlineMessage", "JoinResult", "Message", "AuxDataInfo", "ContactInfo", "FileInfo", "ForwardedFromInfo", "LiveLocationInfo", "LocationInfo", "PollInfo", "PollStatusInfo", "StickerInfo", "Update", "Webot", "WebukaError", "Router", "MiddlewareManager", "MiddlewarePriority", "MiddlewareExecutionError", "Conversation", "ConversationManager", "WebhookApp", "PluginManager", "MemoryStateStore", "SQLiteStateStore", "StateCapacityError", "__version__", "filters", "version",
 ]
