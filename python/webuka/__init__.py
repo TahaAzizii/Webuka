@@ -584,11 +584,32 @@ class Webot:
     async def get_admin_permissions(self, **params: Any) -> dict[str, Any]:
         return await self.api.get_admin_permissions(**params)
 
-    async def get_name(self, **params: Any) -> dict[str, Any]:
-        return await self.api.get_name(**params)
+    async def get_name(self, chat_id: str) -> str:
+        """Return a chat's display name, matching Rubka's convenience helper."""
+        if not isinstance(chat_id, str) or not chat_id.strip():
+            raise ValueError("chat_id must be a non-empty string")
+        response = await self.get_chat(chat_id)
+        chat = response.get("data", {}).get("chat", {})
+        if not isinstance(chat, dict):
+            return "null"
+        chat_type = str(chat.get("chat_type", "")).lower()
+        if chat_type == "user":
+            first_name = chat.get("first_name") or ""
+            last_name = chat.get("last_name") or ""
+            return f"{first_name} {last_name}".strip() or "null"
+        if chat_type in {"group", "channel"}:
+            return chat.get("title") or "null"
+        return "null"
 
-    async def get_username(self, **params: Any) -> dict[str, Any]:
-        return await self.api.get_username(**params)
+    async def get_username(self, chat_id: str) -> str:
+        """Return a chat username, or the legacy 'None' fallback."""
+        if not isinstance(chat_id, str) or not chat_id.strip():
+            raise ValueError("chat_id must be a non-empty string")
+        response = await self.get_chat(chat_id)
+        chat = response.get("data", {}).get("chat", {})
+        if not isinstance(chat, dict):
+            return "None"
+        return chat.get("username") or "None"
 
     async def set_chat_title(self, **params: Any) -> dict[str, Any]:
         return await self.api.set_chat_title(**params)
