@@ -5,6 +5,7 @@ import inspect
 from typing import Any, Callable
 
 from .models import InlineMessage, Message
+from .errors import ProtocolError
 from ._native import NativeHandlerTable
 from .validation import normalize_commands, normalize_event_types, optional_nonempty_string
 
@@ -98,7 +99,9 @@ class Router:
         elif update_type == "UpdatedMessage":
             kind, context = "edited_message", Message(bot, update)
         elif update_type == "ReceiveQuery":
-            kind, context = "callback", InlineMessage(bot, update.get("inline_message") or {})
+            if "inline_message" not in update or not isinstance(update["inline_message"], dict):
+                raise ProtocolError("ReceiveQuery update must contain an inline_message object")
+            kind, context = "callback", InlineMessage(bot, update["inline_message"])
         else:
             kind, context = "event", update
 
