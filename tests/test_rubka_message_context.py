@@ -188,3 +188,53 @@ def test_typed_update_requires_payload_matching_its_exact_message_type():
             "type": "UpdatedMessage",
             "new_message": {"message_id": "not-an-edit"},
         })
+
+
+
+def test_typed_update_exposes_common_context_fields_for_generic_events():
+    from webuka import Update
+
+    typed = Update.from_payload(Webot("test-token"), {
+        "type": "ChatMemberUpdated",
+        "chat_id": "group-1",
+        "chat_type": "Group",
+        "sender_id": "user-1",
+        "sender_type": "User",
+        "message_id": "event-message-1",
+        "text": "member joined",
+        "time": "1700000000",
+        "event_data": {"member": {"user_id": "user-1"}},
+    })
+
+    assert typed.is_event
+    assert typed.context["event_data"]["member"]["user_id"] == "user-1"
+    assert typed.chat_id == "group-1"
+    assert typed.sender_id == "user-1"
+    assert typed.message_id == "event-message-1"
+    assert typed.chat_type == "Group"
+    assert typed.sender_type == "User"
+    assert typed.text == "member joined"
+    assert typed.time == "1700000000"
+    assert typed.event_data["member"]["user_id"] == "user-1"
+
+
+def test_typed_update_context_uses_normalized_nested_message_for_common_fields():
+    from webuka import Update
+
+    typed = Update.from_payload(Webot("test-token"), {
+        "type": "NewMessage",
+        "chat_id": "outer-chat",
+        "sender_id": "outer-user",
+        "text": "outer text",
+        "new_message": {
+            "chat_id": "nested-chat",
+            "sender_id": "nested-user",
+            "message_id": "nested-message",
+            "text": "nested text",
+        },
+    })
+
+    assert typed.chat_id == "nested-chat"
+    assert typed.sender_id == "nested-user"
+    assert typed.message_id == "nested-message"
+    assert typed.text == "nested text"
