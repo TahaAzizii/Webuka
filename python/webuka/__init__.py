@@ -396,10 +396,15 @@ class Webot:
     async def add_member_chat(self, **params: Any) -> dict[str, Any]:
         return await self.api.add_member_chat(**params)
 
-    async def ban_members_chat(
-        self, chat_id: str, user_ids: list[str]
+    async def _run_bounded_member_actions(
+        self,
+        action: Any,
+        chat_id: str,
+        user_ids: list[str],
     ) -> list[dict[str, Any]]:
-        """Ban multiple users through the documented single-member endpoint."""
+        """Run member actions in bounded batches while preserving input order."""
+        if not isinstance(chat_id, str) or not chat_id.strip():
+            raise ValueError("chat_id must be a non-empty string")
         if not isinstance(user_ids, list):
             raise TypeError("user_ids must be a list of user ID strings")
         if any(
@@ -407,23 +412,32 @@ class Webot:
             for user_id in user_ids
         ):
             raise ValueError("user_ids must contain only non-empty strings")
-        return await asyncio.gather(
-            *(self.ban_chat_member(chat_id, user_id) for user_id in user_ids)
+
+        results: list[dict[str, Any]] = []
+        batch_size = self.max_concurrent_requests
+        for start in range(0, len(user_ids), batch_size):
+            batch = user_ids[start : start + batch_size]
+            results.extend(
+                await asyncio.gather(
+                    *(action(chat_id, user_id) for user_id in batch)
+                )
+            )
+        return results
+
+    async def ban_members_chat(
+        self, chat_id: str, user_ids: list[str]
+    ) -> list[dict[str, Any]]:
+        """Ban users through bounded calls to the single-member endpoint."""
+        return await self._run_bounded_member_actions(
+            self.ban_chat_member, chat_id, user_ids
         )
 
     async def unban_chat_members(
         self, chat_id: str, user_ids: list[str]
     ) -> list[dict[str, Any]]:
-        """Unban multiple users through the documented single-member endpoint."""
-        if not isinstance(user_ids, list):
-            raise TypeError("user_ids must be a list of user ID strings")
-        if any(
-            not isinstance(user_id, str) or not user_id.strip()
-            for user_id in user_ids
-        ):
-            raise ValueError("user_ids must contain only non-empty strings")
-        return await asyncio.gather(
-            *(self.unban_chat_member(chat_id, user_id) for user_id in user_ids)
+        """Unban users through bounded calls to the single-member endpoint."""
+        return await self._run_bounded_member_actions(
+            self.unban_chat_member, chat_id, user_ids
         )
 
     async def restrict_chat_member(self, **params: Any) -> dict[str, Any]:
