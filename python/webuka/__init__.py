@@ -396,13 +396,33 @@ class Webot:
     async def add_member_chat(self, **params: Any) -> dict[str, Any]:
         return await self.api.add_member_chat(**params)
 
-    async def ban_members_chat(self, **params: Any) -> dict[str, Any]:
-        """Compatibility alias for the documented banChatMember endpoint."""
-        return await self.ban_chat_member(**params)
+    async def ban_members_chat(
+        self, chat_id: str, user_ids: list[str]
+    ) -> list[dict[str, Any]]:
+        """Ban multiple users through the documented single-member endpoint."""
+        if not isinstance(user_ids, list):
+            raise TypeError("user_ids must be a list of user ID strings")
+        if any(not isinstance(user_id, str) or not user_id.strip() for user_id in user_ids):
+            raise ValueError("user_ids must contain only non-empty strings")
+        return list(
+            await asyncio.gather(
+                *(self.ban_chat_member(chat_id, user_id) for user_id in user_ids)
+            )
+        )
 
-    async def unban_chat_members(self, **params: Any) -> dict[str, Any]:
-        """Compatibility alias for the documented unbanChatMember endpoint."""
-        return await self.unban_chat_member(**params)
+    async def unban_chat_members(
+        self, chat_id: str, user_ids: list[str]
+    ) -> list[dict[str, Any]]:
+        """Unban multiple users through the documented single-member endpoint."""
+        if not isinstance(user_ids, list):
+            raise TypeError("user_ids must be a list of user ID strings")
+        if any(not isinstance(user_id, str) or not user_id.strip() for user_id in user_ids):
+            raise ValueError("user_ids must contain only non-empty strings")
+        return list(
+            await asyncio.gather(
+                *(self.unban_chat_member(chat_id, user_id) for user_id in user_ids)
+            )
+        )
 
     async def restrict_chat_member(self, **params: Any) -> dict[str, Any]:
         return await self.api.restrict_chat_member(**params)
