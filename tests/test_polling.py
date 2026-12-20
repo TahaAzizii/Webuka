@@ -1107,3 +1107,35 @@ def test_failed_offset_restore_preserves_existing_in_memory_cursor():
         assert bot._offset_id == "last-known-good"
 
     asyncio.run(run())
+
+
+
+def test_webots_sharing_state_store_keep_distinct_polling_offsets_isolated(tmp_path):
+    database = str(tmp_path / "shared-webuka-state.sqlite3")
+
+    async def run():
+        first = Webot(
+            "test-token", state_db=database, persist_offset=True,
+            offset_key="worker-alpha",
+        )
+        second = Webot(
+            "test-token", state_db=database, persist_offset=True,
+            offset_key="worker-beta",
+        )
+
+        await first.save_offset_id("alpha-cursor")
+        await second.save_offset_id("beta-cursor")
+
+        restarted_first = Webot(
+            "test-token", state_db=database, persist_offset=True,
+            offset_key="worker-alpha",
+        )
+        restarted_second = Webot(
+            "test-token", state_db=database, persist_offset=True,
+            offset_key="worker-beta",
+        )
+
+        assert await restarted_first.load_offset_id() == "alpha-cursor"
+        assert await restarted_second.load_offset_id() == "beta-cursor"
+
+    asyncio.run(run())
