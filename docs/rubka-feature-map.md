@@ -21,6 +21,7 @@ This file is a roadmap; the detailed branch status is maintained in [compatibili
 - [x] Decorator-based message, callback, typed universal-update, legacy event and lifecycle handlers, including prefix-filtered inline queries
 - [x] Runtime state, uptime and statistics
 - [x] Nested Router, middleware and explicit plugin lifecycle
+- [x] Rubka-compatible `@bot.middleware()` decorator syntax, with Webuka's ordered before/after/error phases
 - [x] Async and Sync delayed message scheduling
 - [x] One reusable background event loop for blocking Sync API/state calls
 - [ ] Complete Sync conversation API and lifecycle resource close
