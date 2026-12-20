@@ -1119,6 +1119,33 @@ class Webot:
             return function
         return decorator
 
+    def on_inline_query_prefix(
+        self, prefix: str, button_id: str | None = None
+    ):
+        """Register an inline-query handler only when its text starts with prefix.
+
+        For Rubka compatibility, a leading slash is added when omitted.
+        """
+        prefix = _optional_nonempty_string(prefix, "prefix")
+        if not prefix.startswith("/"):
+            prefix = "/" + prefix
+        button_id = _optional_nonempty_string(button_id, "button_id")
+
+        def decorator(function):
+            async def prefix_handler(bot, message):
+                query_text = message.raw_data.get("text")
+                if isinstance(query_text, str) and query_text.startswith(prefix):
+                    return await bot._invoke(function, bot, message)
+                return None
+
+            self._inline_query_handlers.append({
+                "function": prefix_handler,
+                "button_id": button_id,
+            })
+            return function
+
+        return decorator
+
     def on_event(self, event_type: Any = None):
         """Register a handler for non-message update events."""
         allowed = _normalize_event_types(event_type)
