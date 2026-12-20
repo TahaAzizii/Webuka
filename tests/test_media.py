@@ -466,13 +466,13 @@ def test_send_gif_uses_rubika_file_media_and_gif_extension():
     bot.send_media = fake_send_media
 
     async def run():
-        await bot.send_gif("chat-1", r"media\\animation.mp4")
+        await bot.send_gif("chat-1", r"media\animation.mp4")
         await bot.send_gif("chat-2", "animation", file_name="custom-name")
         await bot.send_gif("chat-3", file_id="stored-gif")
 
     asyncio.run(run())
     assert calls == [
-        ("chat-1", r"media\\animation.mp4", {"media_type": "File", "file_name": "animation.gif"}),
+        ("chat-1", r"media\animation.mp4", {"media_type": "File", "file_name": "animation.gif"}),
         ("chat-2", "animation", {"file_name": "custom-name.gif", "media_type": "File"}),
         ("chat-3", None, {"file_id": "stored-gif", "file_name": "gif.gif", "media_type": "File"}),
     ]
