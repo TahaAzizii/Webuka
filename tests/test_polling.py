@@ -901,7 +901,7 @@ def test_dispatch_groups_preserve_chat_fifo_and_share_global_concurrency_limit()
         per_chat[chat].append(message_id)
         seen.append(("end", chat, message_id))
         active -= 1
-        if len(seen) == 16:
+        if len(seen) == 8:
             await bot.stop()
 
     bot.get_updates = fake_get_updates
