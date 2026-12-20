@@ -2101,7 +2101,7 @@ mod redirect_policy_tests {
             "application/pdf"
         );
         assert_eq!(
-            infer_upload_content_type(Path::new("unknown.bin"), b"\\x89PNG\\r\\n\\x1a\\n"),
+            infer_upload_content_type(Path::new("unknown.bin"), b"\x89PNG\r\n\x1a\n"),
             "image/png"
         );
         assert_eq!(
