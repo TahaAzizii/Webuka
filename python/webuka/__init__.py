@@ -422,6 +422,32 @@ class Webot:
     async def get_chat_type(self, **params: Any) -> dict[str, Any]:
         return await self.api.get_chat_type(**params)
 
+    async def get_all_member(
+        self,
+        channel_guid: str,
+        search_text: str | None = None,
+        start_id: str | None = None,
+        just_get_guids: bool = False,
+    ) -> dict[str, Any]:
+        """Return channel members using Rubka's getChatAllMembers API."""
+        if not isinstance(channel_guid, str) or not channel_guid.strip():
+            raise ValueError("channel_guid must be a non-empty string")
+        if search_text is not None and not isinstance(search_text, str):
+            raise TypeError("search_text must be a string or None")
+        if start_id is not None and not isinstance(start_id, str):
+            raise TypeError("start_id must be a string or None")
+        if not isinstance(just_get_guids, bool):
+            raise TypeError("just_get_guids must be a boolean")
+        params: dict[str, Any] = {
+            "objectGuid": channel_guid,
+            "justGetGuids": just_get_guids,
+        }
+        if search_text is not None:
+            params["searchText"] = search_text
+        if start_id is not None:
+            params["startId"] = start_id
+        return await self.api_call("getChatAllMembers", **params)
+
     async def get_chat_members(self, **params: Any) -> dict[str, Any]:
         return await self.api.get_chat_members(**params)
 
