@@ -235,7 +235,7 @@ class Message:
 
     @property
     def has_link(self) -> bool:
-        return "Link" in self.meta_types or bool(re.search(r"(?:https?://|www\\.)\\S+", self.text, re.IGNORECASE))
+        return "Link" in self.meta_types or bool(re.search(r"(?:https?://|www\.)\S+", self.text, re.IGNORECASE))
 
     @property
     def is_link(self) -> bool:
@@ -243,15 +243,15 @@ class Message:
 
     @property
     def is_hashtag(self) -> bool:
-        return bool(re.search(r"#\\w+", self.text))
+        return bool(re.search(r"#\w+", self.text))
 
     @property
     def is_number(self) -> bool:
-        return bool(re.search(r"\\d+", self.text))
+        return bool(re.search(r"\d+", self.text))
 
     @property
     def is_username(self) -> bool:
-        return bool(re.search(r"@\\w+", self.text))
+        return bool(re.search(r"@\w+", self.text))
 
     @property
     def is_id(self) -> bool:
