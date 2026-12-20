@@ -377,3 +377,37 @@ def test_inline_query_prefix_accepts_explicit_slash_and_ignores_non_string_text(
 
     asyncio.run(run())
     assert seen == ["/search cats"]
+
+
+def test_all_rubka_callback_decorator_aliases_register_and_dispatch():
+    bot = Webot("test-token")
+    seen = []
+
+    aliases = (
+        bot.on_callback,
+        bot.on_callback_query,
+        bot.callback_query_handler,
+        bot.callback_query,
+    )
+    for index, decorator in enumerate(aliases):
+        @decorator(f"action-{index}")
+        async def handler(instance, message, index=index):
+            seen.append((index, message.button_id))
+
+    async def dispatch():
+        for index in range(len(aliases)):
+            await bot._dispatch_update({
+                "type": "ReceiveQuery",
+                "inline_message": {
+                    "chat_id": "chat-1",
+                    "aux_data": {"button_id": f"action-{index}"},
+                },
+            })
+
+    asyncio.run(dispatch())
+    assert seen == [
+        (0, "action-0"),
+        (1, "action-1"),
+        (2, "action-2"),
+        (3, "action-3"),
+    ]
