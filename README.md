@@ -140,6 +140,19 @@ async def help_callback(bot, message):
     await message.reply("This is the help section.")
 ```
 
+
+## Inline interaction replies
+
+`InlineMessage` supports the same practical reply families as `Message`, including polls, file-ID reuse, image/video/document/music/voice/GIF/sticker replies, location/contact replies, and chat or inline keypads. Every helper automatically targets the originating chat and, when available, sets `reply_to_message_id`; an explicitly supplied reply target takes precedence.
+
+```python
+@bot.on_inline_query()
+async def inline_handler(bot, message):
+    await message.reply_poll("Choose", ["A", "B"])
+    await message.reply_music(file_id="EXISTING_FILE_ID", text="Track")
+    await message.reply_keypad("Choose an action", chat_keypad)
+```
+
 ## Composable filters
 
 ```python
