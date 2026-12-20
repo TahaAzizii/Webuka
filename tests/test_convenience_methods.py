@@ -422,3 +422,50 @@ def test_handler_registration_rejects_invalid_command_event_and_button_metadata(
             pass
         else:
             raise AssertionError("invalid handler metadata must be rejected")
+
+
+def test_group_channel_and_member_helpers_route_through_native_api_proxy():
+    bot = Webot("test-token")
+    calls = []
+
+    async def api_call(method, **params):
+        calls.append((method, params))
+        return {"method": method}
+
+    bot.api_call = api_call
+    cases = [
+        ("get_chat_type", {"chat_id": "chat-1"}, "getChatType"),
+        ("get_chat_members", {"chat_id": "chat-1", "start_id": "member-1"}, "getChatMembers"),
+        ("get_chat_member_count", {"chat_id": "chat-1"}, "getChatMemberCount"),
+        ("get_chat_admins", {"chat_id": "chat-1"}, "getChatAdmins"),
+        ("get_admin_chat", {"chat_id": "chat-1"}, "getAdminChat"),
+        ("get_chat_member", {"chat_id": "chat-1", "user_id": "user-1"}, "getChatMember"),
+        ("get_admin_permissions", {"chat_id": "chat-1", "user_id": "user-1"}, "getAdminPermissions"),
+        ("get_name", {"chat_id": "chat-1"}, "getName"),
+        ("get_username", {"chat_id": "chat-1"}, "getUsername"),
+        ("set_chat_title", {"chat_id": "chat-1", "title": "New title"}, "setChatTitle"),
+        ("set_chat_description", {"chat_id": "chat-1", "description": "About"}, "setChatDescription"),
+        ("set_chat_photo", {"chat_id": "chat-1", "file_id": "file-1"}, "setChatPhoto"),
+        ("remove_chat_photo", {"chat_id": "chat-1"}, "removeChatPhoto"),
+        ("add_member_chat", {"chat_id": "chat-1", "user_id": "user-1"}, "addMemberChat"),
+        ("ban_members_chat", {"chat_id": "chat-1", "user_id": "user-1"}, "banMembersChat"),
+        ("unban_chat_members", {"chat_id": "chat-1", "user_id": "user-1"}, "unbanChatMembers"),
+        ("restrict_chat_member", {"chat_id": "chat-1", "user_id": "user-1"}, "restrictChatMember"),
+        ("promote_chat_member", {"chat_id": "chat-1", "user_id": "user-1"}, "promoteChatMember"),
+        ("demote_chat_member", {"chat_id": "chat-1", "user_id": "user-1"}, "demoteChatMember"),
+        ("pin_chat_message", {"chat_id": "chat-1", "message_id": "message-1"}, "pinChatMessage"),
+        ("unpin_chat_message", {"chat_id": "chat-1", "message_id": "message-1"}, "unpinChatMessage"),
+        ("export_chat_invite_link", {"chat_id": "chat-1"}, "exportChatInviteLink"),
+        ("revoke_chat_invite_link", {"chat_id": "chat-1", "link": "https://example.test/invite"}, "revokeChatInviteLink"),
+        ("create_group", {"title": "Group"}, "createGroup"),
+        ("create_channel", {"title": "Channel"}, "createChannel"),
+        ("leave_chat", {"chat_id": "chat-1"}, "leaveChat"),
+    ]
+
+    async def run():
+        for name, params, _expected_method in cases:
+            result = await getattr(bot, name)(**params)
+            assert result == {"method": _expected_method}
+
+    asyncio.run(run())
+    assert calls == [(method, params) for _name, params, method in cases]
