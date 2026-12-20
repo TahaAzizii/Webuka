@@ -1374,10 +1374,36 @@ class Webot:
             self._polling_lease_lost = False
             if self.polling_lease_ttl is not None:
                 self._polling_lease_owner = uuid.uuid4().hex
-                self._polling_lease_token = await self.state.acquire_lease(
-                    self.offset_key, self._polling_lease_owner,
-                    namespace="webuka.polling", ttl=self.polling_lease_ttl,
+                acquire_task = asyncio.create_task(
+                    self.state.acquire_lease(
+                        self.offset_key, self._polling_lease_owner,
+                        namespace="webuka.polling", ttl=self.polling_lease_ttl,
+                    )
                 )
+                try:
+                    self._polling_lease_token = await asyncio.shield(acquire_task)
+                except asyncio.CancelledError:
+                    # shield() keeps the storage transaction alive. If it wins
+                    # the race with cancellation, release its token before
+                    # propagating cancellation so startup cannot orphan a lease.
+                    try:
+                        acquired_token = await acquire_task
+                    except BaseException:
+                        acquired_token = None
+                    if acquired_token is not None:
+                        cleanup_task = asyncio.create_task(
+                            self.state.release_lease(
+                                self.offset_key, self._polling_lease_owner,
+                                acquired_token, namespace="webuka.polling",
+                            )
+                        )
+                        try:
+                            await asyncio.shield(cleanup_task)
+                        except asyncio.CancelledError:
+                            await cleanup_task
+                            raise
+                    self._polling_lease_owner = None
+                    raise
                 if self._polling_lease_token is None:
                     raise RuntimeError(
                         f"another Webot currently owns polling key {self.offset_key!r}"
