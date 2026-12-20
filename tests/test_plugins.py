@@ -292,3 +292,59 @@ def test_startup_failure_shuts_down_active_plugins_without_masking_error():
         assert bot._stop_event is None
 
     asyncio.run(run())
+
+
+def test_plugin_shutdown_cannot_load_an_uninitialized_plugin():
+    bot = Webot("test-token")
+    calls = []
+    rejected = []
+
+    class LatePlugin:
+        name = "late-plugin"
+
+        async def setup(self, instance):
+            calls.append("late-setup")
+
+    class ShuttingDownPlugin:
+        name = "shutting-down-plugin"
+
+        async def setup(self, instance):
+            calls.append("main-setup")
+
+        async def shutdown(self, instance):
+            try:
+                await instance.load_plugin(LatePlugin())
+            except RuntimeError as error:
+                assert "shutting down" in str(error)
+                rejected.append(True)
+
+    async def fake_get_updates(**kwargs):
+        return {
+            "data": {
+                "updates": [{
+                    "type": "NewMessage",
+                    "chat_id": "chat",
+                    "new_message": {
+                        "message_id": "message",
+                        "sender_id": "user",
+                        "text": "/stop",
+                    },
+                }]
+            }
+        }
+
+    bot.get_updates = fake_get_updates
+
+    @bot.on_message(commands=["stop"])
+    async def stop_handler(instance, message):
+        await instance.stop()
+
+    async def run():
+        await bot.load_plugin(ShuttingDownPlugin())
+        await bot.start()
+        assert calls == ["main-setup"]
+        assert rejected == [True]
+        assert bot.get_plugins() == ["shutting-down-plugin"]
+        assert not bot.plugins.is_active("shutting-down-plugin")
+
+    asyncio.run(run())
