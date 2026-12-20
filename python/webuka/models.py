@@ -955,9 +955,6 @@ class InlineMessage:
     ) -> dict[str, Any]:
         return await self._reply_with("send_poll", question, options, **params)
 
-    async def reply_file(self, file_id: str, **params: Any) -> dict[str, Any]:
-        return await self._reply_with("send_file", file_id, **params)
-
     async def reply_image(
         self, path: str | None = None, **params: Any
     ) -> dict[str, Any]:
