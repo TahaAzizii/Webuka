@@ -184,3 +184,89 @@ def test_memory_store_clear_namespace_and_global_clear():
         assert store.remaining_capacity == 5
 
     asyncio.run(run())
+
+
+def test_sqlite_lease_is_exclusive_and_fencing_token_increases_after_release(tmp_path):
+    path = str(tmp_path / "leases.sqlite3")
+    first = SQLiteStateStore(path)
+    second = SQLiteStateStore(path)
+
+    async def run():
+        token_a = await first.acquire_lease("poller", "worker-a", ttl=0.05)
+        assert token_a == 1
+        assert await second.acquire_lease("poller", "worker-b", ttl=10) is None
+
+        assert await second.renew_lease("poller", "worker-b", token_a, ttl=10) is False
+        assert await first.renew_lease("poller", "worker-a", token_a, ttl=10) is True
+        assert await second.release_lease("poller", "worker-b", token_a) is False
+
+        # The renewed lease is still live; release it, then acquire a new generation.
+        await first.release_lease("poller", "worker-a", token_a)
+        token_b = await second.acquire_lease("poller", "worker-b", ttl=10)
+        assert token_b == 2
+        assert await first.release_lease("poller", "worker-a", token_a) is False
+        assert await second.release_lease("poller", "worker-b", token_b) is True
+
+    asyncio.run(run())
+
+
+def test_sqlite_lease_acquisition_is_atomic_across_store_instances(tmp_path):
+    path = str(tmp_path / "atomic-leases.sqlite3")
+    stores = [SQLiteStateStore(path) for _ in range(8)]
+
+    async def run():
+        results = await asyncio.gather(*(
+            store.acquire_lease("same-poller", f"owner-{index}", ttl=30)
+            for index, store in enumerate(stores)
+        ))
+        acquired = [token for token in results if token is not None]
+        assert len(acquired) == 1
+        assert acquired[0] == 1
+
+    asyncio.run(run())
+
+
+def test_sqlite_lease_rejects_invalid_owner_ttl_and_fencing_tokens(tmp_path):
+    store = SQLiteStateStore(str(tmp_path / "invalid-leases.sqlite3"))
+
+    async def run():
+        for owner in ("", None, 1):
+            try:
+                await store.acquire_lease("poller", owner)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("invalid lease owner accepted")
+        for ttl in (True, 0, -1, float("inf")):
+            try:
+                await store.acquire_lease("poller", "worker", ttl=ttl)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("invalid lease ttl accepted")
+        for token in (True, 0, -1, "1"):
+            try:
+                await store.renew_lease("poller", "worker", token)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("invalid fencing token accepted")
+
+    asyncio.run(run())
+
+
+def test_sqlite_expired_lease_can_be_acquired_with_new_fencing_token(tmp_path):
+    store_a = SQLiteStateStore(str(tmp_path / "expired-lease.sqlite3"))
+    store_b = SQLiteStateStore(str(tmp_path / "expired-lease.sqlite3"))
+
+    async def run():
+        first = await store_a.acquire_lease("poller", "owner-a", ttl=0.02)
+        assert first == 1
+        await asyncio.sleep(0.04)
+        second = await store_b.acquire_lease("poller", "owner-b", ttl=10)
+        assert second == 2
+        assert await store_a.renew_lease("poller", "owner-a", first, ttl=10) is False
+        assert await store_a.release_lease("poller", "owner-a", first) is False
+        assert await store_b.release_lease("poller", "owner-b", second) is True
+
+    asyncio.run(run())
