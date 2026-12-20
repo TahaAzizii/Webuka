@@ -1016,3 +1016,60 @@ def test_persist_offset_saves_candidate_before_exposing_new_cursor():
         assert responses == 1
 
     asyncio.run(run())
+
+
+def test_load_offset_rejects_corrupted_persisted_cursor_values():
+    invalid_values = [0, 123, True, False, "", "   ", [], {}]
+
+    class CorruptState:
+        def __init__(self, value):
+            self.value = value
+
+        async def get(self, key, *, namespace, default=None):
+            return self.value
+
+        async def set(self, key, value, *, namespace):
+            raise AssertionError("loading must not write state")
+
+        async def delete(self, key, *, namespace):
+            return False
+
+        async def clear(self, *, namespace=None):
+            return None
+
+        async def ttl(self, key, *, namespace):
+            return None
+
+    async def run():
+        for value in invalid_values:
+            bot = Webot("test-token", persist_offset=True, state_store=CorruptState(value))
+
+            async def unexpected_poll(**kwargs):
+                raise AssertionError("polling must not start with a corrupt cursor")
+
+            bot.get_updates = unexpected_poll
+            try:
+                await bot.start()
+            except ValueError as exc:
+                assert "stored polling offset" in str(exc)
+            else:
+                raise AssertionError(f"invalid stored offset accepted: {value!r}")
+            assert bot._offset_id is None
+            assert not bot.is_running
+
+    asyncio.run(run())
+
+
+def test_polling_offset_survives_webot_restart_with_sqlite_state(tmp_path):
+    database = str(tmp_path / "webuka-state.sqlite3")
+
+    async def run():
+        first = Webot("test-token", state_db=database, persist_offset=True)
+        assert await first.save_offset_id("cursor-after-batch") is True
+        assert first._offset_id is None
+
+        restarted = Webot("test-token", state_db=database, persist_offset=True)
+        assert await restarted.load_offset_id() == "cursor-after-batch"
+        assert restarted._offset_id == "cursor-after-batch"
+
+    asyncio.run(run())

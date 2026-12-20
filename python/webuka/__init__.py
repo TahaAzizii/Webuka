@@ -804,7 +804,15 @@ class Webot:
         saved = await self.state.get(
             self.offset_key, namespace="webuka.runtime", default=None
         )
-        self._offset_id = None if saved is None else str(saved)
+        if saved is not None and (
+            not isinstance(saved, str) or not saved.strip()
+        ):
+            raise ValueError(
+                "stored polling offset must be a non-empty string or None"
+            )
+        # Do not coerce corrupted values (for example integers) into cursors:
+        # a fabricated string could silently skip or replay server updates.
+        self._offset_id = saved
         return self._offset_id
 
     async def wait_until_ready(self, timeout: float | None = None) -> None:
