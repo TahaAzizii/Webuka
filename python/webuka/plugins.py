@@ -6,7 +6,7 @@ from typing import Any
 
 
 class PluginManager:
-    __slots__ = ("bot", "_plugins", "_active", "_starting", "_stopping")
+    __slots__ = ("bot", "_plugins", "_active", "_starting", "_stopping", "_shutting_down")
 
     def __init__(self, bot: Any) -> None:
         self.bot = bot

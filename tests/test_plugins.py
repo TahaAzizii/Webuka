@@ -499,3 +499,48 @@ def test_setup_and_unload_are_rejected_during_global_plugin_shutdown():
         assert not bot.plugins.is_active(plugin.name)
 
     asyncio.run(run())
+
+
+def test_shutdown_all_propagates_cancellation_after_cleaning_remaining_plugins():
+    bot = Webot("test-token")
+    calls = []
+
+    class Plugin:
+        def __init__(self, name, block=False):
+            self.name = name
+            self.block = block
+            self.started = asyncio.Event()
+            self.release = asyncio.Event()
+
+        async def setup(self, instance):
+            pass
+
+        async def shutdown(self, instance):
+            calls.append(self.name)
+            if self.block:
+                self.started.set()
+                await self.release.wait()
+
+    async def run():
+        first = Plugin("first")
+        second = Plugin("second", block=True)
+        await bot.load_plugin(first)
+        await bot.load_plugin(second)
+        await bot.plugins.setup_all()
+
+        shutdown_task = asyncio.create_task(bot.plugins.shutdown_all())
+        await second.started.wait()
+        shutdown_task.cancel()
+        try:
+            await shutdown_task
+        except asyncio.CancelledError:
+            pass
+        else:
+            raise AssertionError("shutdown_all must propagate cancellation")
+
+        assert calls == ["second", "first"]
+        assert not bot.plugins.is_active("first")
+        assert not bot.plugins.is_active("second")
+        assert not bot.plugins._shutting_down
+
+    asyncio.run(run())
