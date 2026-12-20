@@ -166,6 +166,7 @@ class Webot:
         self._started_at: float | None = None
         self._ready_event = asyncio.Event()
         self._background_tasks: set[asyncio.Future[Any]] = set()
+        self._background_tasks_closing = False
         self._native_offset = NativePollingOffset()
         if not isinstance(offset_key, str) or not offset_key.strip():
             raise ValueError("offset_key must be a non-empty string")
@@ -829,6 +830,9 @@ class Webot:
         except RuntimeError:
             close_unsubmitted()
             raise RuntimeError("Webot.add_task() must be called from a running event loop") from None
+        if self._background_tasks_closing:
+            close_unsubmitted()
+            raise RuntimeError("Webot is shutting down and cannot accept new background tasks")
         if len(self._background_tasks) >= self.max_background_tasks:
             close_unsubmitted()
             raise CapacityError(
@@ -1267,6 +1271,7 @@ class Webot:
             raise ValueError("retry_max_delay must be finite and at least retry_initial_delay")
         if self._running:
             raise RuntimeError("This Webot instance is already running")
+        self._background_tasks_closing = False
         self._stop_event = asyncio.Event()
         stop_event = self._stop_event
         # Native bounded FIFO ingress buffer. The public handler API remains Python.
@@ -1376,6 +1381,7 @@ class Webot:
             # A shutdown-hook failure must never replace the exception that
             # caused polling to exit. It is still propagated on normal shutdown.
             active_exception = sys.exc_info()[0] is not None
+            self._background_tasks_closing = True
             self._running = False
             self._ready_event.clear()
             pending_tasks = tuple(self._background_tasks)
