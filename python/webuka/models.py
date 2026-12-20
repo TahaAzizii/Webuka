@@ -1072,8 +1072,10 @@ class InlineMessage:
             return bool(extensions.intersection({".jpg", ".jpeg", ".png", ".webp", ".bmp"})) and not mime.endswith("gif")
         if media_type == "video":
             return True
-        if media_type in {"audio", "music"} and "voice" not in media_type:
-            return mime.startswith("audio/") or any(name.endswith(ext) for ext in extensions)
+        if media_type in {"audio", "music"}:
+            return True
+        if media_type in {"document", "file"} and ".pdf" in extensions:
+            return True
         return mime in mime_types or any(name.endswith(ext) for ext in extensions)
 
     @property
