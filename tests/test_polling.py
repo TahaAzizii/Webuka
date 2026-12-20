@@ -1394,3 +1394,36 @@ def test_polling_lease_is_released_before_user_shutdown_handlers(tmp_path):
         await asyncio.wait_for(task, timeout=2)
 
     asyncio.run(run())
+
+
+def test_lease_release_failure_does_not_mask_polling_error(tmp_path, monkeypatch):
+    from webuka import ProtocolError
+    from webuka.storage import SQLiteStateStore
+
+    async def broken_release(self, *args, **kwargs):
+        raise OSError("lease release failed")
+
+    monkeypatch.setattr(SQLiteStateStore, "release_lease", broken_release)
+
+    async def run():
+        bot = Webot(
+            "test-token", state_db=str(tmp_path / "release-error.sqlite3"),
+            persist_offset=True, offset_key="release-error",
+            polling_lease_ttl=5,
+        )
+
+        async def broken_poll(**kwargs):
+            raise ProtocolError("primary polling error")
+
+        bot.get_updates = broken_poll
+        try:
+            await bot.start()
+        except ProtocolError as exc:
+            assert str(exc) == "primary polling error"
+        else:
+            raise AssertionError("primary polling error was not propagated")
+
+        assert not bot.is_running
+        assert bot._polling_lease_token is None
+
+    asyncio.run(run())
