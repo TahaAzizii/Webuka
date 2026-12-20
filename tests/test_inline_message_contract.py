@@ -145,3 +145,21 @@ def test_inline_message_session_requires_chat_context():
         assert "chat_id" in str(exc)
     else:
         raise AssertionError("session without chat_id should fail")
+
+
+
+def test_inline_message_answer_is_reply_alias_and_keeps_reply_context():
+    bot = RecordingBot()
+    message = InlineMessage(bot, {
+        "chat_id": "chat-answer",
+        "message_id": "message-answer",
+    })
+
+    result = asyncio.run(message.answer("Answer through alias"))
+
+    assert result == {"ok": True, "method": "send_message"}
+    assert bot.calls == [(
+        "send_message",
+        ("chat-answer", "Answer through alias"),
+        {"reply_to_message_id": "message-answer"},
+    )]
