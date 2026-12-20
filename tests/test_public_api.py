@@ -37,9 +37,9 @@ def test_webot_rejects_zero_response_limit():
         webuka.Webot("test-token", max_response_bytes=0)
 
 
-def test_bot_is_sync_facade_and_robot_alias_is_absent():
+def test_robot_is_rubka_compatible_async_alias_and_bot_is_sync_facade():
+    assert webuka.Robot is webuka.Webot
     assert webuka.Bot is not webuka.Webot
-    assert not hasattr(webuka, "Robot")
 
 
 def test_native_request_capacity_is_configured():
@@ -56,9 +56,8 @@ def test_invalid_api_method_is_rejected_before_network_io():
 
     asyncio.run(run())
 
-def test_webot_is_the_only_async_client_name():
-    assert hasattr(webuka, "Webot")
-    assert not hasattr(webuka, "Robot")
+def test_robot_and_webot_share_the_same_async_implementation():
+    assert webuka.Robot is webuka.Webot
     assert webuka.Bot is not webuka.Webot
 
 
@@ -137,3 +136,18 @@ def test_sync_inline_message_is_exported_from_package_root():
     from webuka import SyncInlineMessage
 
     assert SyncInlineMessage is webuka.SyncInlineMessage
+
+
+def test_rubka_compatibility_import_modules_resolve_public_symbols():
+    from webuka.asynco import Robot, Message, InlineMessage
+    from webuka.button import InlineBuilder
+    from webuka.keypad import ChatKeypadBuilder
+    from webuka.api import Robot as SyncRobot, Message as SyncMessage
+
+    assert Robot is webuka.Webot
+    assert Message is webuka.Message
+    assert InlineMessage is webuka.InlineMessage
+    assert InlineBuilder is webuka.InlineBuilder
+    assert ChatKeypadBuilder is webuka.ChatKeypadBuilder
+    assert SyncRobot is webuka.Bot
+    assert SyncMessage.__name__ == "SyncMessage"

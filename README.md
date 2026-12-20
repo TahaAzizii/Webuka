@@ -313,6 +313,55 @@ button = InlineBuilder.button_custom(
 
 The button type and extra fields are passed through as supplied; verify them against the current Rubika API schema.
 
+## Migrate from Rubka
+
+Webuka keeps Rubka's familiar entry points so most async bots can migrate by changing the package name and installing Webuka. The async client is available as both `Robot` (Rubka-compatible) and `Webot` (the explicit Webuka name).
+
+### Minimal async migration
+
+Rubka:
+```python
+from rubka import Robot, Message
+
+bot = Robot("YOUR_TOKEN")
+
+@bot.on_message(commands=["start"])
+async def start(bot: Robot, message: Message):
+    await message.reply("سلام!")
+
+bot.run()
+```
+
+Webuka:
+```python
+from webuka import Robot, Message
+
+bot = Robot("YOUR_TOKEN")
+
+@bot.on_message(commands=["start"])
+async def start(bot: Robot, message: Message):
+    await message.reply("سلام!")
+
+bot.run()
+```
+
+The example intentionally keeps the same class name, decorator, handler arguments, reply call and run call. Existing async code should be checked against the compatibility matrix for methods or payloads that differ.
+
+### Keep legacy import paths
+
+- `webuka.asynco` — async `Robot`, `Message`, `InlineMessage`
+- `webuka.button` — `InlineBuilder`
+- `webuka.keypad` — `ChatKeypadBuilder` and `create_simple_keyboard`
+- `webuka.api` — synchronous `Robot`/`Bot` facade and blocking message wrappers
+
+### Sync and async are explicit
+
+- `from webuka import Robot` or `Webot`: async client; use `async def` handlers and `await` for network methods.
+- `from webuka import Bot`: blocking synchronous facade; use regular `def` handlers. It cannot run inside an already-running asyncio event loop.
+
+Do not mechanically replace imports in synchronous Rubka projects until checking their handler style. The compatibility layer is being expanded and this guide does not claim complete Rubka parity yet.
+
+---
 ## Architecture
 
 - `crates/webuka-core` — Rust/PyO3 extension and native HTTP transport.
