@@ -187,8 +187,6 @@ def test_memory_store_clear_namespace_and_global_clear():
 
 
 def test_sqlite_lease_is_exclusive_and_fencing_token_increases_after_expiry(tmp_path):
-    import time
-
     path = str(tmp_path / "leases.sqlite3")
     first = SQLiteStateStore(path)
     second = SQLiteStateStore(path)
@@ -202,7 +200,7 @@ def test_sqlite_lease_is_exclusive_and_fencing_token_increases_after_expiry(tmp_
         assert await first.renew_lease("poller", "worker-a", token_a, ttl=10) is True
         assert await second.release_lease("poller", "worker-b", token_a) is False
 
-        # Expire the first owner deterministically by waiting beyond its short TTL.
+        # The renewed lease is still live; release it, then acquire a new generation.
         await first.release_lease("poller", "worker-a", token_a)
         token_b = await second.acquire_lease("poller", "worker-b", ttl=10)
         assert token_b == 2
