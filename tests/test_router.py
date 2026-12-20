@@ -149,3 +149,58 @@ def test_direct_and_router_callback_handlers_both_run_once_in_defined_order():
     }))
 
     assert seen == [("direct", "ok"), ("router", "ok")]
+
+
+
+def test_router_diamond_inclusion_dispatches_shared_child_only_once():
+    bot = Webot("test-token")
+    root = Router(name="root")
+    left = Router(name="left")
+    right = Router(name="right")
+    shared = Router(name="shared")
+    seen = []
+
+    @shared.message()
+    async def handler(instance, message):
+        seen.append(message.text)
+
+    left.include_router(shared)
+    right.include_router(shared)
+    root.include_router(left)
+    root.include_router(right)
+    bot.include_router(root)
+
+    asyncio.run(bot._dispatch_update({
+        "type": "NewMessage",
+        "chat_id": "chat",
+        "new_message": {"message_id": "m1", "sender_id": "u1", "text": "once"},
+    }))
+
+    assert seen == ["once"]
+
+
+def test_router_rebuilds_native_match_table_after_remove_and_register():
+    router = Router()
+    bot = Webot("test-token")
+    seen = []
+
+    async def first(instance, message):
+        seen.append("first")
+
+    async def second(instance, message):
+        seen.append("second")
+
+    router.message()(first)
+    update = {
+        "type": "NewMessage",
+        "chat_id": "chat",
+        "new_message": {"message_id": "m1", "sender_id": "u1", "text": "hello"},
+    }
+    asyncio.run(router.dispatch(bot, update))
+    assert seen == ["first"]
+
+    assert router.remove_handler(first)
+    router.message()(second)
+    asyncio.run(router.dispatch(bot, update))
+
+    assert seen == ["first", "second"]
