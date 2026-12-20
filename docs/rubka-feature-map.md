@@ -32,7 +32,7 @@ This file is a roadmap; the detailed branch status is maintained in [compatibili
 - [~] ASGI webhook receiver with secret validation, body limit, bounded concurrency and deduplication
 - [ ] Move polling loop, retry/backoff, reconnect and offset cursor policy into Rust
 - [ ] Durable delivery semantics with explicit acknowledgement/replay guarantees
-- [~] Added typed immutable models for file, sticker, poll/status, location/live-location, contact, forwarded-from and aux-data payloads; typed top-level Update envelope and remaining event variants are still pending
+- [~] Added typed immutable models for file, sticker, poll/status, location/live-location, contact, forwarded-from and aux-data payloads, plus a typed Update envelope for messages, inline queries and pass-through unknown events; event-specific schemas remain
 
 ## 3. Message model and responses
 
