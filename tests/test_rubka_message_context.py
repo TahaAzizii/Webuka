@@ -156,3 +156,35 @@ def test_typed_update_infers_receive_query_from_official_inline_envelope():
     assert typed.chat_id == "chat-7"
     assert typed.inline_message.button_id == "confirm"
     assert typed.raw_data["update_id"] == "callback-7"
+
+
+
+def test_message_uses_update_type_specific_payload_when_both_message_keys_exist():
+    message = Message(Webot("test-token"), {
+        "type": "UpdatedMessage",
+        "new_message": {
+            "chat_id": "wrong-chat",
+            "message_id": "new-message",
+            "text": "new payload",
+        },
+        "updated_message": {
+            "chat_id": "edited-chat",
+            "message_id": "edited-message",
+            "text": "edited payload",
+        },
+    })
+
+    assert message.chat_id == "edited-chat"
+    assert message.message_id == "edited-message"
+    assert message.text == "edited payload"
+
+
+def test_typed_update_requires_payload_matching_its_exact_message_type():
+    import pytest
+    from webuka import ProtocolError, Update
+
+    with pytest.raises(ProtocolError, match="UpdatedMessage"):
+        Update.from_payload(Webot("test-token"), {
+            "type": "UpdatedMessage",
+            "new_message": {"message_id": "not-an-edit"},
+        })
