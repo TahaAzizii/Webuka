@@ -269,8 +269,13 @@ class Webot:
 
     async def save_message(self, message: Message) -> None:
         """Save a message snapshot in the configured bounded state store."""
+        # The synchronous facade passes SyncMessage wrappers to user handlers.
+        # Accept those wrappers without weakening validation of arbitrary objects.
+        wrapped_message = getattr(message, "_message", None)
+        if isinstance(wrapped_message, Message):
+            message = wrapped_message
         if not isinstance(message, Message):
-            raise TypeError("message must be a Webuka Message instance")
+            raise TypeError("message must be a Webuka Message or SyncMessage instance")
         if not message.chat_id or not message.message_id:
             raise ValueError("message must have non-empty chat_id and message_id")
         record = {
@@ -777,6 +782,29 @@ class Webot:
         """Rubka-compatible alias for editing a message's inline keypad."""
         return await self.edit_message_keypad(chat_id, message_id, inline_keypad)
 
+    async def disable_inline_keyboard(
+        self,
+        chat_id: str,
+        message_id: str,
+        text: str | None = "~",
+        delay: float = 5.0,
+    ) -> dict[str, Any]:
+        """Remove an inline keyboard, optionally updating text before a delay."""
+        if not isinstance(chat_id, str) or not chat_id:
+            raise ValueError("chat_id must be a non-empty string")
+        if not isinstance(message_id, str) or not message_id:
+            raise ValueError("message_id must be a non-empty string")
+        if text is not None and not isinstance(text, str):
+            raise TypeError("text must be a string or None")
+        delay = _finite_number(delay, "delay")
+        if delay < 0:
+            raise ValueError("delay must be non-negative")
+        if text is not None:
+            await self.edit_inline_keypad(chat_id, message_id, {}, text=text)
+        if delay > 0:
+            await asyncio.sleep(delay)
+        return await self.edit_inline_keypad(chat_id, message_id, {})
+
     async def remove_keypad(self, chat_id: str) -> dict[str, Any]:
         """Remove the persistent chat keypad."""
         return await self.edit_chat_keypad(
@@ -969,6 +997,10 @@ class Webot:
         return await self.api_call(
             "banChatMember", chat_id=chat_id, user_id=user_id, **params
         )
+
+    async def ban_member_chat(self, chat_id: str, user_id: str, **params: Any) -> dict[str, Any]:
+        """Rubka-compatible alias for :meth:`ban_chat_member`."""
+        return await self.ban_chat_member(chat_id, user_id, **params)
 
     async def unban_chat_member(self, chat_id: str, user_id: str, **params: Any) -> dict[str, Any]:
         return await self.api_call(
