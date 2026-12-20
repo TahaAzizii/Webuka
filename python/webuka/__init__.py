@@ -1498,6 +1498,7 @@ class Webot:
             self._background_tasks_closing = True
             self._running = False
             self._ready_event.clear()
+            shutdown_error: BaseException | None = None
             if lease_task is not None:
                 lease_task.cancel()
                 await asyncio.gather(lease_task, return_exceptions=True)
@@ -1523,7 +1524,6 @@ class Webot:
                 task.cancel()
             if pending_tasks:
                 await asyncio.gather(*pending_tasks, return_exceptions=True)
-            shutdown_error: BaseException | None = None
             for handler in tuple(self._shutdown_handlers):
                 try:
                     await self._invoke(handler)
