@@ -876,8 +876,13 @@ class Webot:
                 # Serialize reservation and waiting so timer coalescing on
                 # Windows cannot make multiple sends start in the same tick.
                 async with schedule_lock:
-                    wait = next_start - loop.time()
-                    if wait > 0:
+                    # Some Windows timer configurations can wake an asyncio
+                    # sleep slightly before its requested deadline. Recheck the
+                    # monotonic clock until the reserved start time has arrived.
+                    while True:
+                        wait = next_start - loop.time()
+                        if wait <= 0:
+                            break
                         await asyncio.sleep(wait)
                     next_start = loop.time() + delay_between
             return await self.send_message(chat_id, text, **options)
