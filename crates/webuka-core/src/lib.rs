@@ -1370,14 +1370,22 @@ struct NativeMemoryStateStore {
 
 impl NativeMemoryStateStore {
     fn compact_expirations(state: &mut MemoryState) {
-        let active = state.entries.values().filter(|entry| entry.expires_at.is_some()).count();
+        let active = state
+            .entries
+            .values()
+            .filter(|entry| entry.expires_at.is_some())
+            .count();
         let threshold = active.saturating_mul(4).saturating_add(64);
         if state.expirations.len() > threshold {
-            state.expirations = state.entries.iter().filter_map(|((namespace, key), entry)| {
-                entry.expires_at.map(|expires_at| {
-                    Reverse((expires_at, entry.generation, namespace.clone(), key.clone()))
+            state.expirations = state
+                .entries
+                .iter()
+                .filter_map(|((namespace, key), entry)| {
+                    entry.expires_at.map(|expires_at| {
+                        Reverse((expires_at, entry.generation, namespace.clone(), key.clone()))
+                    })
                 })
-            }).collect();
+                .collect();
         }
     }
 
@@ -1426,19 +1434,22 @@ impl NativeMemoryStateStore {
         default: &Bound<'_, PyAny>,
     ) -> PyResult<Py<PyAny>> {
         let value = {
-            let mut state = self.state.lock().map_err(|_| {
-                PyRuntimeError::new_err("memory state store lock is poisoned")
-            })?;
+            let mut state = self
+                .state
+                .lock()
+                .map_err(|_| PyRuntimeError::new_err("memory state store lock is poisoned"))?;
             Self::purge_expired(&mut state, Instant::now());
-            state.entries.get(&(namespace.to_owned(), key.to_owned()))
+            state
+                .entries
+                .get(&(namespace.to_owned(), key.to_owned()))
                 .map(|entry| entry.value.clone())
         };
         match value {
             Some(value) => pythonize::pythonize(py, &value)
                 .map(|object| object.unbind())
-                .map_err(|err| PyValueError::new_err(format!(
-                    "Could not convert stored state value: {err}"
-                ))),
+                .map_err(|err| {
+                    PyValueError::new_err(format!("Could not convert stored state value: {err}"))
+                }),
             None => Ok(default.clone().unbind()),
         }
     }
@@ -1467,17 +1478,17 @@ impl NativeMemoryStateStore {
                         "ttl must be a finite number greater than zero",
                     ));
                 }
-                let duration = Duration::try_from_secs_f64(seconds).map_err(|_| {
-                    PyValueError::new_err("ttl is outside the supported range")
-                })?;
+                let duration = Duration::try_from_secs_f64(seconds)
+                    .map_err(|_| PyValueError::new_err("ttl is outside the supported range"))?;
                 Some(Instant::now().checked_add(duration).ok_or_else(|| {
                     PyValueError::new_err("ttl exceeds the supported expiration range")
                 })?)
             }
         };
-        let mut state = self.state.lock().map_err(|_| {
-            PyRuntimeError::new_err("memory state store lock is poisoned")
-        })?;
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| PyRuntimeError::new_err("memory state store lock is poisoned"))?;
         Self::purge_expired(&mut state, Instant::now());
         let identity = (namespace.clone(), key.clone());
         if !state.entries.contains_key(&identity) && state.entries.len() >= self.capacity {
@@ -1486,20 +1497,27 @@ impl NativeMemoryStateStore {
                 self.capacity
             )));
         }
-        state.next_generation = state.next_generation.checked_add(1).ok_or_else(|| {
-            PyRuntimeError::new_err("memory state generation counter exhausted")
-        })?;
+        state.next_generation = state
+            .next_generation
+            .checked_add(1)
+            .ok_or_else(|| PyRuntimeError::new_err("memory state generation counter exhausted"))?;
         let generation = state.next_generation;
         if let Some(expires_at) = expires_at {
             state.expirations.push(Reverse((
-                expires_at, generation, namespace.clone(), key.clone()
+                expires_at,
+                generation,
+                namespace.clone(),
+                key.clone(),
             )));
         }
-        state.entries.insert(identity, MemoryStateEntry {
-            expires_at,
-            generation,
-            value,
-        });
+        state.entries.insert(
+            identity,
+            MemoryStateEntry {
+                expires_at,
+                generation,
+                value,
+            },
+        );
         Self::compact_expirations(&mut state);
         Ok(())
     }
@@ -1508,7 +1526,10 @@ impl NativeMemoryStateStore {
         let mut state = self.state.lock().map_err(|_| {
             PyRuntimeError::new_err("memory state store lock is poisoned")
         })?;
-        let removed = state.entries.remove(&(namespace.to_owned(), key.to_owned())).is_some();
+        let removed = state
+            .entries
+            .remove(&(namespace.to_owned(), key.to_owned()))
+            .is_some();
         Self::compact_expirations(&mut state);
         Ok(removed)
     }
@@ -1521,9 +1542,9 @@ impl NativeMemoryStateStore {
         let before = state.entries.len();
         match namespace {
             None => state.entries.clear(),
-            Some(namespace) => state.entries.retain(|(entry_namespace, _), _| {
-                entry_namespace != namespace
-            }),
+            Some(namespace) => state
+                .entries
+                .retain(|(entry_namespace, _), _| entry_namespace != namespace),
         }
         let removed = before - state.entries.len();
         Self::compact_expirations(&mut state);
@@ -1535,9 +1556,15 @@ impl NativeMemoryStateStore {
             PyRuntimeError::new_err("memory state store lock is poisoned")
         })?;
         Self::purge_expired(&mut state, Instant::now());
-        Ok(state.entries.get(&(namespace.to_owned(), key.to_owned()))
+        Ok(state
+            .entries
+            .get(&(namespace.to_owned(), key.to_owned()))
             .and_then(|entry| entry.expires_at)
-            .map(|expires_at| expires_at.saturating_duration_since(Instant::now()).as_secs_f64()))
+            .map(|expires_at| {
+                expires_at
+                    .saturating_duration_since(Instant::now())
+                    .as_secs_f64()
+            }))
     }
 
     fn __len__(&self) -> PyResult<usize> {
