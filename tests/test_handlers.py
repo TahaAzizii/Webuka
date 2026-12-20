@@ -642,3 +642,25 @@ def test_message_context_prefers_nested_message_fields_when_present():
         "Private",
         "nested text",
     )]
+
+
+def test_message_context_uses_nested_chat_id_when_update_omits_it():
+    bot = Webot("test-token")
+    received = []
+
+    @bot.on_message()
+    async def handler(instance, message):
+        received.append(message.chat_id)
+
+    asyncio.run(bot._dispatch_update({
+        "type": "NewMessage",
+        "new_message": {
+            "chat_id": "nested-chat",
+            "message_id": "nested-message",
+            "sender_id": "nested-sender",
+            "chat_type": "Group",
+            "text": "hello",
+        },
+    }))
+
+    assert received == ["nested-chat"]
