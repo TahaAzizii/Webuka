@@ -601,3 +601,53 @@ def test_startup_handler_failure_runs_plugin_cleanup_and_preserves_error():
         assert not bot._ready_event.is_set()
 
     asyncio.run(run())
+
+
+def test_cancellation_during_shutdown_handler_still_cleans_plugins():
+    bot = Webot("test-token")
+    shutdown_entered = asyncio.Event()
+    cleanup_order = []
+
+    class Plugin:
+        name = "shutdown-cancel-plugin"
+
+        async def setup(self, instance):
+            cleanup_order.append("plugin-setup")
+
+        async def shutdown(self, instance):
+            cleanup_order.append("plugin-shutdown")
+
+    @bot.on_shutdown()
+    async def blocked_shutdown():
+        cleanup_order.append("shutdown-handler-enter")
+        shutdown_entered.set()
+        await asyncio.Event().wait()
+
+    async def run():
+        await bot.load_plugin(Plugin())
+
+        async def fake_get_updates(**kwargs):
+            return {"data": {"updates": []}}
+
+        bot.get_updates = fake_get_updates
+        task = asyncio.create_task(bot.start())
+        await shutdown_entered.wait()
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        else:
+            raise AssertionError("cancellation during shutdown must propagate")
+
+        assert cleanup_order == [
+            "plugin-setup",
+            "shutdown-handler-enter",
+            "plugin-shutdown",
+        ]
+        assert not bot.plugins.is_active("shutdown-cancel-plugin")
+        assert not bot.is_running
+        assert bot._stop_event is None
+        assert not bot._ready_event.is_set()
+
+    asyncio.run(run())
