@@ -186,7 +186,7 @@ def test_memory_store_clear_namespace_and_global_clear():
     asyncio.run(run())
 
 
-def test_sqlite_lease_is_exclusive_and_fencing_token_increases_after_expiry(tmp_path):
+def test_sqlite_lease_is_exclusive_and_fencing_token_increases_after_release(tmp_path):
     path = str(tmp_path / "leases.sqlite3")
     first = SQLiteStateStore(path)
     second = SQLiteStateStore(path)
@@ -251,5 +251,22 @@ def test_sqlite_lease_rejects_invalid_owner_ttl_and_fencing_tokens(tmp_path):
                 pass
             else:
                 raise AssertionError("invalid fencing token accepted")
+
+    asyncio.run(run())
+
+
+def test_sqlite_expired_lease_can_be_acquired_with_new_fencing_token(tmp_path):
+    store_a = SQLiteStateStore(str(tmp_path / "expired-lease.sqlite3"))
+    store_b = SQLiteStateStore(str(tmp_path / "expired-lease.sqlite3"))
+
+    async def run():
+        first = await store_a.acquire_lease("poller", "owner-a", ttl=0.02)
+        assert first == 1
+        await asyncio.sleep(0.04)
+        second = await store_b.acquire_lease("poller", "owner-b", ttl=10)
+        assert second == 2
+        assert await store_a.renew_lease("poller", "owner-a", first, ttl=10) is False
+        assert await store_a.release_lease("poller", "owner-a", first) is False
+        assert await store_b.release_lease("poller", "owner-b", second) is True
 
     asyncio.run(run())
