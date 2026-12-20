@@ -1,4 +1,4 @@
-from webuka import Message
+from webuka import Message, Webot
 
 
 def test_message_exposes_rubka_context_aliases_and_poll_shortcuts():
@@ -74,28 +74,7 @@ def test_message_rubka_aliases_are_safe_for_missing_optional_data():
 
 
 def test_message_session_is_shared_per_chat_and_bounded_by_lru():
-    class FakeBot:
-        max_message_sessions = 2
-        message_session_ttl = 60.0
-
-        def __init__(self):
-            import time
-            self._message_sessions = {}
-            self._now = time.monotonic
-
-        def _get_message_session(self, chat_id):
-            now = self._now()
-            for key, (_, expiry) in tuple(self._message_sessions.items()):
-                if expiry <= now:
-                    self._message_sessions.pop(key, None)
-            current = self._message_sessions.pop(chat_id, None)
-            data = current[0] if current is not None and current[1] > now else {}
-            if len(self._message_sessions) >= self.max_message_sessions:
-                self._message_sessions.pop(next(iter(self._message_sessions)), None)
-            self._message_sessions[chat_id] = (data, now + self.message_session_ttl)
-            return data
-
-    bot = FakeBot()
+    bot = Webot("test-token", max_message_sessions=2, message_session_ttl=60)
     first = Message(bot, {"type": "NewMessage", "chat_id": "chat-a",
                           "new_message": {"message_id": "1", "text": "one"}})
     again = Message(bot, {"type": "NewMessage", "chat_id": "chat-a",
@@ -110,6 +89,19 @@ def test_message_session_is_shared_per_chat_and_bounded_by_lru():
     _ = third.session
     assert len(bot._message_sessions) == 2
     assert "chat-a" not in bot._message_sessions
+    assert bot.clear_message_sessions("chat-c") == 1
+    assert bot.clear_message_sessions() == 1
+    assert bot.clear_message_sessions() == 0
+
+
+def test_message_session_expires_after_inactivity():
+    bot = Webot("test-token", message_session_ttl=60)
+    message = Message(bot, {"type": "NewMessage", "chat_id": "chat-expire",
+                            "new_message": {"message_id": "1", "text": "hello"}})
+    message.session["step"] = "old"
+    data, _ = bot._message_sessions["chat-expire"]
+    bot._message_sessions["chat-expire"] = (data, 0.0)
+    assert message.session == {}
 
 
 def test_message_session_requires_webot_and_chat_id():
