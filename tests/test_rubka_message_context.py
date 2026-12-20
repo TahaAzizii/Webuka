@@ -238,3 +238,49 @@ def test_typed_update_context_uses_normalized_nested_message_for_common_fields()
     assert typed.sender_id == "nested-user"
     assert typed.message_id == "nested-message"
     assert typed.text == "nested text"
+
+
+
+def test_generic_update_context_falls_back_to_event_data_fields():
+    from webuka import Update
+
+    typed = Update.from_payload(Webot("test-token"), {
+        "type": "ChatMemberUpdated",
+        "update_id": "event-9",
+        "event_data": {
+            "chat_id": "nested-group",
+            "sender_id": "nested-user",
+            "message_id": "nested-event-message",
+            "chat_type": "Group",
+            "sender_type": "User",
+            "text": "member joined",
+            "time": "1700000009",
+            "member": {"user_id": "nested-user"},
+        },
+    })
+
+    assert typed.chat_id == "nested-group"
+    assert typed.sender_id == "nested-user"
+    assert typed.message_id == "nested-event-message"
+    assert typed.chat_type == "Group"
+    assert typed.sender_type == "User"
+    assert typed.text == "member joined"
+    assert typed.time == "1700000009"
+    assert typed.event_data["member"]["user_id"] == "nested-user"
+
+
+def test_generic_update_envelope_values_override_event_data_fallbacks():
+    from webuka import Update
+
+    typed = Update.from_payload(Webot("test-token"), {
+        "type": "ChatMemberUpdated",
+        "chat_id": "outer-group",
+        "sender_id": "outer-user",
+        "event_data": {
+            "chat_id": "nested-group",
+            "sender_id": "nested-user",
+        },
+    })
+
+    assert typed.chat_id == "outer-group"
+    assert typed.sender_id == "outer-user"
