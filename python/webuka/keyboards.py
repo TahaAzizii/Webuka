@@ -74,6 +74,11 @@ class InlineBuilder:
     def __init__(self) -> None:
         self._rows: list[dict[str, Any]] = []
 
+    @property
+    def rows(self) -> list[dict[str, Any]]:
+        """Mutable row list, matching Rubka public builder attribute."""
+        return self._rows
+
     @staticmethod
     def button_simple(id: str, text: str) -> dict[str, Any]:
         return _simple_button(id, text)
@@ -126,8 +131,13 @@ class InlineBuilder:
 
     @staticmethod
     def button_link(id: str, title: str, url: str) -> dict[str, Any]:
-        """Backward-compatible alias for button_url_link."""
-        return InlineBuilder.button_url_link(id, title, url)
+        """Build Rubka legacy Link button using its top-level url field."""
+        if not isinstance(url, str):
+            raise TypeError("url must be a string")
+        parsed = urlsplit(url.strip())
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise ValueError("url must be an absolute HTTP(S) URL")
+        return _custom_button("Link", id, title, url=url.strip())
 
     @staticmethod
     def create_link_button(title: str, url: str) -> dict[str, Any]:
@@ -154,7 +164,7 @@ class InlineBuilder:
 
     @staticmethod
     def button_calendar(
-        id: str, title: str, type_: str, *,
+        id: str, title: str, type_: str,
         default_value: str | None = None,
         min_year: str | None = None,
         max_year: str | None = None,
@@ -196,10 +206,12 @@ class InlineBuilder:
             picker["default_value"] = default_value
         if title:
             picker["title"] = title
-        return _custom_button(
-            "StringPicker", id or "selection", title or "انتخاب",
-            button_string_picker=picker,
-        )
+        return {
+            "id": id,
+            "type": "StringPicker",
+            "button_text": title or "انتخاب",
+            "button_string_picker": picker,
+        }
 
     @staticmethod
     def button_selection(
@@ -243,11 +255,10 @@ class InlineBuilder:
     @staticmethod
     def button_location(
         id: str, type_: str,
+        location_image_url: str | None = None,
         default_pointer_location: dict[str, Any] | None = None,
         default_map_location: dict[str, Any] | None = None,
         title: str | None = None,
-        *,
-        location_image_url: str | None = None,
     ) -> dict[str, Any]:
         if type_ not in {"Picker", "View"}:
             raise ValueError("type_ must be Picker or View")
@@ -315,7 +326,7 @@ class InlineBuilder:
 
     @staticmethod
     def button_my_phone_number(id: str, text: str) -> dict[str, Any]:
-        return _typed_button("AskMyPhoneNumber", id, text)
+        return _typed_button("MyPhoneNumber", id, text)
 
     @staticmethod
     def button_ask_my_phone_number(id: str, text: str) -> dict[str, Any]:
@@ -323,11 +334,11 @@ class InlineBuilder:
 
     @staticmethod
     def button_my_location(id: str, text: str) -> dict[str, Any]:
-        return _typed_button("AskMyLocation", id, text)
+        return _typed_button("MyLocation", id, text)
 
     @staticmethod
     def button_ask_location(id: str, text: str) -> dict[str, Any]:
-        return _typed_button("AskMyLocation", id, text)
+        return _typed_button("AskLocation", id, text)
 
     @staticmethod
     def button_barcode(id: str, text: str) -> dict[str, Any]:
@@ -347,23 +358,17 @@ class InlineBuilder:
         return {"rows": deepcopy(self._rows)}
 
 
-class ChatKeypadBuilder:
-    """Build persistent chat keypads with the same row-oriented ergonomics."""
+class ChatKeypadBuilder(InlineBuilder):
+    """Rubka-compatible chat keypad builder with the full button helper surface."""
 
-    __slots__ = ("_rows",)
+    __slots__ = ()
 
     def __init__(self) -> None:
-        self._rows: list[dict[str, Any]] = []
+        super().__init__()
 
     @staticmethod
     def button(id: str, text: str, type: str = "Simple") -> dict[str, Any]:
-        if type == "Simple":
-            return _simple_button(id, text)
         return _typed_button(type, id, text)
-
-    @staticmethod
-    def button_custom(button_type: str, button_id: str, text: str, **fields: Any) -> dict[str, Any]:
-        return _custom_button(button_type, button_id, text, **fields)
 
     def row(self, *buttons: dict[str, Any]) -> "ChatKeypadBuilder":
         if not buttons:
@@ -374,14 +379,21 @@ class ChatKeypadBuilder:
         return self
 
     def build(
-        self, *, resize_keyboard: bool = True, one_time_keyboard: bool = False
+        self,
+        resize_keyboard: bool = True,
+        on_time_keyboard: bool = False,
+        *,
+        one_time_keyboard: bool | None = None,
     ) -> dict[str, Any]:
+        """Build a chat keypad; one_time_keyboard is a Webuka alias."""
+        if one_time_keyboard is not None:
+            on_time_keyboard = one_time_keyboard
         if not self._rows:
             raise ValueError("cannot build an empty chat keypad")
         _require_bool(resize_keyboard, "resize_keyboard")
-        _require_bool(one_time_keyboard, "one_time_keyboard")
+        _require_bool(on_time_keyboard, "on_time_keyboard")
         return {
             "rows": deepcopy(self._rows),
             "resize_keyboard": resize_keyboard,
-            "one_time_keyboard": one_time_keyboard,
+            "on_time_keyboard": on_time_keyboard,
         }
