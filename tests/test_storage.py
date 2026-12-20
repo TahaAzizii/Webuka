@@ -123,3 +123,63 @@ def test_state_clear_validates_namespace_for_both_backends(tmp_path):
                     raise AssertionError("invalid namespace must be rejected")
 
     asyncio.run(run())
+
+
+
+def test_memory_store_stale_ttl_records_do_not_delete_replacements():
+    store = MemoryStateStore(max_entries=2)
+
+    async def run():
+        await store.set("plain", "old", ttl=0.03)
+        await store.set("plain", "new")
+        await asyncio.sleep(0.05)
+        assert await store.get("plain") == "new"
+        assert await store.ttl("plain") is None
+
+        await store.set("timed", "old", ttl=0.03)
+        await store.set("timed", "new", ttl=0.20)
+        await asyncio.sleep(0.05)
+        assert await store.get("timed") == "new"
+        remaining = await store.ttl("timed")
+        assert remaining is not None and 0 < remaining <= 0.20
+
+    asyncio.run(run())
+
+
+def test_memory_store_none_default_and_capacity_reclamation():
+    store = MemoryStateStore(max_entries=1)
+    missing = {"missing": True}
+
+    async def run():
+        assert await store.get("absent", default=missing) is missing
+        await store.set("present", None)
+        assert await store.get("present", default=missing) is None
+        assert len(store) == 1
+        assert store.remaining_capacity == 0
+
+        await store.set("expiring", "soon", ttl=0.03)
+        await asyncio.sleep(0.05)
+        assert await store.get("expiring") is None
+        assert len(store) == 0
+        assert store.remaining_capacity == 1
+        await store.set("replacement", "available")
+        assert await store.get("replacement") == "available"
+
+    asyncio.run(run())
+
+
+def test_memory_store_clear_namespace_and_global_clear():
+    store = MemoryStateStore(max_entries=5)
+
+    async def run():
+        await store.set("one", 1, namespace="alpha")
+        await store.set("two", 2, namespace="alpha", ttl=1)
+        await store.set("three", 3, namespace="beta")
+        assert await store.clear(namespace="alpha") == 2
+        assert await store.get("one", namespace="alpha") is None
+        assert await store.get("three", namespace="beta") == 3
+        assert await store.clear() == 1
+        assert len(store) == 0
+        assert store.remaining_capacity == 5
+
+    asyncio.run(run())
