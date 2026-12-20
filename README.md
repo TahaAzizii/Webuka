@@ -216,6 +216,21 @@ await bot.download(
 
 Asynchronous callback functions are intentionally rejected. Callback exceptions abort the transfer; downloads use a temporary file and do not replace an existing destination when the callback fails.
 
+## Bot avatar and GIF helpers
+
+Retrieve the bot's current avatar URL, or download it to a local path with the same bounded Rust transfer pipeline:
+
+```python
+avatar_url = await bot.get_avatar_me()
+saved_url = await bot.get_avatar_me("bot-avatar.jpg", max_bytes=5 * 1024 * 1024)
+```
+
+The method returns the URL, or `None` when the bot has no avatar. GIF uploads use Rubika's file media type and normalize the upload filename to a `.gif` extension:
+
+```python
+await bot.send_gif(chat_id, "animation.mp4")  # uploaded as animation.gif
+```
+
 ## Plugins
 
 ```python
