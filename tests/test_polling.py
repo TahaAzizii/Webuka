@@ -717,3 +717,57 @@ def test_all_shutdown_handlers_and_plugins_run_after_multiple_failures():
         assert not bot._ready_event.is_set()
 
     asyncio.run(run())
+
+
+def test_shutdown_cancels_and_drains_background_error_reporting_task():
+    bot = Webot("test-token")
+    error_report_entered = asyncio.Event()
+    error_report_cancelled = asyncio.Event()
+
+    @bot.on_error()
+    async def blocked_error_report(instance, error):
+        error_report_entered.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            error_report_cancelled.set()
+            raise
+
+    async def failing_background_work():
+        raise RuntimeError("background task failed")
+
+    async def fake_get_updates(**kwargs):
+        return {
+            "data": {
+                "updates": [{
+                    "type": "NewMessage",
+                    "chat_id": "chat",
+                    "new_message": {
+                        "message_id": "message",
+                        "sender_id": "user",
+                        "text": "/stop",
+                    },
+                }]
+            }
+        }
+
+    bot.get_updates = fake_get_updates
+
+    @bot.on_message(commands=["stop"])
+    async def stop_handler(instance, message):
+        instance.add_task(failing_background_work())
+        await error_report_entered.wait()
+        await instance.stop()
+
+    async def run():
+        await bot.start()
+        assert error_report_cancelled.is_set()
+        assert not bot._background_tasks
+        await asyncio.sleep(0)
+        current = asyncio.current_task()
+        assert not [
+            task for task in asyncio.all_tasks()
+            if task is not current and not task.done()
+        ]
+
+    asyncio.run(run())

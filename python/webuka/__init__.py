@@ -863,7 +863,13 @@ class Webot:
             })
             return
         report_task = loop.create_task(self._report_handler_error(error))
-        report_task.add_done_callback(self._background_error_report_done)
+        self._background_tasks.add(report_task)
+
+        def finish_error_report(completed: asyncio.Task) -> None:
+            self._background_tasks.discard(completed)
+            self._background_error_report_done(completed)
+
+        report_task.add_done_callback(finish_error_report)
 
     @staticmethod
     def _background_error_report_done(task: asyncio.Task) -> None:
