@@ -48,7 +48,7 @@ A method name alone is not proof of compatibility. Before marking a feature comp
 - [~] Message file metadata, MIME/type-based media categories, formatting metadata, text/link/update predicates and local sender profile fields added; full author schema and remaining protocol variants still need verification
 - [x] Handler removal, event registration/removal and event dispatch
 - [~] `setCommands` wrapper; server-side behavior needs integration tests
-- [ ] Dedicated Markdown/HTML/metadata formatting helpers and safe escaping
+- [~] `Markdown` and `HTML` helpers provide escaped text, safe HTTP(S) links and delimiter-safe code fences; API parser compatibility and metadata formatting remain to verify
 - [~] Copy-message helper; complete InlineMessage response methods remain
 
 ## Keyboards
