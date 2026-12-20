@@ -180,3 +180,44 @@ def test_message_reply_sticker_uses_current_message_as_reply_target():
         "reply_to_message_id": "message-7",
         "disable_notification": True,
     })]
+
+
+
+def test_receive_query_rejects_missing_or_malformed_inline_message():
+    from webuka import ProtocolError
+
+    bot = Webot("test-token")
+    for update in (
+        {"type": "ReceiveQuery"},
+        {"type": "ReceiveQuery", "inline_message": None},
+        {"type": "ReceiveQuery", "inline_message": ""},
+        {"type": "ReceiveQuery", "inline_message": []},
+        {"type": "ReceiveQuery", "inline_message": "broken"},
+    ):
+        try:
+            asyncio.run(bot._dispatch_update(update))
+        except ProtocolError as error:
+            assert "inline_message object" in str(error)
+        else:
+            raise AssertionError(f"malformed ReceiveQuery accepted: {update!r}")
+
+
+def test_receive_query_dispatches_valid_inline_message_payload():
+    bot = Webot("test-token")
+    seen = []
+
+    @bot.on_callback("confirm")
+    async def callback(instance, message):
+        seen.append((message.chat_id, message.button_id))
+
+    asyncio.run(bot._dispatch_update({
+        "type": "ReceiveQuery",
+        "inline_message": {
+            "chat_id": "chat-1",
+            "message_id": "message-1",
+            "sender_id": "user-1",
+            "aux_data": {"button_id": "confirm"},
+        },
+    }))
+
+    assert seen == [("chat-1", "confirm")]
