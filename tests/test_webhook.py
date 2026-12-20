@@ -376,3 +376,37 @@ def test_webhook_preserves_outer_metadata_for_inline_message_envelope():
         "type": "ReceiveQuery",
         "inline_message": payload["inline_message"],
     }]
+
+
+def test_webhook_deduplicates_generic_typed_events_without_update_id():
+    bot = Webot("test-token")
+    seen = []
+
+    async def dispatch(update):
+        seen.append(update)
+
+    bot._dispatch_update = dispatch
+    app = bot.webhook_app()
+    payload = {
+        "type": "ChatUpdated",
+        "chat_id": "chat-1",
+        "event_data": {"title": "first"},
+    }
+    changed_payload = {
+        "type": "ChatUpdated",
+        "chat_id": "chat-1",
+        "event_data": {"title": "second"},
+    }
+
+    async def run():
+        first = await call_asgi(app, body=json.dumps(payload).encode())
+        duplicate = await call_asgi(app, body=json.dumps(payload).encode())
+        changed = await call_asgi(app, body=json.dumps(changed_payload).encode())
+        return first, duplicate, changed
+
+    first, duplicate, changed = asyncio.run(run())
+    assert first[0] == 200 and duplicate[0] == 200 and changed[0] == 200
+    assert b'"duplicate":true' in duplicate[1]
+    assert len(seen) == 2
+    assert seen[0]["event_data"]["title"] == "first"
+    assert seen[1]["event_data"]["title"] == "second"
