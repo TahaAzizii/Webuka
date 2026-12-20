@@ -347,3 +347,77 @@ def test_inline_message_edit_and_delete_require_message_context():
                 raise AssertionError("edit/delete without message_id must fail")
 
     asyncio.run(run())
+
+
+def test_message_exposes_safe_file_metadata_and_media_categories():
+    message = Message(None, {
+        "type": "NewMessage",
+        "chat_id": "chat",
+        "new_message": {
+            "message_id": "m",
+            "text": "caption",
+            "file": {
+                "file_id": "f-1",
+                "file_name": "report.PDF",
+                "size": "2048",
+                "mime_type": "application/pdf",
+                "type": "Document",
+            },
+        },
+    })
+    assert message.has_file
+    assert message.has_media
+    assert message.file_id == "f-1"
+    assert message.file_name == "report.PDF"
+    assert message.file_size == "2048"
+    assert message.mime_type == "application/pdf"
+    assert message.media_type == "Document"
+    assert message.is_document
+    assert not message.is_photo
+
+
+def test_message_metadata_properties_handle_valid_and_malformed_parts():
+    message = Message(None, {
+        "type": "NewMessage",
+        "new_message": {
+            "text": "formatted https://example.com",
+            "metadata": {
+                "meta_data_parts": [
+                    {"type": "Bold", "from_index": 0, "length": 9},
+                    {"type": "Link", "link_url": "https://example.com"},
+                    "invalid-entry",
+                    {"type": 42},
+                ],
+            },
+        },
+    })
+    assert message.has_metadata
+    assert message.meta_types == ["Bold", "Link"]
+    assert message.is_bold
+    assert message.is_link_meta
+    assert message.has_link
+    assert message.meta_links == ["https://example.com"]
+    assert message.is_formatted
+
+
+def test_message_metadata_and_file_properties_are_safe_for_malformed_payloads():
+    message = Message(None, {
+        "type": "NewMessage",
+        "new_message": {
+            "file": "not-an-object",
+            "metadata": "not-an-object",
+            "location": [],
+            "poll": [],
+            "sticker": "bad",
+        },
+    })
+    assert message.file_id is None
+    assert message.file_name is None
+    assert message.file_size is None
+    assert message.mime_type is None
+    assert message.metadata == {}
+    assert message.meta_types == []
+    assert message.meta_links == []
+    assert message.sticker is None
+    assert message.poll is None
+    assert message.has_media is False
