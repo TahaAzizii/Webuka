@@ -105,28 +105,28 @@ class Message:
 
     @property
     def has_file(self) -> bool:
-        return self.file is not None
+        return isinstance(self.file, dict) and bool(self.file)
 
     @property
     def is_media(self) -> bool:
-        return any(self.raw_data.get(key) for key in ("file", "sticker", "music", "video", "voice", "image"))
+        return self.has_media
 
     @property
     def is_sticker(self) -> bool:
         file_data = self.file if isinstance(self.file, dict) else {}
-        return bool(self.raw_data.get("sticker") or file_data.get("type") == "Sticker")
+        return bool(self.sticker or file_data.get("type") == "Sticker")
 
     @property
     def is_poll(self) -> bool:
-        return self.raw_data.get("poll") is not None
+        return self.poll is not None
 
     @property
     def is_contact(self) -> bool:
-        return self.raw_data.get("contact") is not None or self.raw_data.get("contact_message") is not None
+        return self.contact_message is not None
 
     @property
     def is_location(self) -> bool:
-        return self.raw_data.get("location") is not None
+        return self.location is not None
 
     @property
     def is_group(self) -> bool:
@@ -158,6 +158,11 @@ class Message:
     @property
     def contact_message(self) -> dict[str, Any] | None:
         value = self.raw_data.get("contact_message") or self.raw_data.get("contact")
+        return value if isinstance(value, dict) else None
+
+    @property
+    def location(self) -> dict[str, Any] | None:
+        value = self.raw_data.get("location")
         return value if isinstance(value, dict) else None
 
     @property
