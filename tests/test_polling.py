@@ -1139,3 +1139,43 @@ def test_webots_sharing_state_store_keep_distinct_polling_offsets_isolated(tmp_p
         assert await restarted_second.load_offset_id() == "beta-cursor"
 
     asyncio.run(run())
+
+
+
+def test_concurrent_webots_persist_independent_offsets_to_shared_sqlite_store(tmp_path):
+    database = str(tmp_path / "concurrent-shared-state.sqlite3")
+
+    async def run():
+        first = Webot(
+            "test-token", state_db=database, persist_offset=True,
+            offset_key="concurrent-alpha",
+        )
+        second = Webot(
+            "test-token", state_db=database, persist_offset=True,
+            offset_key="concurrent-beta",
+        )
+
+        results = await asyncio.gather(
+            first.save_offset_id("alpha-concurrent-cursor"),
+            second.save_offset_id("beta-concurrent-cursor"),
+        )
+        assert results == [True, True]
+
+        restored_first = Webot(
+            "test-token", state_db=database, persist_offset=True,
+            offset_key="concurrent-alpha",
+        )
+        restored_second = Webot(
+            "test-token", state_db=database, persist_offset=True,
+            offset_key="concurrent-beta",
+        )
+        restored = await asyncio.gather(
+            restored_first.load_offset_id(),
+            restored_second.load_offset_id(),
+        )
+        assert restored == [
+            "alpha-concurrent-cursor",
+            "beta-concurrent-cursor",
+        ]
+
+    asyncio.run(run())
