@@ -334,6 +334,43 @@ def test_sync_conversation_cancel_and_snapshot_run_on_bot_loop(monkeypatch):
 
 
 
+def test_sync_inline_query_handler_receives_wrapper_and_can_answer(monkeypatch):
+    bot = Bot("test-token")
+    seen = []
+
+    async def send_message(self, chat_id, text, **options):
+        return {"chat_id": chat_id, "text": text, **options}
+
+    monkeypatch.setattr(type(bot._webot), "send_message", send_message)
+
+    @bot.on_inline_query("open")
+    def inline_query(instance, message):
+        seen.append((
+            instance is bot,
+            isinstance(message, SyncInlineMessage),
+            message.button_id,
+            message.answer("answered"),
+        ))
+
+    asyncio.run(bot._webot._dispatch_update({
+        "type": "ReceiveQuery",
+        "inline_message": {
+            "chat_id": "chat",
+            "message_id": "inline-1",
+            "sender_id": "user-1",
+            "aux_data": {"button_id": "open"},
+        },
+    }))
+
+    assert seen == [(
+        True,
+        True,
+        "open",
+        {"chat_id": "chat", "text": "answered", "reply_to_message_id": "inline-1"},
+    )]
+    bot.close()
+
+
 def test_sync_wait_for_callback_returns_inline_wrapper(monkeypatch):
     from webuka import InlineMessage
 
