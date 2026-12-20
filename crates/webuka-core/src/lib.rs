@@ -18,6 +18,58 @@ use tokio_util::io::ReaderStream;
 
 static TEMP_FILE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
+fn infer_content_type(path: &Path) -> &'static str {
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    match extension.as_str() {
+        "txt" | "log" | "md" | "csv" => "text/plain",
+        "html" | "htm" => "text/html",
+        "css" => "text/css",
+        "js" | "mjs" => "text/javascript",
+        "json" => "application/json",
+        "pdf" => "application/pdf",
+        "xml" => "application/xml",
+        "zip" => "application/zip",
+        "gz" => "application/gzip",
+        "tar" => "application/x-tar",
+        "7z" => "application/x-7z-compressed",
+        "rar" => "application/vnd.rar",
+        "doc" => "application/msword",
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "xls" => "application/vnd.ms-excel",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "ppt" => "application/vnd.ms-powerpoint",
+        "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "bmp" => "image/bmp",
+        "svg" => "image/svg+xml",
+        "ico" => "image/vnd.microsoft.icon",
+        "mp3" => "audio/mpeg",
+        "m4a" => "audio/mp4",
+        "ogg" | "oga" => "audio/ogg",
+        "wav" => "audio/wav",
+        "flac" => "audio/flac",
+        "opus" => "audio/opus",
+        "mp4" | "m4v" => "video/mp4",
+        "mkv" => "video/x-matroska",
+        "mov" => "video/quicktime",
+        "webm" => "video/webm",
+        "avi" => "video/x-msvideo",
+        "3gp" => "video/3gpp",
+        "ttf" => "font/ttf",
+        "otf" => "font/otf",
+        "woff" => "font/woff",
+        "woff2" => "font/woff2",
+        _ => "application/octet-stream",
+    }
+}
+
 fn is_loopback_host(url: &Url) -> bool {
     matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
 }
@@ -321,14 +373,14 @@ impl NativeClient {
     }
 
     /// Upload a file as multipart/form-data without buffering the whole file in memory.
-    #[pyo3(signature = (upload_url, file_path, file_name = None, content_type = "application/octet-stream"))]
+    #[pyo3(signature = (upload_url, file_path, file_name = None, content_type = None))]
     fn upload_file<'py>(
         &self,
         py: Python<'py>,
         upload_url: String,
         file_path: String,
         file_name: Option<String>,
-        content_type: &str,
+        content_type: Option<String>,
     ) -> PyResult<Bound<'py, PyAny>> {
         let url = Url::parse(&upload_url)
             .map_err(|_| PyValueError::new_err("upload_url must be a valid absolute URL"))?;
@@ -354,6 +406,7 @@ impl NativeClient {
                 "file_name must be non-empty and contain no line breaks",
             ));
         }
+        let content_type = content_type.unwrap_or_else(|| infer_content_type(&path).to_owned());
         if content_type.trim().is_empty()
             || content_type.contains('\r')
             || content_type.contains('\n')
@@ -373,7 +426,7 @@ impl NativeClient {
         let rate_gate = Arc::clone(&self.rate_gate);
         let rate_limit_interval = self.rate_limit_interval;
         let limit = self.max_upload_bytes;
-        let content_type = content_type.to_owned();
+        let content_type = content_type;
 
         pyo3_async_runtimes::tokio::future_into_py(py, async move {
             let _permit = permit;
