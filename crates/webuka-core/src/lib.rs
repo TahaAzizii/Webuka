@@ -6,7 +6,7 @@ use reqwest::multipart::{Form, Part};
 use reqwest::{Body, Client, Url};
 use serde_json::Value;
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashSet};
+use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -1349,6 +1349,212 @@ impl NativeMiddlewareTable {
 }
 
 #[derive(Clone)]
+struct MemoryStateEntry {
+    expires_at: Option<Instant>,
+    generation: u64,
+    value: Value,
+}
+
+#[derive(Default)]
+struct MemoryState {
+    entries: HashMap<(String, String), MemoryStateEntry>,
+    expirations: BinaryHeap<Reverse<(Instant, u64, String, String)>>,
+    next_generation: u64,
+}
+
+#[pyclass]
+struct NativeMemoryStateStore {
+    capacity: usize,
+    state: std::sync::Mutex<MemoryState>,
+}
+
+impl NativeMemoryStateStore {
+    fn compact_expirations(state: &mut MemoryState) {
+        let active = state.entries.values().filter(|entry| entry.expires_at.is_some()).count();
+        let threshold = active.saturating_mul(4).saturating_add(64);
+        if state.expirations.len() > threshold {
+            state.expirations = state.entries.iter().filter_map(|((namespace, key), entry)| {
+                entry.expires_at.map(|expires_at| {
+                    Reverse((expires_at, entry.generation, namespace.clone(), key.clone()))
+                })
+            }).collect();
+        }
+    }
+
+    fn purge_expired(state: &mut MemoryState, now: Instant) {
+        while let Some(Reverse((expires_at, generation, namespace, key))) =
+            state.expirations.peek().cloned()
+        {
+            if expires_at > now {
+                break;
+            }
+            state.expirations.pop();
+            let identity = (namespace, key);
+            let is_current = state.entries.get(&identity).is_some_and(|entry| {
+                entry.generation == generation && entry.expires_at == Some(expires_at)
+            });
+            if is_current {
+                state.entries.remove(&identity);
+            }
+        }
+        Self::compact_expirations(state);
+    }
+}
+
+#[pymethods]
+impl NativeMemoryStateStore {
+    #[new]
+    #[pyo3(signature = (capacity = 10000))]
+    fn new(capacity: usize) -> PyResult<Self> {
+        if capacity == 0 || capacity > 10_000_000 {
+            return Err(PyValueError::new_err(
+                "capacity must be between 1 and 10,000,000",
+            ));
+        }
+        Ok(Self {
+            capacity,
+            state: std::sync::Mutex::new(MemoryState::default()),
+        })
+    }
+
+    #[pyo3(signature = (namespace, key, default=None))]
+    fn get(
+        &self,
+        py: Python<'_>,
+        namespace: &str,
+        key: &str,
+        default: &Bound<'_, PyAny>,
+    ) -> PyResult<Py<PyAny>> {
+        let value = {
+            let mut state = self.state.lock().map_err(|_| {
+                PyRuntimeError::new_err("memory state store lock is poisoned")
+            })?;
+            Self::purge_expired(&mut state, Instant::now());
+            state.entries.get(&(namespace.to_owned(), key.to_owned()))
+                .map(|entry| entry.value.clone())
+        };
+        match value {
+            Some(value) => pythonize::pythonize(py, &value)
+                .map(|object| object.unbind())
+                .map_err(|err| PyValueError::new_err(format!(
+                    "Could not convert stored state value: {err}"
+                ))),
+            None => Ok(default.clone().unbind()),
+        }
+    }
+
+    #[pyo3(signature = (namespace, key, value, ttl=None))]
+    fn set(
+        &self,
+        namespace: String,
+        key: String,
+        value: &Bound<'_, PyAny>,
+        ttl: Option<f64>,
+    ) -> PyResult<()> {
+        if namespace.is_empty() || key.is_empty() {
+            return Err(PyValueError::new_err(
+                "state namespace and key must be non-empty strings",
+            ));
+        }
+        let value: Value = pythonize::depythonize(value).map_err(|err| {
+            PyValueError::new_err(format!("state value must be JSON serializable: {err}"))
+        })?;
+        let expires_at = match ttl {
+            None => None,
+            Some(seconds) => {
+                if !seconds.is_finite() || seconds <= 0.0 {
+                    return Err(PyValueError::new_err(
+                        "ttl must be a finite number greater than zero",
+                    ));
+                }
+                let duration = Duration::try_from_secs_f64(seconds).map_err(|_| {
+                    PyValueError::new_err("ttl is outside the supported range")
+                })?;
+                Some(Instant::now().checked_add(duration).ok_or_else(|| {
+                    PyValueError::new_err("ttl exceeds the supported expiration range")
+                })?)
+            }
+        };
+        let mut state = self.state.lock().map_err(|_| {
+            PyRuntimeError::new_err("memory state store lock is poisoned")
+        })?;
+        Self::purge_expired(&mut state, Instant::now());
+        let identity = (namespace.clone(), key.clone());
+        if !state.entries.contains_key(&identity) && state.entries.len() >= self.capacity {
+            return Err(PyRuntimeError::new_err(format!(
+                "Memory state capacity reached ({} entries)",
+                self.capacity
+            )));
+        }
+        state.next_generation = state.next_generation.checked_add(1).ok_or_else(|| {
+            PyRuntimeError::new_err("memory state generation counter exhausted")
+        })?;
+        let generation = state.next_generation;
+        if let Some(expires_at) = expires_at {
+            state.expirations.push(Reverse((
+                expires_at, generation, namespace.clone(), key.clone()
+            )));
+        }
+        state.entries.insert(identity, MemoryStateEntry {
+            expires_at,
+            generation,
+            value,
+        });
+        Self::compact_expirations(&mut state);
+        Ok(())
+    }
+
+    fn delete(&self, namespace: &str, key: &str) -> PyResult<bool> {
+        let mut state = self.state.lock().map_err(|_| {
+            PyRuntimeError::new_err("memory state store lock is poisoned")
+        })?;
+        let removed = state.entries.remove(&(namespace.to_owned(), key.to_owned())).is_some();
+        Self::compact_expirations(&mut state);
+        Ok(removed)
+    }
+
+    #[pyo3(signature = (namespace=None))]
+    fn clear(&self, namespace: Option<&str>) -> PyResult<usize> {
+        let mut state = self.state.lock().map_err(|_| {
+            PyRuntimeError::new_err("memory state store lock is poisoned")
+        })?;
+        let before = state.entries.len();
+        match namespace {
+            None => state.entries.clear(),
+            Some(namespace) => state.entries.retain(|(entry_namespace, _), _| {
+                entry_namespace != namespace
+            }),
+        }
+        let removed = before - state.entries.len();
+        Self::compact_expirations(&mut state);
+        Ok(removed)
+    }
+
+    fn ttl(&self, namespace: &str, key: &str) -> PyResult<Option<f64>> {
+        let mut state = self.state.lock().map_err(|_| {
+            PyRuntimeError::new_err("memory state store lock is poisoned")
+        })?;
+        Self::purge_expired(&mut state, Instant::now());
+        Ok(state.entries.get(&(namespace.to_owned(), key.to_owned()))
+            .and_then(|entry| entry.expires_at)
+            .map(|expires_at| expires_at.saturating_duration_since(Instant::now()).as_secs_f64()))
+    }
+
+    fn __len__(&self) -> PyResult<usize> {
+        let mut state = self.state.lock().map_err(|_| {
+            PyRuntimeError::new_err("memory state store lock is poisoned")
+        })?;
+        Self::purge_expired(&mut state, Instant::now());
+        Ok(state.entries.len())
+    }
+
+    #[getter]
+    fn remaining_capacity(&self) -> PyResult<usize> {
+        Ok(self.capacity.saturating_sub(self.__len__()?))
+    }
+}
+
+#[derive(Clone)]
 struct ConversationEntry {
     chat_id: String,
     user_id: Option<String>,
@@ -1728,6 +1934,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<NativeHandlerTable>()?;
     module.add_class::<NativeMiddlewareTable>()?;
     module.add_class::<NativeConversationRegistry>()?;
+    module.add_class::<NativeMemoryStateStore>()?;
     module.add_function(wrap_pyfunction!(parse_poll_response, module)?)?;
     module.add_function(wrap_pyfunction!(match_handler_indices, module)?)?;
     module.add_function(wrap_pyfunction!(evaluate_message_filter, module)?)?;
