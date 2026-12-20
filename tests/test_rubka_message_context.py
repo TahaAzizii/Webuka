@@ -71,3 +71,53 @@ def test_message_rubka_aliases_are_safe_for_missing_optional_data():
     assert message.poll_show_total_votes is None
     assert message.meta_parts == []
     assert message.meta_link_positions == []
+
+
+def test_message_session_is_shared_per_chat_and_bounded_by_lru():
+    class FakeBot:
+        max_message_sessions = 2
+        message_session_ttl = 60.0
+
+        def __init__(self):
+            import time
+            self._message_sessions = {}
+            self._now = time.monotonic
+
+        def _get_message_session(self, chat_id):
+            now = self._now()
+            for key, (_, expiry) in tuple(self._message_sessions.items()):
+                if expiry <= now:
+                    self._message_sessions.pop(key, None)
+            current = self._message_sessions.pop(chat_id, None)
+            data = current[0] if current is not None and current[1] > now else {}
+            if len(self._message_sessions) >= self.max_message_sessions:
+                self._message_sessions.pop(next(iter(self._message_sessions)), None)
+            self._message_sessions[chat_id] = (data, now + self.message_session_ttl)
+            return data
+
+    bot = FakeBot()
+    first = Message(bot, {"type": "NewMessage", "chat_id": "chat-a",
+                          "new_message": {"message_id": "1", "text": "one"}})
+    again = Message(bot, {"type": "NewMessage", "chat_id": "chat-a",
+                          "new_message": {"message_id": "2", "text": "two"}})
+    second = Message(bot, {"type": "NewMessage", "chat_id": "chat-b",
+                           "new_message": {"message_id": "3", "text": "three"}})
+    third = Message(bot, {"type": "NewMessage", "chat_id": "chat-c",
+                          "new_message": {"message_id": "4", "text": "four"}})
+    first.session["step"] = 2
+    assert again.session["step"] == 2
+    _ = second.session
+    _ = third.session
+    assert len(bot._message_sessions) == 2
+    assert "chat-a" not in bot._message_sessions
+
+
+def test_message_session_requires_webot_and_chat_id():
+    message = Message(None, {"type": "NewMessage", "chat_id": "chat",
+                             "new_message": {"message_id": "1", "text": "hello"}})
+    try:
+        _ = message.session
+    except RuntimeError as error:
+        assert "Webot" in str(error)
+    else:
+        raise AssertionError("message.session without Webot must fail")
