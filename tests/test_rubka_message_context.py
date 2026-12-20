@@ -113,3 +113,46 @@ def test_message_session_requires_webot_and_chat_id():
         assert "Webot" in str(error)
     else:
         raise AssertionError("message.session without Webot must fail")
+
+
+
+def test_typed_update_accepts_official_update_envelope_and_preserves_metadata():
+    from webuka import Update
+
+    typed = Update.from_payload(Webot("test-token"), {
+        "update_id": "delivery-7",
+        "source": "webhook",
+        "update": {
+            "type": "NewMessage",
+            "new_message": {
+                "chat_id": "chat-7",
+                "message_id": "message-7",
+                "sender_id": "user-7",
+                "text": "hello",
+            },
+        },
+    })
+
+    assert typed.type == "NewMessage"
+    assert typed.chat_id == "chat-7"
+    assert typed.message.text == "hello"
+    assert typed.raw_data["update_id"] == "delivery-7"
+    assert typed.raw_data["source"] == "webhook"
+
+
+def test_typed_update_infers_receive_query_from_official_inline_envelope():
+    from webuka import Update
+
+    typed = Update.from_payload(Webot("test-token"), {
+        "update_id": "callback-7",
+        "inline_message": {
+            "chat_id": "chat-7",
+            "message_id": "message-7",
+            "aux_data": {"button_id": "confirm"},
+        },
+    })
+
+    assert typed.type == "ReceiveQuery"
+    assert typed.chat_id == "chat-7"
+    assert typed.inline_message.button_id == "confirm"
+    assert typed.raw_data["update_id"] == "callback-7"
