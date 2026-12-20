@@ -190,9 +190,8 @@ def test_middleware_manager_is_callable_with_rubka_decorator_syntax():
     seen = []
 
     @manager()
-    async def middleware(bot, message, context):
+    async def middleware(bot, message):
         seen.append((bot, message))
-        context["entered"] = True
 
     async def handler():
         assert seen[0] == ("bot", "message")
@@ -202,3 +201,23 @@ def test_middleware_manager_is_callable_with_rubka_decorator_syntax():
 
     assert result == "handled"
     assert seen == [("bot", "message")]
+    assert manager.remove(middleware) is True
+    assert manager.remove(middleware) is False
+
+
+def test_callable_middleware_also_supports_webuka_context_argument():
+    manager = MiddlewareManager()
+    seen = []
+
+    @manager()
+    async def middleware(bot, message, context):
+        context["entered"] = True
+        seen.append((bot, message, context["entered"]))
+
+    async def handler():
+        return "handled"
+
+    result = asyncio.run(manager.run("bot", "message", handler))
+
+    assert result == "handled"
+    assert seen == [("bot", "message", True)]
