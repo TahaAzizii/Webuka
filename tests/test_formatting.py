@@ -4,9 +4,9 @@ from webuka import HTML, Markdown
 
 
 def test_markdown_helpers_escape_user_text_before_formatting():
-    assert Markdown.bold("hello **world**") == r"**hello \\*\\*world\\*\\***"
-    assert Markdown.italic("a_b") == r"__a\\_b__"
-    assert Markdown.spoiler("a||b") == r"||a\\|\\|b||"
+    assert Markdown.bold("hello **world**") == r"**hello \*\*world\*\***"
+    assert Markdown.italic("a_b") == r"__a\_b__"
+    assert Markdown.spoiler("a||b") == r"||a\|\|b||"
     assert Markdown.quote("first\nsecond") == "> first\n> second"
 
 
@@ -16,7 +16,7 @@ def test_markdown_code_fences_expand_to_avoid_closing_from_content():
 
 
 def test_markdown_link_validates_and_encodes_url_delimiters():
-    assert Markdown.link("[site]", "https://example.com/a(b)") == r"[\\[site\\]](https://example.com/a%28b%29)"
+    assert Markdown.link("[site]", "https://example.com/a(b)") == r"[\[site\]](https://example.com/a%28b%29)"
     for url in ("javascript:alert(1)", "//example.com", "https://", "data:text/html,x"):
         with pytest.raises(ValueError):
             Markdown.link("x", url)
