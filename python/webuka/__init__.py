@@ -228,9 +228,15 @@ class Webot:
         if not isinstance(chat_id, str) or not chat_id:
             raise ValueError("chat_id must be a non-empty string")
         now = time.monotonic()
-        for key, (_, expires_at) in tuple(self._message_sessions.items()):
-            if expires_at <= now:
-                self._message_sessions.pop(key, None)
+        # Sessions are kept in LRU order and every access refreshes both
+        # their position and expiry. With one shared TTL, expiry order is
+        # therefore identical to LRU order: inspect only the oldest entries.
+        while self._message_sessions:
+            oldest_key = next(iter(self._message_sessions))
+            _, expires_at = self._message_sessions[oldest_key]
+            if expires_at > now:
+                break
+            self._message_sessions.pop(oldest_key, None)
         current = self._message_sessions.pop(chat_id, None)
         if current is not None and current[1] > now:
             data = current[0]
