@@ -67,9 +67,9 @@ A method name alone is not proof of compatibility. Before marking a feature comp
 - [x] `get_upload_url`, `getFile`, download URL and local download helpers
 - [x] Image, photo, video, document, file, music, voice and GIF convenience methods
 - [~] Sticker send/reply convenience methods; live API contract test remains
-- [ ] Mini-GIF, resend and avatar helpers
-- [~] Upload size cap and MIME inference; full MIME/path/content validation remains
-- [ ] Transfer progress callbacks and bounded parallel transfer queue
+- [~] File-ID reuse and Rubka-compatible `re_send` / `resend_media` helpers added; mini-GIF and bot-avatar helpers remain
+- [~] Rust-enforced upload/download size cap and filename-based MIME inference; content sniffing and broader MIME validation remain
+- [ ] Transfer progress callbacks and a dedicated bounded parallel transfer queue (individual transfers already use Rust request admission limits)
 
 ## Chats, groups and channels
 
