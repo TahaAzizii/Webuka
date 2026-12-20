@@ -787,12 +787,15 @@ class Webot:
     async def dispatch_event(self, event_type: str, **payload: Any) -> None:
         await self._dispatch_update({"type": event_type, **payload})
 
-    async def save_offset_id(self) -> bool:
-        """Save the current polling offset through the configured state backend."""
-        if self._offset_id is None:
+    async def save_offset_id(self, offset_id: str | None = None) -> bool:
+        """Save the current or explicitly supplied polling offset."""
+        value = self._offset_id if offset_id is None else offset_id
+        if value is None:
             return False
+        if not isinstance(value, str) or not value:
+            raise ValueError("offset_id must be a non-empty string")
         await self.state.set(
-            self.offset_key, self._offset_id, namespace="webuka.runtime"
+            self.offset_key, value, namespace="webuka.runtime"
         )
         return True
 
@@ -1379,9 +1382,11 @@ class Webot:
                 # response has been dispatched successfully. Empty batches may
                 # still carry a newer cursor and must not pin polling in place.
                 if next_offset is not None:
-                    self._native_offset.advance(next_offset)
+                    # Persist the candidate before advancing the in-memory
+                    # cursor. A failed state write must not skip updates on retry.
                     if self.persist_offset:
-                        await self.save_offset_id()
+                        await self.save_offset_id(next_offset)
+                    self._native_offset.advance(next_offset)
                 if idle_delay is not None:
                     try:
                         await asyncio.wait_for(stop_event.wait(), timeout=idle_delay)
