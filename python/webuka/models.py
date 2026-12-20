@@ -933,7 +933,213 @@ class InlineMessage:
 
     @property
     def is_media(self) -> bool:
-        return self.has_file
+        return self.has_file or self.is_sticker
+
+    @property
+    def reply_to_message_id(self) -> str | None:
+        value = self.raw_data.get("reply_to_message_id")
+        return value if isinstance(value, str) and value else None
+
+    @property
+    def is_reply(self) -> bool:
+        return self.reply_to_message_id is not None
+
+    @property
+    def is_forwarded(self) -> bool:
+        value = self.raw_data.get("forwarded_from")
+        return isinstance(value, dict) and bool(value)
+
+    @property
+    def is_command(self) -> bool:
+        return self.text.startswith("/")
+
+    @property
+    def is_private(self) -> bool:
+        return self.chat_id.startswith("b")
+
+    @property
+    def is_user(self) -> bool:
+        return self.is_private
+
+    @property
+    def is_group(self) -> bool:
+        return self.chat_id.startswith("g")
+
+    @property
+    def is_channel(self) -> bool:
+        return self.chat_id.startswith("c")
+
+    @property
+    def has_link(self) -> bool:
+        return bool(re.search(
+            r"(?:https?://|www\\.)\\S+|@[A-Za-z0-9_]+|\\b\\d{1,3}(?:\\.\\d{1,3}){3}\\b",
+            self.text,
+            flags=re.IGNORECASE,
+        ))
+
+    @property
+    def time(self) -> str | None:
+        value = self.raw_data.get("time")
+        return str(value) if value is not None else None
+
+    @property
+    def is_edited(self) -> bool:
+        return self.raw_data.get("is_edited") is True
+
+    @property
+    def edited_text(self) -> str | None:
+        value = self.raw_data.get("edited_text")
+        return value if self.is_edited and isinstance(value, str) else None
+
+    @property
+    def sender_type(self) -> str | None:
+        value = self.raw_data.get("sender_type")
+        return value if isinstance(value, str) else None
+
+    @property
+    def forwarded_from(self) -> dict[str, Any] | None:
+        value = self.raw_data.get("forwarded_from")
+        return value if isinstance(value, dict) else None
+
+    @property
+    def sticker(self) -> dict[str, Any] | None:
+        value = self.raw_data.get("sticker")
+        return value if isinstance(value, dict) else None
+
+    @property
+    def is_sticker(self) -> bool:
+        return self.sticker is not None
+
+    @property
+    def contact_message(self) -> dict[str, Any] | None:
+        value = self.raw_data.get("contact_message")
+        return value if isinstance(value, dict) else None
+
+    @property
+    def is_contact(self) -> bool:
+        return self.contact_message is not None
+
+    @property
+    def has_any_media(self) -> bool:
+        return self.has_file or self.is_sticker
+
+    @property
+    def is_photo(self) -> bool:
+        return self._file_matches(
+            {"image/jpeg", "image/png", "image/webp", "image/bmp"},
+            {".jpg", ".jpeg", ".png", ".webp", ".bmp"},
+        )
+
+    @property
+    def is_video(self) -> bool:
+        return self._file_matches(
+            {"video/mp4", "video/webm", "video/quicktime", "video/x-msvideo"},
+            {".mp4", ".mov", ".avi", ".mkv", ".webm", ".3gp"},
+        )
+
+    @property
+    def is_gif(self) -> bool:
+        return self._file_matches({"image/gif"}, {".gif"})
+
+    @property
+    def is_audio(self) -> bool:
+        return self._file_matches(
+            {"audio/mpeg", "audio/mp4", "audio/ogg", "audio/wav", "audio/flac"},
+            {".mp3", ".m4a", ".ogg", ".wav", ".flac", ".opus"},
+        )
+
+    @property
+    def is_voice(self) -> bool:
+        file_data = self.file if isinstance(self.file, dict) else {}
+        media_type = str(file_data.get("type") or "").lower()
+        return media_type == "voice" or self._file_matches(
+            {"audio/ogg", "audio/opus"}, {".ogg", ".opus"}
+        )
+
+    @property
+    def is_document(self) -> bool:
+        return self._file_matches(
+            {"application/pdf"},
+            {".pdf", ".doc", ".docx", ".txt", ".xls", ".xlsx", ".ppt", ".pptx"},
+        )
+
+    def _file_matches(self, mime_types: set[str], extensions: set[str]) -> bool:
+        file_data = self.file if isinstance(self.file, dict) else {}
+        mime = str(file_data.get("mime_type") or "").lower()
+        media_type = str(file_data.get("type") or "").lower()
+        name = str(file_data.get("file_name") or "").lower()
+        if media_type in {"image", "photo"} and ".gif" not in name:
+            return bool(extensions.intersection({".jpg", ".jpeg", ".png", ".webp", ".bmp"})) and not mime.endswith("gif")
+        if media_type == "video":
+            return True
+        if media_type in {"audio", "music"}:
+            return True
+        if media_type in {"document", "file"} and ".pdf" in extensions:
+            return True
+        return mime in mime_types or any(name.endswith(ext) for ext in extensions)
+
+    @property
+    def sender_info(self) -> dict[str, Any]:
+        value = self.raw_data.get("sender")
+        return value if isinstance(value, dict) else {}
+
+    @property
+    def sender_first_name(self) -> str:
+        return str(self.sender_info.get("first_name") or "")
+
+    @property
+    def sender_last_name(self) -> str:
+        return str(self.sender_info.get("last_name") or "")
+
+    @property
+    def sender_name(self) -> str:
+        return " ".join(
+            part for part in (self.sender_first_name.strip(), self.sender_last_name.strip())
+            if part
+        ) or str(self.sender_info.get("name") or "")
+
+    @property
+    def sender_username(self) -> str:
+        return str(self.sender_info.get("username") or "").lstrip("@")
+
+    @property
+    async def author_info(self) -> dict[str, Any]:
+        if not self.sender_id:
+            return {}
+        result = await self.bot.get_chat(self.sender_id)
+        return result if isinstance(result, dict) else {}
+
+    @property
+    async def author_name(self) -> str:
+        if not self.sender_id:
+            return ""
+        result = await self.bot.get_name(chat_id=self.sender_id)
+        data = result.get("data", result) if isinstance(result, dict) else result
+        if isinstance(data, str):
+            return data
+        if not isinstance(data, dict):
+            return ""
+        full_name = " ".join(
+            part for part in (str(data.get("first_name") or "").strip(),
+                              str(data.get("last_name") or "").strip()) if part
+        )
+        return full_name or str(data.get("name") or data.get("title") or "")
+
+    @property
+    async def name(self) -> str:
+        return await self.author_name
+
+    @property
+    async def username(self) -> str:
+        if not self.sender_id:
+            return ""
+        result = await self.bot.get_username(chat_id=self.sender_id)
+        data = result.get("data", result) if isinstance(result, dict) else result
+        if isinstance(data, str):
+            return data
+        if isinstance(data, dict):
+            return str(data.get("username") or "")
+        return ""
 
     async def _reply_with(
         self, method_name: str, *args: Any, **options: Any
