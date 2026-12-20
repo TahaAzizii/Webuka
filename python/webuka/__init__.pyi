@@ -11,7 +11,7 @@ from .webhook import WebhookApp
 from .plugins import PluginManager
 from .storage import MemoryStateStore, SQLiteStateStore, StateCapacityError
 from .sync import Bot as Bot, SyncInlineMessage as SyncInlineMessage, SyncScheduledTask as SyncScheduledTask
-Robot: type[Webot]
+Robot: type["Webot"]
 from . import filters
 
 class WebukaError(RuntimeError): ...
