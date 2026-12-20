@@ -37,7 +37,6 @@ def test_sync_methods_fail_clearly_inside_running_loop():
 
 
 def test_sync_callback_handler_receives_inline_wrapper_and_can_reply(monkeypatch):
-    from webuka.sync import SyncInlineMessage
 
     bot = Bot("test-token")
     seen = []
@@ -337,7 +336,6 @@ def test_sync_conversation_cancel_and_snapshot_run_on_bot_loop(monkeypatch):
 
 def test_sync_wait_for_callback_returns_inline_wrapper(monkeypatch):
     from webuka import InlineMessage
-    from webuka.sync import SyncInlineMessage
 
     bot = Bot("test-token")
 
