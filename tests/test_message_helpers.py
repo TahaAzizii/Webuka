@@ -577,3 +577,52 @@ def test_typed_message_models_ignore_malformed_nested_values():
     assert message.contact_info is None
     assert message.forwarded_from_info is None
     assert message.aux_data_info is None
+
+
+def test_typed_update_envelope_normalizes_message_inline_and_unknown_events():
+    from webuka import InlineMessage, Update
+
+    bot = Webot("test-token")
+    message_update = Update.from_payload(bot, {
+        "type": "NewMessage",
+        "chat_id": "chat-1",
+        "new_message": {"message_id": "m1", "sender_id": "u1", "text": "hello"},
+    })
+    assert message_update.is_message
+    assert not message_update.is_inline_query
+    assert message_update.chat_id == "chat-1"
+    assert message_update.message.message_id == "m1"
+
+    inline_update = Update.from_payload(bot, {
+        "type": "ReceiveQuery",
+        "inline_message": {"chat_id": "chat-2", "aux_data": {"button_id": "ok"}},
+    })
+    assert inline_update.is_inline_query
+    assert isinstance(inline_update.inline_message, InlineMessage)
+    assert inline_update.inline_message.button_id == "ok"
+
+    event_update = Update.from_payload(bot, {
+        "type": "ChatUpdated",
+        "chat_id": "chat-3",
+        "chat": {"title": "Example"},
+    })
+    assert event_update.is_event
+    assert event_update.raw_data["chat"]["title"] == "Example"
+
+
+def test_typed_update_envelope_rejects_invalid_known_update_shapes():
+    from webuka import ProtocolError, Update
+
+    for payload in (
+        None,
+        {},
+        {"type": ""},
+        {"type": "NewMessage"},
+        {"type": "ReceiveQuery", "inline_message": []},
+    ):
+        try:
+            Update.from_payload(None, payload)
+        except ProtocolError:
+            pass
+        else:
+            raise AssertionError(f"invalid update payload accepted: {payload!r}")
