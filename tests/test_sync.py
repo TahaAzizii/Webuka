@@ -3,7 +3,7 @@ import threading
 
 import pytest
 
-from webuka import Bot, Webot
+from webuka import Bot, SyncInlineMessage, Webot
 
 
 def test_bot_is_a_real_sync_facade():
@@ -67,7 +67,7 @@ def test_sync_callback_handler_receives_inline_wrapper_and_can_reply(monkeypatch
             "aux_data": {"button_id": "open"},
         },
     }))
-    assert seen == [(True, True, "open", False, False, {"chat_id": "chat", "text": "received"})]
+    assert seen == [(True, True, "open", False, False, {"chat_id": "chat", "text": "received", "reply_to_message_id": "m"})]
 
 
 def test_sync_scheduled_message_returns_result_and_runs_once(monkeypatch):
