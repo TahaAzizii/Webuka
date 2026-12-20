@@ -679,3 +679,16 @@ def test_sqlite_store_refuses_invalid_database_without_overwriting_file(tmp_path
         raise AssertionError("invalid SQLite database must be rejected")
 
     assert path.read_bytes() == original
+
+
+def test_memory_state_store_json_payload_is_normalized_before_native_storage():
+    store = MemoryStateStore()
+
+    async def run():
+        await store.set("normalized", {"tuple": (1, 2), 3: "integer-key"})
+        assert await store.get("normalized") == {
+            "tuple": [1, 2],
+            "3": "integer-key",
+        }
+
+    asyncio.run(run())
