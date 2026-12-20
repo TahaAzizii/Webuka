@@ -11,7 +11,7 @@ A method name alone is not proof of compatibility. Before marking a feature comp
 
 - [x] `Webot` Async client and `Bot` Sync facade
 - [x] Familiar `@bot.on_message(...)` and message-type decorators
-- [x] Callback and inline-interaction handler registration, including Rubka-compatible inline-query prefix filters
+- [x] Callback decorators: `on_callback`, `on_callback_query`, `callback_query_handler`, and `callback_query` share one filtered dispatch path; inline-query prefix filters are also supported
 - [~] InlineMessage reply API and context metadata now cover reply/forward/command/chat type, edit/time, contact/sticker/media classification, sender-profile and async author lookups; full ReceiveQuery schema and callback variants still need contract verification
 - [x] Startup, shutdown, stop, readiness and runtime statistics
 - [x] Sync scheduled-task handle with cancel/result/exception and one reusable background event loop
