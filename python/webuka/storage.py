@@ -5,11 +5,11 @@ import asyncio
 import json
 import math
 import sqlite3
-import threading
 import time
 from contextlib import contextmanager
 from typing import Any
 
+from ._native import NativeMemoryStateStore
 from .errors import WebukaError
 from .validation import finite_number
 
@@ -43,85 +43,51 @@ def _encode(value: Any) -> str:
 
 
 class MemoryStateStore:
-    """Fast async state storage with TTL and a hard entry cap."""
+    """Rust-backed bounded in-memory JSON state storage with TTL."""
 
-    __slots__ = ("max_entries", "_data", "_lock")
+    __slots__ = ("max_entries", "_native")
 
     def __init__(self, *, max_entries: int = 10000) -> None:
         if isinstance(max_entries, bool) or not isinstance(max_entries, int) or max_entries < 1:
             raise ValueError("max_entries must be a positive integer")
         self.max_entries = max_entries
-        self._data: dict[tuple[str, str], tuple[float | None, str]] = {}
-        self._lock = threading.RLock()
-
-    def _purge_expired(self, now: float) -> None:
-        expired = [
-            key for key, (expires_at, _) in self._data.items()
-            if expires_at is not None and expires_at <= now
-        ]
-        for key in expired:
-            self._data.pop(key, None)
+        self._native = NativeMemoryStateStore(max_entries)
 
     async def get(self, key: str, *, namespace: str = "default", default: Any = None) -> Any:
-        identity = _validate_key(key, namespace)
-        with self._lock:
-            item = self._data.get(identity)
-            if item is None:
-                return default
-            expires_at, payload = item
-            if expires_at is not None and expires_at <= time.monotonic():
-                self._data.pop(identity, None)
-                return default
-            return json.loads(payload)
+        namespace, key = _validate_key(key, namespace)
+        return self._native.get(namespace, key, default)
 
     async def set(self, key: str, value: Any, *, namespace: str = "default", ttl: float | None = None) -> None:
-        identity = _validate_key(key, namespace)
+        namespace, key = _validate_key(key, namespace)
         payload = _encode(value)
         ttl = _validate_ttl(ttl)
-        expires_at = None if ttl is None else time.monotonic() + ttl
-        if expires_at is not None and not math.isfinite(expires_at):
-            raise ValueError("ttl is too large to represent an expiration time")
-        with self._lock:
-            self._purge_expired(time.monotonic())
-            if identity not in self._data and len(self._data) >= self.max_entries:
-                raise StateCapacityError(
-                    f"Memory state capacity reached ({self.max_entries} entries)"
-                )
-            self._data[identity] = (expires_at, payload)
+        normalized_value = json.loads(payload)
+        try:
+            self._native.set(namespace, key, normalized_value, ttl)
+        except RuntimeError as exc:
+            if str(exc).startswith("Memory state capacity reached"):
+                raise StateCapacityError(str(exc)) from exc
+            raise
 
     async def delete(self, key: str, *, namespace: str = "default") -> bool:
-        identity = _validate_key(key, namespace)
-        with self._lock:
-            return self._data.pop(identity, None) is not None
+        namespace, key = _validate_key(key, namespace)
+        return self._native.delete(namespace, key)
 
     async def clear(self, *, namespace: str | None = None) -> int:
         if namespace is not None and (not isinstance(namespace, str) or not namespace):
             raise ValueError("state namespace must be a non-empty string")
-        with self._lock:
-            if namespace is None:
-                count = len(self._data)
-                self._data.clear()
-                return count
-            keys = [identity for identity in self._data if identity[0] == namespace]
-            for identity in keys:
-                self._data.pop(identity, None)
-            return len(keys)
+        return self._native.clear(namespace)
 
     async def ttl(self, key: str, *, namespace: str = "default") -> float | None:
-        identity = _validate_key(key, namespace)
-        with self._lock:
-            item = self._data.get(identity)
-            if item is None:
-                return None
-            expires_at, _ = item
-            if expires_at is None:
-                return None
-            remaining = expires_at - time.monotonic()
-            if remaining <= 0:
-                self._data.pop(identity, None)
-                return None
-            return remaining
+        namespace, key = _validate_key(key, namespace)
+        return self._native.ttl(namespace, key)
 
+    def __len__(self) -> int:
+        return len(self._native)
+
+    @property
+    def remaining_capacity(self) -> int:
+        return self._native.remaining_capacity
 
 class SQLiteStateStore:
     """Persistent JSON state storage using only Python's standard library."""
