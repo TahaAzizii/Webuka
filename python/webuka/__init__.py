@@ -840,8 +840,38 @@ class Webot:
             close_unsubmitted()
             raise
         self._background_tasks.add(task)
-        task.add_done_callback(self._background_tasks.discard)
+        task.add_done_callback(self._background_task_done)
         return task
+
+    def _background_task_done(self, task: asyncio.Task) -> None:
+        self._background_tasks.discard(task)
+        if task.cancelled():
+            return
+        error = task.exception()
+        if error is None:
+            return
+        loop = task.get_loop()
+        if not self._error_handlers:
+            loop.call_exception_handler({
+                "message": "Webot background task failed",
+                "exception": error,
+                "task": task,
+            })
+            return
+        report_task = loop.create_task(self._report_handler_error(error))
+        report_task.add_done_callback(self._background_error_report_done)
+
+    @staticmethod
+    def _background_error_report_done(task: asyncio.Task) -> None:
+        if task.cancelled():
+            return
+        error = task.exception()
+        if error is not None:
+            task.get_loop().call_exception_handler({
+                "message": "Webot background task error handler failed",
+                "exception": error,
+                "task": task,
+            })
 
     def get_uptime(self) -> float:
         if self._started_at is None:

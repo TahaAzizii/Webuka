@@ -177,3 +177,50 @@ def test_add_task_accepts_existing_future():
         assert bot.get_stats()["background_tasks"] == 0
 
     asyncio.run(run())
+
+
+def test_background_task_failure_is_sent_to_error_handlers():
+    bot = Webot("test-token")
+    received = []
+
+    @bot.on_error()
+    async def on_error(instance, error):
+        received.append(error)
+
+    async def run():
+        async def broken_work():
+            raise ValueError("background task failed")
+
+        task = bot.add_task(broken_work())
+        await asyncio.gather(task, return_exceptions=True)
+        await asyncio.sleep(0)
+        assert len(received) == 1
+        assert isinstance(received[0], ValueError)
+        assert str(received[0]) == "background task failed"
+        assert not bot._background_tasks
+
+    asyncio.run(run())
+
+
+def test_background_task_failure_reaches_loop_when_no_error_handler():
+    bot = Webot("test-token")
+    contexts = []
+
+    async def run():
+        loop = asyncio.get_running_loop()
+        previous = loop.get_exception_handler()
+        loop.set_exception_handler(lambda _loop, context: contexts.append(context))
+        try:
+            async def broken_work():
+                raise RuntimeError("unhandled background failure")
+
+            task = bot.add_task(broken_work())
+            await asyncio.gather(task, return_exceptions=True)
+            await asyncio.sleep(0)
+            assert len(contexts) == 1
+            assert isinstance(contexts[0]["exception"], RuntimeError)
+            assert contexts[0]["message"] == "Webot background task failed"
+        finally:
+            loop.set_exception_handler(previous)
+
+    asyncio.run(run())
