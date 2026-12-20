@@ -1420,6 +1420,58 @@ class Update:
         )
 
     @property
+    def context(self) -> dict[str, Any]:
+        """Normalized event context; message payloads are nested-first, other events stay intact."""
+        if self.message is not None:
+            return self.message.raw_data
+        if self.inline_message is not None:
+            return self.inline_message.raw_data
+        return self.raw_data
+
+    @property
+    def sender_id(self) -> str:
+        value = self.context.get("sender_id")
+        return str(value) if value is not None else ""
+
+    @property
+    def message_id(self) -> str:
+        value = self.context.get("message_id")
+        return str(value) if value is not None else ""
+
+    @property
+    def text(self) -> str:
+        value = self.context.get("text")
+        return value if isinstance(value, str) else ""
+
+    @property
+    def chat_type(self) -> str:
+        value = self.context.get("chat_type")
+        return str(value) if value is not None else ""
+
+    @property
+    def sender_type(self) -> str:
+        value = self.context.get("sender_type")
+        return str(value) if value is not None else ""
+
+    @property
+    def time(self) -> str | None:
+        value = self.context.get("time")
+        return str(value) if value is not None else None
+
+    @property
+    def file(self) -> Any:
+        return self.context.get("file")
+
+    @property
+    def aux_data(self) -> Any:
+        return self.context.get("aux_data")
+
+    @property
+    def event_data(self) -> dict[str, Any]:
+        value = self.raw_data.get("event_data")
+        return value if isinstance(value, dict) else {}
+
+    @property
     def is_message(self) -> bool:
         return self.message is not None
 
