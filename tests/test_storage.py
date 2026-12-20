@@ -575,3 +575,57 @@ def test_webot_clears_lease_state_when_acquisition_is_rejected(tmp_path, monkeyp
     assert bot._polling_lease_owner is None
     assert bot._polling_lease_token is None
     assert bot.is_running is False
+
+
+def test_sqlite_fenced_write_rolls_back_after_persistence_error(tmp_path):
+    import sqlite3
+
+    path = str(tmp_path / "fenced-write-rollback.sqlite3")
+    store = SQLiteStateStore(path)
+
+    async def run():
+        token = await store.acquire_lease(
+            "poller", "worker", namespace="webuka.polling", ttl=30
+        )
+        assert token == 1
+        await store.set("cursor", "last-known-good", namespace="webuka.runtime")
+
+        connection = store._connect()
+        try:
+            connection.execute(
+                "CREATE TRIGGER reject_cursor_update "
+                "BEFORE UPDATE ON webuka_state "
+                "WHEN OLD.namespace='webuka.runtime' AND OLD.state_key='cursor' "
+                "BEGIN SELECT RAISE(ABORT, 'simulated persistence failure'); END"
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        try:
+            await store.set_with_lease(
+                "cursor", "must-not-commit", "poller", "worker", token,
+                namespace="webuka.runtime", lease_namespace="webuka.polling",
+            )
+        except sqlite3.IntegrityError as exc:
+            assert "simulated persistence failure" in str(exc)
+        else:
+            raise AssertionError("SQLite persistence failure must abort fenced write")
+
+        # The failed transaction must leave the previous committed value intact.
+        assert await store.get("cursor", namespace="webuka.runtime") == "last-known-good"
+
+        connection = store._connect()
+        try:
+            connection.execute("DROP TRIGGER reject_cursor_update")
+            connection.commit()
+        finally:
+            connection.close()
+
+        assert await store.set_with_lease(
+            "cursor", "recovered", "poller", "worker", token,
+            namespace="webuka.runtime", lease_namespace="webuka.polling",
+        ) is True
+        assert await store.get("cursor", namespace="webuka.runtime") == "recovered"
+
+    asyncio.run(run())
