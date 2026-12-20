@@ -1501,6 +1501,23 @@ class Webot:
             if lease_task is not None:
                 lease_task.cancel()
                 await asyncio.gather(lease_task, return_exceptions=True)
+            # Release ownership before user shutdown hooks: hooks may block, and
+            # the lease must not expire naturally while this Webot is exiting.
+            if (
+                self._polling_lease_token is not None
+                and self._polling_lease_owner is not None
+            ):
+                try:
+                    await self.state.release_lease(
+                        self.offset_key, self._polling_lease_owner,
+                        self._polling_lease_token, namespace="webuka.polling",
+                    )
+                except BaseException as exc:
+                    if shutdown_error is None:
+                        shutdown_error = exc
+                finally:
+                    self._polling_lease_token = None
+                    self._polling_lease_owner = None
             pending_tasks = tuple(self._background_tasks)
             for task in pending_tasks:
                 task.cancel()
@@ -1520,21 +1537,6 @@ class Webot:
                     shutdown_error = exc
             finally:
                 self._stop_event = None
-            if (
-                self._polling_lease_token is not None
-                and self._polling_lease_owner is not None
-            ):
-                try:
-                    await self.state.release_lease(
-                        self.offset_key, self._polling_lease_owner,
-                        self._polling_lease_token, namespace="webuka.polling",
-                    )
-                except BaseException as exc:
-                    if shutdown_error is None:
-                        shutdown_error = exc
-                finally:
-                    self._polling_lease_token = None
-                    self._polling_lease_owner = None
             if shutdown_error is not None and not active_exception:
                 raise shutdown_error
 
