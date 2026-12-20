@@ -140,6 +140,182 @@ class Message:
     def is_channel(self) -> bool:
         return self.chat_type.casefold() == "channel"
 
+    @property
+    def reply_to_message_id(self) -> str | None:
+        value = self.raw_data.get("reply_to_message_id")
+        return value if isinstance(value, str) and value else None
+
+    @property
+    def sticker(self) -> dict[str, Any] | None:
+        value = self.raw_data.get("sticker")
+        return value if isinstance(value, dict) else None
+
+    @property
+    def poll(self) -> dict[str, Any] | None:
+        value = self.raw_data.get("poll")
+        return value if isinstance(value, dict) else None
+
+    @property
+    def contact_message(self) -> dict[str, Any] | None:
+        value = self.raw_data.get("contact_message") or self.raw_data.get("contact")
+        return value if isinstance(value, dict) else None
+
+    @property
+    def live_location(self) -> dict[str, Any] | None:
+        value = self.raw_data.get("live_location")
+        return value if isinstance(value, dict) else None
+
+    @property
+    def forwarded_from(self) -> dict[str, Any] | None:
+        value = self.raw_data.get("forwarded_from")
+        return value if isinstance(value, dict) else None
+
+    @property
+    def has_media(self) -> bool:
+        return any((self.has_file, self.sticker, self.poll, self.location, self.live_location))
+
+    @property
+    def file_id(self) -> str | None:
+        value = self.file.get("file_id") if isinstance(self.file, dict) else None
+        return value if isinstance(value, str) and value else None
+
+    @property
+    def file_name(self) -> str | None:
+        value = self.file.get("file_name") if isinstance(self.file, dict) else None
+        return value if isinstance(value, str) and value else None
+
+    @property
+    def file_size(self) -> int | str | None:
+        if not isinstance(self.file, dict):
+            return None
+        value = self.file.get("size", self.file.get("file_size"))
+        return value if isinstance(value, (int, str)) and not isinstance(value, bool) else None
+
+    @property
+    def mime_type(self) -> str | None:
+        if not isinstance(self.file, dict):
+            return None
+        value = self.file.get("mime_type") or self.file.get("mimeType")
+        return value if isinstance(value, str) and value else None
+
+    @property
+    def media_type(self) -> str | None:
+        if not isinstance(self.file, dict):
+            return None
+        value = self.file.get("type") or self.raw_data.get("media_type")
+        return value if isinstance(value, str) and value else None
+
+    @property
+    def metadata(self) -> dict[str, Any]:
+        value = self.raw_data.get("metadata")
+        return value if isinstance(value, dict) else {}
+
+    @property
+    def meta_types(self) -> list[str]:
+        parts = self.metadata.get("meta_data_parts", [])
+        if not isinstance(parts, list):
+            return []
+        return [part["type"] for part in parts if isinstance(part, dict) and isinstance(part.get("type"), str)]
+
+    @property
+    def has_metadata(self) -> bool:
+        return bool(self.meta_types)
+
+    @property
+    def meta_links(self) -> list[str]:
+        parts = self.metadata.get("meta_data_parts", [])
+        if not isinstance(parts, list):
+            return []
+        return [part["link_url"] for part in parts if isinstance(part, dict) and part.get("type") == "Link" and isinstance(part.get("link_url"), str)]
+
+    @property
+    def has_link(self) -> bool:
+        return "Link" in self.meta_types or "http://" in self.text.casefold() or "https://" in self.text.casefold()
+
+    @property
+    def is_bold(self) -> bool:
+        return "Bold" in self.meta_types
+
+    @property
+    def is_italic(self) -> bool:
+        return "Italic" in self.meta_types
+
+    @property
+    def is_strike(self) -> bool:
+        return "Strike" in self.meta_types
+
+    @property
+    def is_underline(self) -> bool:
+        return "Underline" in self.meta_types
+
+    @property
+    def is_quote(self) -> bool:
+        return "Quote" in self.meta_types
+
+    @property
+    def is_spoiler(self) -> bool:
+        return "Spoiler" in self.meta_types
+
+    @property
+    def is_pre(self) -> bool:
+        return "Pre" in self.meta_types
+
+    @property
+    def is_mono(self) -> bool:
+        return "Mono" in self.meta_types
+
+    @property
+    def is_link_meta(self) -> bool:
+        return "Link" in self.meta_types
+
+    @property
+    def is_formatted(self) -> bool:
+        return any(style in self.meta_types for style in ("Bold", "Italic", "Strike", "Underline", "Quote", "Spoiler", "Pre", "Mono"))
+
+    def _file_has_extension(self, *extensions: str) -> bool:
+        name = self.file_name
+        return bool(name and name.casefold().endswith(tuple(ext.casefold() for ext in extensions)))
+
+    @property
+    def is_photo(self) -> bool:
+        return self._file_has_extension(".jpg", ".jpeg", ".png", ".webp", ".bmp")
+
+    @property
+    def is_video(self) -> bool:
+        return self._file_has_extension(".mp4", ".mov", ".avi", ".mkv", ".webm")
+
+    @property
+    def is_gif(self) -> bool:
+        return self._file_has_extension(".gif")
+
+    @property
+    def is_audio(self) -> bool:
+        return self._file_has_extension(".mp3", ".wav", ".ogg", ".oga", ".opus", ".m4a", ".flac")
+
+    @property
+    def is_music(self) -> bool:
+        return self.is_audio and not self.is_voice
+
+    @property
+    def is_voice(self) -> bool:
+        return self._file_has_extension(".ogg", ".oga", ".opus", ".m4a")
+
+    @property
+    def is_document(self) -> bool:
+        return self._file_has_extension(".pdf", ".doc", ".docx", ".txt", ".xls", ".xlsx", ".ppt", ".pptx")
+
+    @property
+    def is_archive(self) -> bool:
+        return self._file_has_extension(".zip", ".rar", ".7z", ".tar", ".gz")
+
+    @property
+    def is_executable(self) -> bool:
+        return self._file_has_extension(".exe", ".msi", ".bat", ".sh")
+
+    @property
+    def is_font(self) -> bool:
+        return self._file_has_extension(".ttf", ".otf", ".woff", ".woff2")
+
     async def reply(self, text: str, **options: Any) -> dict[str, Any]:
         if not self.chat_id:
             raise ValueError("Cannot reply: this update has no chat_id")
