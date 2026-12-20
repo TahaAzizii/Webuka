@@ -62,9 +62,9 @@ def contains(value: str, *, case_sensitive: bool = False) -> Filter:
     if not isinstance(value, str): raise TypeError("contains value must be a string")
     return Filter(lambda message: _native(message, "contains", value, case_sensitive=case_sensitive))
 
-def regex(pattern: str, flags: int = 0) -> Callable[[Any], bool]:
-    """Compile a linear-time Rust regex; look-around and backreferences are unsupported."""
-    return NativeRegexFilter(pattern, flags)
+def regex(pattern: str, flags: int = 0) -> Filter:
+    """Compile a linear-time Rust regex as a composable filter."""
+    return Filter(NativeRegexFilter(pattern, flags))
 
 def sender(*sender_ids: str) -> Filter: return Filter(lambda m: _native(m, "sender", *sender_ids))
 def chat(*chat_ids: str) -> Filter: return Filter(lambda m: _native(m, "chat", *chat_ids))

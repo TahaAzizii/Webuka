@@ -35,3 +35,15 @@ def test_filters_support_boolean_operators_and_async_predicates():
         assert not await (~filters.is_command.start)(message)
         assert await (filters.command("start") & filters.group)(message)
     asyncio.run(run())
+
+
+def test_regex_filter_composes_with_shortcuts_and_async_predicates():
+    message = make_message("hello /start")
+    async def delayed_true(value):
+        await asyncio.sleep(0)
+        return True
+    async def run():
+        assert await (filters.regex(r"hello") & filters.group)(message)
+        assert await (filters.regex(r"^/start") | delayed_true)(message)
+        assert not await (~filters.regex(r"hello"))(message)
+    asyncio.run(run())
