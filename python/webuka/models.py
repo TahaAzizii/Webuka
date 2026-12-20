@@ -988,3 +988,61 @@ class InlineMessage:
             f"InlineMessage(chat_id={self.chat_id!r}, message_id={self.message_id!r}, "
             f"button_id={self.button_id!r})"
         )
+
+@dataclass(slots=True, frozen=True)
+class Update:
+    """Typed envelope for a Rubika update, preserving unknown event payloads."""
+
+    type: str
+    chat_id: str | None
+    raw_data: dict[str, Any]
+    message: Message | None = None
+    inline_message: InlineMessage | None = None
+
+    @classmethod
+    def from_payload(cls, bot: Any, value: Any) -> Update:
+        if not isinstance(value, dict):
+            raise ProtocolError("update payload must be an object")
+        update_type = value.get("type")
+        if not isinstance(update_type, str) or not update_type.strip():
+            raise ProtocolError("update type must be a non-empty string")
+        chat_id_value = value.get("chat_id")
+        chat_id = chat_id_value if isinstance(chat_id_value, str) else None
+        message = None
+        inline_message = None
+        if update_type in {"NewMessage", "UpdatedMessage"}:
+            message_key = "new_message" if "new_message" in value else "updated_message"
+            if message_key not in value:
+                raise ProtocolError(f"{update_type} update is missing its message payload")
+            message = Message(bot, value)
+            chat_id = message.chat_id or chat_id
+        elif update_type == "ReceiveQuery":
+            payload = value.get("inline_message")
+            if not isinstance(payload, dict):
+                raise ProtocolError("ReceiveQuery update requires an inline_message object")
+            inline_message = InlineMessage(bot, payload)
+            chat_id = inline_message.chat_id or chat_id
+        return cls(
+            type=update_type,
+            chat_id=chat_id,
+            raw_data=dict(value),
+            message=message,
+            inline_message=inline_message,
+        )
+
+    @property
+    def is_message(self) -> bool:
+        return self.message is not None
+
+    @property
+    def is_inline_query(self) -> bool:
+        return self.inline_message is not None
+
+    @property
+    def is_edited_message(self) -> bool:
+        return self.type == "UpdatedMessage"
+
+    @property
+    def is_event(self) -> bool:
+        return self.message is None and self.inline_message is None
+
