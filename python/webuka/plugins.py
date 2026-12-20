@@ -33,6 +33,8 @@ class PluginManager:
                 pass
 
     async def load(self, plugin: Any, *, name: str | None = None) -> str:
+        if getattr(self.bot, "_background_tasks_closing", False):
+            raise RuntimeError("cannot load plugins while Webot is shutting down")
         if isinstance(plugin, str):
             # Importing a plugin executes its module code; only load trusted modules.
             plugin = importlib.import_module(plugin)
