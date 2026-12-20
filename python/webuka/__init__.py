@@ -733,9 +733,11 @@ class Webot:
             parsed_url = urlsplit(url)
             hostname = parsed_url.hostname
         except ValueError:
+            parsed_url = None
             hostname = None
         if (
-            parsed_url.scheme.lower() != "https"
+            parsed_url is None
+            or parsed_url.scheme.lower() != "https"
             or not hostname
             or parsed_url.username is not None
             or parsed_url.password is not None
