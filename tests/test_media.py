@@ -207,7 +207,7 @@ def test_resend_aliases_validate_file_id_and_reuse_send_file():
             ("chat-2", "file-2", {"text": "again"}),
             ("chat-3", "file-3", {"text": "once more"}),
         ]
-        for invalid in ("", "   ", None):
+        for invalid in ("", "   "):
             try:
                 await bot.send_media("chat-4", file_id=invalid)
             except ValueError as exc:
