@@ -629,3 +629,36 @@ def test_sqlite_fenced_write_rolls_back_after_persistence_error(tmp_path):
         assert await store.get("cursor", namespace="webuka.runtime") == "recovered"
 
     asyncio.run(run())
+
+
+def test_sqlite_fenced_write_lock_wait_does_not_block_event_loop(tmp_path):
+    import sqlite3
+
+    path = str(tmp_path / "fenced-write-async-lock.sqlite3")
+    store = SQLiteStateStore(path, timeout=0.05)
+    blocker = store._connect()
+    blocker.execute("BEGIN IMMEDIATE")
+
+    async def run():
+        try:
+            operation = asyncio.create_task(
+                store.set_with_lease(
+                    "cursor", "value", "poller", "worker", 1,
+                    namespace="webuka.runtime", lease_namespace="webuka.polling",
+                )
+            )
+            # This coroutine must get scheduled while SQLite waits in its
+            # worker thread for the write lock to time out.
+            await asyncio.wait_for(asyncio.sleep(0.01), timeout=0.03)
+            assert not operation.done()
+            try:
+                await operation
+            except sqlite3.OperationalError as exc:
+                assert "locked" in str(exc).lower()
+            else:
+                raise AssertionError("locked fenced write should time out")
+        finally:
+            blocker.rollback()
+            blocker.close()
+
+    asyncio.run(run())
