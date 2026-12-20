@@ -9,6 +9,206 @@ from typing import Any
 from .errors import ProtocolError
 
 
+def _payload_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _payload_str(data: dict[str, Any], key: str) -> str | None:
+    value = data.get(key)
+    return value if isinstance(value, str) else None
+
+
+def _payload_int(data: dict[str, Any], key: str) -> int | None:
+    value = data.get(key)
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+@dataclass(slots=True, frozen=True)
+class FileInfo:
+    file_id: str | None = None
+    file_name: str | None = None
+    size: int | str | None = None
+    mime_type: str | None = None
+    media_type: str | None = None
+
+    @classmethod
+    def from_payload(cls, value: Any) -> FileInfo | None:
+        data = _payload_dict(value)
+        if not data:
+            return None
+        size = data.get("size", data.get("file_size"))
+        if isinstance(size, bool) or not isinstance(size, (int, str)):
+            size = None
+        return cls(
+            file_id=_payload_str(data, "file_id"),
+            file_name=_payload_str(data, "file_name"),
+            size=size,
+            mime_type=_payload_str(data, "mime_type") or _payload_str(data, "mimeType"),
+            media_type=_payload_str(data, "type"),
+        )
+
+
+@dataclass(slots=True, frozen=True)
+class StickerInfo:
+    sticker_id: str | None = None
+    emoji_character: str | None = None
+    file: FileInfo | None = None
+
+    @classmethod
+    def from_payload(cls, value: Any) -> StickerInfo | None:
+        data = _payload_dict(value)
+        if not data:
+            return None
+        return cls(
+            sticker_id=_payload_str(data, "sticker_id"),
+            emoji_character=_payload_str(data, "emoji_character"),
+            file=FileInfo.from_payload(data.get("file")),
+        )
+
+
+@dataclass(slots=True, frozen=True)
+class PollStatusInfo:
+    state: str | None = None
+    selection_index: int | None = None
+    percent_vote_options: tuple[int, ...] = ()
+    total_vote: int | None = None
+    show_total_votes: bool | None = None
+
+    @classmethod
+    def from_payload(cls, value: Any) -> PollStatusInfo:
+        data = _payload_dict(value)
+        percentages = data.get("percent_vote_options", [])
+        if not isinstance(percentages, list):
+            percentages = []
+        safe_percentages = tuple(
+            item for item in percentages
+            if isinstance(item, int) and not isinstance(item, bool)
+        )
+        show = data.get("show_total_votes")
+        return cls(
+            state=_payload_str(data, "state"),
+            selection_index=_payload_int(data, "selection_index"),
+            percent_vote_options=safe_percentages,
+            total_vote=_payload_int(data, "total_vote"),
+            show_total_votes=show if isinstance(show, bool) else None,
+        )
+
+
+@dataclass(slots=True, frozen=True)
+class PollInfo:
+    question: str | None = None
+    options: tuple[str, ...] = ()
+    poll_status: PollStatusInfo = PollStatusInfo()
+
+    @classmethod
+    def from_payload(cls, value: Any) -> PollInfo | None:
+        data = _payload_dict(value)
+        if not data:
+            return None
+        options = data.get("options", [])
+        if not isinstance(options, list):
+            options = []
+        return cls(
+            question=_payload_str(data, "question"),
+            options=tuple(item for item in options if isinstance(item, str)),
+            poll_status=PollStatusInfo.from_payload(data.get("poll_status")),
+        )
+
+
+@dataclass(slots=True, frozen=True)
+class LocationInfo:
+    latitude: str | None = None
+    longitude: str | None = None
+
+    @classmethod
+    def from_payload(cls, value: Any) -> LocationInfo | None:
+        data = _payload_dict(value)
+        if not data:
+            return None
+        return cls(
+            latitude=_payload_str(data, "latitude"),
+            longitude=_payload_str(data, "longitude"),
+        )
+
+
+@dataclass(slots=True, frozen=True)
+class LiveLocationInfo:
+    start_time: str | None = None
+    live_period: int | None = None
+    current_location: LocationInfo | None = None
+    user_id: str | None = None
+    status: str | None = None
+    last_update_time: str | None = None
+
+    @classmethod
+    def from_payload(cls, value: Any) -> LiveLocationInfo | None:
+        data = _payload_dict(value)
+        if not data:
+            return None
+        return cls(
+            start_time=_payload_str(data, "start_time"),
+            live_period=_payload_int(data, "live_period"),
+            current_location=LocationInfo.from_payload(data.get("current_location")),
+            user_id=_payload_str(data, "user_id"),
+            status=_payload_str(data, "status"),
+            last_update_time=_payload_str(data, "last_update_time"),
+        )
+
+
+@dataclass(slots=True, frozen=True)
+class ContactInfo:
+    phone_number: str | None = None
+    first_name: str | None = None
+    last_name: str | None = None
+
+    @classmethod
+    def from_payload(cls, value: Any) -> ContactInfo | None:
+        data = _payload_dict(value)
+        if not data:
+            return None
+        return cls(
+            phone_number=_payload_str(data, "phone_number"),
+            first_name=_payload_str(data, "first_name"),
+            last_name=_payload_str(data, "last_name"),
+        )
+
+
+@dataclass(slots=True, frozen=True)
+class ForwardedFromInfo:
+    type_from: str | None = None
+    message_id: str | None = None
+    from_chat_id: str | None = None
+    from_sender_id: str | None = None
+
+    @classmethod
+    def from_payload(cls, value: Any) -> ForwardedFromInfo | None:
+        data = _payload_dict(value)
+        if not data:
+            return None
+        return cls(
+            type_from=_payload_str(data, "type_from"),
+            message_id=_payload_str(data, "message_id"),
+            from_chat_id=_payload_str(data, "from_chat_id"),
+            from_sender_id=_payload_str(data, "from_sender_id"),
+        )
+
+
+@dataclass(slots=True, frozen=True)
+class AuxDataInfo:
+    start_id: str | None = None
+    button_id: str | None = None
+
+    @classmethod
+    def from_payload(cls, value: Any) -> AuxDataInfo | None:
+        data = _payload_dict(value)
+        if not data:
+            return None
+        return cls(
+            start_id=_payload_str(data, "start_id"),
+            button_id=_payload_str(data, "button_id"),
+        )
+
+
 @dataclass(slots=True)
 class JoinResult:
     """Partial result for a membership check across multiple chats."""
@@ -140,6 +340,38 @@ class Message:
     @property
     def is_channel(self) -> bool:
         return self.chat_type.casefold() == "channel"
+
+    @property
+    def file_info(self) -> FileInfo | None:
+        return FileInfo.from_payload(self.file)
+
+    @property
+    def sticker_info(self) -> StickerInfo | None:
+        return StickerInfo.from_payload(self.sticker)
+
+    @property
+    def poll_info(self) -> PollInfo | None:
+        return PollInfo.from_payload(self.poll)
+
+    @property
+    def location_info(self) -> LocationInfo | None:
+        return LocationInfo.from_payload(self.location)
+
+    @property
+    def live_location_info(self) -> LiveLocationInfo | None:
+        return LiveLocationInfo.from_payload(self.live_location)
+
+    @property
+    def contact_info(self) -> ContactInfo | None:
+        return ContactInfo.from_payload(self.contact_message)
+
+    @property
+    def forwarded_from_info(self) -> ForwardedFromInfo | None:
+        return ForwardedFromInfo.from_payload(self.forwarded_from)
+
+    @property
+    def aux_data_info(self) -> AuxDataInfo | None:
+        return AuxDataInfo.from_payload(self.aux_data)
 
     @property
     def reply_to_message_id(self) -> str | None:
