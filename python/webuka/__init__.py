@@ -397,10 +397,12 @@ class Webot:
         return await self.api.add_member_chat(**params)
 
     async def ban_members_chat(self, **params: Any) -> dict[str, Any]:
-        return await self.api.ban_members_chat(**params)
+        """Compatibility alias for the documented banChatMember endpoint."""
+        return await self.ban_chat_member(**params)
 
     async def unban_chat_members(self, **params: Any) -> dict[str, Any]:
-        return await self.api.unban_chat_members(**params)
+        """Compatibility alias for the documented unbanChatMember endpoint."""
+        return await self.unban_chat_member(**params)
 
     async def restrict_chat_member(self, **params: Any) -> dict[str, Any]:
         return await self.api.restrict_chat_member(**params)
