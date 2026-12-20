@@ -277,9 +277,9 @@ class Message:
         self.raw_data = raw
         self.chat_id = str(update.get("chat_id") or raw.get("chat_id") or "")
         self.chat_type = str(raw.get("chat_type") or update.get("chat_type") or "")
-        self.message_id = str(raw.get("message_id") or "")
-        self.sender_id = str(raw.get("sender_id") or "")
-        self.text = str(raw.get("text") or "")
+        self.message_id = str(raw.get("message_id") or update.get("message_id") or "")
+        self.sender_id = str(raw.get("sender_id") or update.get("sender_id") or "")
+        self.text = str(raw.get("text") or update.get("text") or "")
         self.args: list[str] = (
             self.text.lstrip()[1:].split()[1:]
             if self.text.lstrip().startswith("/") and len(self.text.lstrip().split()) > 1
