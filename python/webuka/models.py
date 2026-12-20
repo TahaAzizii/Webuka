@@ -414,6 +414,66 @@ class InlineMessage:
 
     answer = reply
 
+    @property
+    def is_text(self) -> bool:
+        return bool(self.text)
+
+    @property
+    def has_file(self) -> bool:
+        return isinstance(self.file, dict) and bool(self.file)
+
+    @property
+    def is_media(self) -> bool:
+        return self.has_file
+
+    async def _reply_with(
+        self, method_name: str, *args: Any, **options: Any
+    ) -> dict[str, Any]:
+        if not self.chat_id:
+            raise ValueError("Cannot reply: this inline interaction has no chat_id")
+        if self.message_id:
+            options.setdefault("reply_to_message_id", self.message_id)
+        method = getattr(self.bot, method_name, None)
+        if not callable(method):
+            raise TypeError(f"Bot does not provide {method_name}()")
+        return await method(self.chat_id, *args, **options)
+
+    async def reply_file(self, file_id: str, **params: Any) -> dict[str, Any]:
+        return await self._reply_with("send_file", file_id, **params)
+
+    async def reply_image(self, path: str, **params: Any) -> dict[str, Any]:
+        return await self._reply_with("send_image", path, **params)
+
+    reply_photo = reply_image
+
+    async def reply_video(self, path: str, **params: Any) -> dict[str, Any]:
+        return await self._reply_with("send_video", path, **params)
+
+    async def reply_document(self, path: str, **params: Any) -> dict[str, Any]:
+        return await self._reply_with("send_document", path, **params)
+
+    async def reply_gif(self, path: str, **params: Any) -> dict[str, Any]:
+        return await self._reply_with("send_gif", path, **params)
+
+    async def reply_sticker(self, sticker_id: str, **params: Any) -> dict[str, Any]:
+        return await self._reply_with("send_sticker", sticker_id, **params)
+
+    async def edit(self, text: str, **options: Any) -> dict[str, Any]:
+        if not self.chat_id or not self.message_id:
+            raise ValueError(
+                "Cannot edit inline interaction: chat_id or message_id is missing"
+            )
+        return await self.bot.edit_message_text(
+            self.chat_id, self.message_id, text, **options
+        )
+
+    async def delete(self) -> dict[str, Any]:
+        if not self.chat_id or not self.message_id:
+            raise ValueError(
+                "Cannot delete inline interaction: chat_id or message_id is missing"
+            )
+        return await self.bot.delete_message(self.chat_id, self.message_id)
+
     def __repr__(self) -> str:
         return (
             f"InlineMessage(chat_id={self.chat_id!r}, message_id={self.message_id!r}, "
