@@ -869,3 +869,49 @@ def test_background_failure_during_shutdown_does_not_spawn_error_handler_task():
             loop.set_exception_handler(previous_handler)
 
     asyncio.run(run())
+
+
+def test_dispatch_groups_preserve_chat_fifo_and_share_global_concurrency_limit():
+    bot = Webot("test-token", max_concurrent_handlers=2)
+    seen = []
+    per_chat = {"alpha": [], "beta": []}
+    active = 0
+    peak_active = 0
+
+    async def fake_get_updates(**kwargs):
+        return {
+            "data": {
+                "updates": [
+                    {"type": "NewMessage", "chat_id": "alpha", "new_message": {"chat_id": "alpha", "message_id": "a1"}},
+                    {"type": "NewMessage", "chat_id": "beta", "new_message": {"chat_id": "beta", "message_id": "b1"}},
+                    {"type": "NewMessage", "chat_id": "alpha", "new_message": {"chat_id": "alpha", "message_id": "a2"}},
+                    {"type": "NewMessage", "chat_id": "beta", "new_message": {"chat_id": "beta", "message_id": "b2"}},
+                ]
+            }
+        }
+
+    async def dispatch(update):
+        nonlocal active, peak_active
+        chat = update["chat_id"]
+        message_id = update["new_message"]["message_id"]
+        active += 1
+        peak_active = max(peak_active, active)
+        seen.append(("start", chat, message_id))
+        await asyncio.sleep(0.01)
+        per_chat[chat].append(message_id)
+        seen.append(("end", chat, message_id))
+        active -= 1
+        if len(seen) == 16:
+            await bot.stop()
+
+    bot.get_updates = fake_get_updates
+    bot._dispatch_update = dispatch
+
+    async def run():
+        await bot.start()
+        assert per_chat == {"alpha": ["a1", "a2"], "beta": ["b1", "b2"]}
+        assert 1 < peak_active <= 2
+        assert active == 0
+        assert not bot.is_running
+
+    asyncio.run(run())
