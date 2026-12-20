@@ -9,7 +9,7 @@ from .conversations import Conversation, ConversationManager
 from .webhook import WebhookApp
 from .plugins import PluginManager
 from .storage import MemoryStateStore, SQLiteStateStore, StateCapacityError
-from .sync import Bot as Bot, SyncScheduledTask as SyncScheduledTask
+from .sync import Bot as Bot, SyncInlineMessage as SyncInlineMessage, SyncScheduledTask as SyncScheduledTask
 from . import filters
 
 class WebukaError(RuntimeError): ...

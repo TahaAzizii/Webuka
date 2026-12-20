@@ -15,7 +15,7 @@ A method name alone is not proof of compatibility. Before marking a feature comp
 - [~] Full InlineMessage/ReceiveQuery schema and all callback variants
 - [x] Startup, shutdown, stop, readiness and runtime statistics
 - [x] Sync scheduled-task handle with cancel/result/exception and one reusable background event loop
-- [ ] Full Sync conversation context manager
+- [x] Sync conversation context manager, manager methods and shutdown cancellation
 - [x] Nested Router inclusion, cycle rejection and error isolation
 - [~] Router stop/propagation controls
 - [x] Before/after/error middleware manager
@@ -44,6 +44,7 @@ A method name alone is not proof of compatibility. Before marking a feature comp
 - [~] Message author, membership/admin/creator checks, copy and forward helpers; response schema tests remain
 - [~] `sendSticker`, `send_button_join`, `send_button_link`, `closePoll` and translation wrappers; external API contract still needs live verification
 - [x] Basic Message/InlineMessage context and raw payload access
+- [x] Public `SyncInlineMessage` wrapper export with blocking `reply()` / `answer()` methods
 - [~] Message type detection; complete media, author, metadata and link properties remain
 - [x] Handler removal, event registration/removal and event dispatch
 - [~] `setCommands` wrapper; server-side behavior needs integration tests
