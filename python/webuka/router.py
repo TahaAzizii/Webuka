@@ -108,6 +108,10 @@ class Router:
         routing_update = dict(update)
         if update_type == "ReceiveQuery":
             routing_update["inline_message"] = context.raw_data
+        elif update_type == "NewMessage":
+            routing_update["new_message"] = context.raw_data
+        elif update_type == "UpdatedMessage":
+            routing_update["updated_message"] = context.raw_data
 
         invoked = 0
         for router in self._walk():
