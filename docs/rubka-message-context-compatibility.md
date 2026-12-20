@@ -58,7 +58,7 @@ The rule applies by default to every update family:
   event-specific fields are already available without manual extraction.
 
 Nested payload values always take precedence over conflicting outer values. The same
-normalization is used by direct handlers, typed `Update.from_payload()`, and Routers.
+normalization is used by direct handlers, typed `Update.from_payload()`, and Routers. Router and command matching also use the normalized nested message payload, so conflicting outer text or IDs cannot hide the actual message. Official webhook envelopes retain outer delivery metadata such as `update_id`, and `Update.from_payload()` accepts those official envelopes directly.
 
 
 
