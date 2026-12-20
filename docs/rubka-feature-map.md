@@ -57,7 +57,7 @@ This file is a roadmap; the detailed branch status is maintained in [compatibili
 - [x] File metadata lookup, streaming download and size boundaries
 - [x] Image, video, document, file, music, voice, GIF and sticker helpers
 - [~] Reuse existing file IDs and Rubka-compatible `re_send` / `resend_media` helpers; mini-GIF and bot-avatar helpers remain
-- [~] Rust-enforced size limits and filename-based MIME inference; content sniffing, progress callbacks and dedicated bounded parallel transfer scheduling remain
+- [~] Rust-enforced size limits and native filename-based MIME inference for common media/document/archive types; content sniffing, progress callbacks and dedicated bounded parallel transfer scheduling remain
 
 ## 6. Conversations and state
 
