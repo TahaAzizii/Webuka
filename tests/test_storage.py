@@ -1,5 +1,19 @@
 import asyncio
 
+import multiprocessing
+
+
+def _acquire_lease_in_child_process(database_path, result_queue):
+    async def acquire():
+        store = SQLiteStateStore(database_path)
+        token = await store.acquire_lease(
+            "crash-recovery", "child-process", namespace="webuka.polling", ttl=0.25
+        )
+        result_queue.put(token)
+
+    asyncio.run(acquire())
+
+
 from webuka import MemoryStateStore, SQLiteStateStore, StateCapacityError, Webot
 
 
@@ -334,3 +348,51 @@ def test_sqlite_fenced_state_write_and_lease_takeover_are_serialized(tmp_path):
         assert await second.get("cursor", namespace="webuka.runtime") == "first-cursor"
 
     asyncio.run(run())
+
+
+def test_sqlite_lease_recovers_after_owner_process_exits_without_release(tmp_path):
+    database = str(tmp_path / "process-crash-recovery.sqlite3")
+    context = multiprocessing.get_context("spawn")
+    result_queue = context.Queue()
+    process = context.Process(
+        target=_acquire_lease_in_child_process,
+        args=(database, result_queue),
+    )
+    process.start()
+    try:
+        child_token = result_queue.get(timeout=10)
+        process.join(timeout=10)
+        assert process.exitcode == 0
+        assert child_token == 1
+
+        # The child has exited without calling release_lease. The next process
+        # can take over only after the persisted lease expiration.
+        import time
+        time.sleep(0.30)
+
+        async def run():
+            store = SQLiteStateStore(database)
+            replacement_token = await store.acquire_lease(
+                "crash-recovery", "replacement-process",
+                namespace="webuka.polling", ttl=5,
+            )
+            assert replacement_token == 2
+
+            assert await store.set_with_lease(
+                "cursor", "stale", "crash-recovery", "child-process",
+                child_token, namespace="webuka.runtime",
+                lease_namespace="webuka.polling",
+            ) is False
+            assert await store.set_with_lease(
+                "cursor", "fresh", "crash-recovery", "replacement-process",
+                replacement_token, namespace="webuka.runtime",
+                lease_namespace="webuka.polling",
+            ) is True
+            assert await store.get("cursor", namespace="webuka.runtime") == "fresh"
+
+        asyncio.run(run())
+    finally:
+        if process.is_alive():
+            process.terminate()
+            process.join(timeout=5)
+        result_queue.close()
