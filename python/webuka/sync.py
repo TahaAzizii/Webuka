@@ -420,7 +420,7 @@ class Bot:
                 raise TypeError("Bot handlers must be regular def functions; use Webot for async handlers")
 
             async def dispatch(_webot: Any, message: Any) -> None:
-                await asyncio.to_thread(function, self, SyncMessage(self, message))
+                await self._invoke_sync_handler(function, self, SyncMessage(self, message))
 
             self._webot.on_callback(button_id)(dispatch)
             return function
@@ -434,7 +434,7 @@ class Bot:
                 raise TypeError("Bot handlers must be regular def functions; use Webot for async handlers")
 
             async def dispatch(_webot: Any, message: Any) -> None:
-                await asyncio.to_thread(function, self, SyncMessage(self, message))
+                await self._invoke_sync_handler(function, self, SyncMessage(self, message))
 
             self._webot.on_inline_query(button_id)(dispatch)
             return function
@@ -599,6 +599,17 @@ class Bot:
             thread.join(timeout=timeout)
             self._closed = True
             raise TimeoutError("Webuka Bot did not stop before the close timeout")
+
+        # Conversation futures belong to this loop; cancel them on-loop before
+        # stopping it so callers receive cancellation rather than abandoned waits.
+        cleanup = asyncio.run_coroutine_threadsafe(self._webot.conversations.aclose(), loop)
+        try:
+            cleanup.result(timeout=timeout)
+        except FutureTimeoutError as exc:
+            loop.call_soon_threadsafe(loop.stop)
+            thread.join(timeout=timeout)
+            self._closed = True
+            raise TimeoutError("Webuka conversations did not close before the timeout") from exc
         loop.call_soon_threadsafe(loop.stop)
         thread.join(timeout=timeout)
         if thread.is_alive():

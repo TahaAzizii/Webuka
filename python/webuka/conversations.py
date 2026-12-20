@@ -232,10 +232,6 @@ class ConversationManager:
                     waiter.future.cancel()
         return cleared
 
-    async def aclose(self) -> int:
-        """Cancel every outstanding conversation waiter before the owner closes."""
-        return self.clear_pending_asks()
-
     def conversation(self, chat_id, *, user_id=None, timeout=60):
         _validate_timeout(timeout)
         return Conversation(self, chat_id, user_id=user_id, timeout=timeout)

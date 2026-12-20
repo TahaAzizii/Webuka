@@ -228,7 +228,7 @@ def test_sync_conversation_manager_wraps_async_waiters(monkeypatch):
             "type": "NewMessage", "chat_id": chat_id,
             "new_message": {"message_id": "m2", "sender_id": "u2", "text": "answer"},
         })
-    monkeypatch.setattr(bot._webot.conversations, "wait_for_message", wait_for_message)
+    monkeypatch.setattr(type(bot._webot.conversations), "wait_for_message", lambda self, chat_id, **options: wait_for_message(chat_id, **options))
     message = bot.conversations.wait_for_message("chat-2", user_id="u2", timeout=5)
     assert isinstance(message, __import__("webuka.sync", fromlist=["SyncMessage"]).SyncMessage)
     assert (message.chat_id, message.text) == ("chat-2", "answer")
