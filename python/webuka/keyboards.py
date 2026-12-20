@@ -3,6 +3,30 @@ from __future__ import annotations
 
 from copy import deepcopy
 from typing import Any
+from urllib.parse import urlsplit
+
+
+def create_simple_keyboard(buttons: list[list[str]]) -> dict[str, Any]:
+    """Create Rubka-compatible text-only chat keypad rows."""
+    if not isinstance(buttons, list):
+        raise TypeError("buttons must be a list of rows")
+    rows: list[dict[str, Any]] = []
+    for row_index, row in enumerate(buttons):
+        if not isinstance(row, list):
+            raise TypeError(f"buttons[{row_index}] must be a list")
+        if not row:
+            raise ValueError(f"buttons[{row_index}] must not be empty")
+        normalized: list[dict[str, str]] = []
+        for button_index, text in enumerate(row):
+            if not isinstance(text, str) or not text.strip():
+                raise ValueError(
+                    f"buttons[{row_index}][{button_index}] must be a non-empty string"
+                )
+            normalized.append({"text": text})
+        rows.append({"buttons": normalized})
+    if not rows:
+        raise ValueError("buttons must contain at least one row")
+    return {"rows": rows}
 
 
 def _custom_button(button_type: str, button_id: str, text: str, **fields: Any) -> dict[str, Any]:
@@ -104,6 +128,18 @@ class InlineBuilder:
     def button_link(id: str, title: str, url: str) -> dict[str, Any]:
         """Backward-compatible alias for button_url_link."""
         return InlineBuilder.button_url_link(id, title, url)
+
+    @staticmethod
+    def create_link_button(title: str, url: str) -> dict[str, Any]:
+        """Return the legacy Rubka Link button payload without an explicit ID."""
+        if not isinstance(title, str) or not title.strip():
+            raise ValueError("title must be a non-empty string")
+        if not isinstance(url, str):
+            raise TypeError("url must be a string")
+        parsed = urlsplit(url.strip())
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise ValueError("url must be an absolute HTTP(S) URL")
+        return {"type": "Link", "button_text": title, "url": url.strip()}
 
     @staticmethod
     def button_payment(
@@ -210,10 +246,19 @@ class InlineBuilder:
         default_pointer_location: dict[str, Any] | None = None,
         default_map_location: dict[str, Any] | None = None,
         title: str | None = None,
+        *,
+        location_image_url: str | None = None,
     ) -> dict[str, Any]:
         if type_ not in {"Picker", "View"}:
             raise ValueError("type_ must be Picker or View")
         location: dict[str, Any] = {"type": type_}
+        if location_image_url is not None:
+            if not isinstance(location_image_url, str):
+                raise TypeError("location_image_url must be a string")
+            parsed = urlsplit(location_image_url)
+            if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+                raise ValueError("location_image_url must be an absolute HTTP(S) URL")
+            location["location_image_url"] = location_image_url
         if default_pointer_location is not None:
             location["default_pointer_location"] = deepcopy(default_pointer_location)
         if default_map_location is not None:

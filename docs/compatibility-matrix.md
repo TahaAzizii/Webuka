@@ -53,9 +53,9 @@ A method name alone is not proof of compatibility. Before marking a feature comp
 
 ## Keyboards
 
-- [x] ChatKeypad builder and row serialization
-- [x] InlineBuilder simple buttons and generic custom-button escape hatch
-- [~] Named builders for documented inline button families with structured payloads; live API integration tests remain
+- [x] ChatKeypad builder, row serialization and Rubka-compatible `create_simple_keyboard` helper
+- [x] InlineBuilder simple buttons, generic custom-button escape hatch, legacy `create_link_button` payload helper
+- [~] Named builders for documented inline button families with structured payloads and optional legacy location image URL; live API integration tests remain
 - [ ] Contract tests for every button payload and interactive response
 - [~] `editChatKeypad` and `editMessageKeypad` API methods
 - [~] `remove_keypad` and `edit_inline_keypad` helpers; API-level removal behavior still needs integration testing
