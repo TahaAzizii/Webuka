@@ -73,6 +73,13 @@ A method name alone is not proof of compatibility. Before marking a feature comp
 
 ## Chats, groups and channels
 
+### Public Bot API boundary
+
+The official Rubika Bot API documentation's [groups and channels guide](https://rubika.ir/botapi/group-channel) currently names these group/channel operations: `sendMessage`, `editMessageText`, `deleteMessage`, `sendFile`, `sendPoll`, `banChatMember`, and `unbanChatMember`. The [methods reference](https://rubika.ir/botapi/methods) documents the corresponding ban/unban request fields.
+
+Webuka exposes additional group/member helpers (for example member/admin listings, promote/restrict, pin/unpin, invite-link management, and group/channel creation) to preserve a broad compatibility surface. Those names are **not verified as public Bot API endpoints by the cited documentation**. Keep them classified as unverified/extension methods until a reliable protocol source or a live integration test confirms the exact endpoint, request fields, response schema, permissions, and error behavior. Do not infer official support from snake_case-to-camelCase conversion alone.
+
+
 - [~] Generic dynamic API proxy can call future chat/member/admin methods without editing Webuka
 - [x] Ban/unban member convenience methods
 - [~] Typed convenience wrappers for chat info/type, names/usernames, member/admin lists and counts; API schema integration tests remain
