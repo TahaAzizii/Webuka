@@ -1537,9 +1537,10 @@ impl NativeMemoryStateStore {
 
     #[pyo3(signature = (namespace=None))]
     fn clear(&self, namespace: Option<&str>) -> PyResult<usize> {
-        let mut state = self.state.lock().map_err(|_| {
-            PyRuntimeError::new_err("memory state store lock is poisoned")
-        })?;
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| PyRuntimeError::new_err("memory state store lock is poisoned"))?;
         let before = state.entries.len();
         match namespace {
             None => state.entries.clear(),
