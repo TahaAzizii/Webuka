@@ -1393,7 +1393,11 @@ class Update:
         update_type = value.get("type")
         if not isinstance(update_type, str) or not update_type.strip():
             raise ProtocolError("update type must be a non-empty string")
+        event_data = value.get("event_data")
+        event_data = event_data if isinstance(event_data, dict) else {}
         chat_id_value = value.get("chat_id")
+        if not isinstance(chat_id_value, str):
+            chat_id_value = event_data.get("chat_id")
         chat_id = chat_id_value if isinstance(chat_id_value, str) else None
         message = None
         inline_message = None
@@ -1426,6 +1430,10 @@ class Update:
             return self.message.raw_data
         if self.inline_message is not None:
             return self.inline_message.raw_data
+        event_data = self.raw_data.get("event_data")
+        if isinstance(event_data, dict):
+            # Event-specific fields fill gaps; the explicit update envelope wins.
+            return {**event_data, **self.raw_data}
         return self.raw_data
 
     @property
