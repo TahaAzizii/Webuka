@@ -358,13 +358,6 @@ impl NativeClient {
             segments.push(&method);
         }
 
-        let transfer_permit = Arc::clone(&self.transfer_slots)
-            .try_acquire_owned()
-            .map_err(|_| {
-                PyRuntimeError::new_err(
-                    "Webuka transfer capacity reached; retry after an active transfer completes",
-                )
-            })?;
         let permit = Arc::clone(&self.request_slots)
             .try_acquire_owned()
             .map_err(|_| {
@@ -489,6 +482,13 @@ impl NativeClient {
                 "content_type must be a valid MIME type",
             ));
         }
+        let transfer_permit = Arc::clone(&self.transfer_slots)
+            .try_acquire_owned()
+            .map_err(|_| {
+                PyRuntimeError::new_err(
+                    "Webuka transfer capacity reached; retry after an active transfer completes",
+                )
+            })?;
         let permit = Arc::clone(&self.request_slots)
             .try_acquire_owned()
             .map_err(|_| {
