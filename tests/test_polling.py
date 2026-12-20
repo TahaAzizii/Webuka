@@ -1316,3 +1316,40 @@ def test_lease_enabled_webot_cannot_write_offset_without_ownership(tmp_path):
         ) == "last-known-good"
 
     asyncio.run(run())
+
+
+def test_cancelling_lease_owned_poller_releases_lease(tmp_path):
+    database = str(tmp_path / "cancelled-lease.sqlite3")
+
+    async def run():
+        bot = Webot(
+            "test-token", state_db=database, persist_offset=True,
+            offset_key="cancelled", polling_lease_ttl=5,
+        )
+        entered = asyncio.Event()
+
+        async def blocked_poll(*, offset_id=None, limit=None):
+            entered.set()
+            await asyncio.Future()
+
+        bot.get_updates = blocked_poll
+        task = asyncio.create_task(bot.start(poll_interval=0.01))
+        await asyncio.wait_for(bot.wait_until_ready(), timeout=2)
+        await asyncio.wait_for(entered.wait(), timeout=2)
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        else:
+            raise AssertionError("cancellation did not propagate")
+
+        assert not bot.is_running
+        assert bot._polling_lease_token is None
+        new_token = await bot.state.acquire_lease(
+            "cancelled", "replacement-owner",
+            namespace="webuka.polling", ttl=5,
+        )
+        assert new_token == 2
+
+    asyncio.run(run())
