@@ -1495,3 +1495,14 @@ class Update:
     def is_event(self) -> bool:
         return self.message is None and self.inline_message is None
 
+    def __getattr__(self, name: str) -> Any:
+        """Expose event-specific context keys as attributes without fixed schemas."""
+        if name.startswith("_"):
+            raise AttributeError(name)
+        context = object.__getattribute__(self, "context")
+        if name in context:
+            return context[name]
+        raise AttributeError(
+            f"{type(self).__name__!s} has no attribute {name!r}"
+        )
+
