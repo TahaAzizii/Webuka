@@ -467,3 +467,47 @@ def test_message_with_media_caption_is_not_plain_text():
     assert message.has_media
     assert not message.is_text
     assert message.is_photo
+
+
+def test_message_reads_sender_profile_fields_from_update_without_network():
+    message = Message(None, {
+        "type": "NewMessage",
+        "new_message": {
+            "message_id": "m",
+            "sender_id": "user-1",
+            "sender": {
+                "first_name": "Taha",
+                "last_name": "Azizi",
+                "username": "@taha",
+            },
+            "text": "hello",
+        },
+    })
+    assert message.sender_info["first_name"] == "Taha"
+    assert message.sender_first_name == "Taha"
+    assert message.sender_last_name == "Azizi"
+    assert message.sender_name == "Taha Azizi"
+    assert message.sender_username == "taha"
+
+
+def test_message_media_detection_uses_mime_and_explicit_type():
+    image = Message(None, {
+        "type": "NewMessage",
+        "new_message": {"file": {"mime_type": "image/png"}},
+    })
+    video = Message(None, {
+        "type": "NewMessage",
+        "new_message": {"file": {"mime_type": "video/mp4"}},
+    })
+    audio = Message(None, {
+        "type": "NewMessage",
+        "new_message": {"file": {"type": "Voice"}},
+    })
+    gif = Message(None, {
+        "type": "NewMessage",
+        "new_message": {"file": {"mime_type": "image/gif"}},
+    })
+    assert image.is_photo
+    assert video.is_video
+    assert audio.is_audio and audio.is_voice
+    assert gif.is_gif and not gif.is_photo
