@@ -47,3 +47,29 @@ def test_generic_event_handler_matches_event_type():
         await bot._dispatch_update({"type": "StartedBot", "chat_id": "c"})
     asyncio.run(run())
     assert seen == ["StartedBot"]
+
+
+
+def test_generic_event_handler_receives_full_update_payload_without_manual_extraction():
+    bot = Webot("test-token")
+    seen = []
+
+    @bot.on_event("ChatUpdated")
+    async def on_chat_updated(instance, update):
+        seen.append((
+            update["type"],
+            update["chat_id"],
+            update["event_data"]["title"],
+            update["event_data"]["member"]["user_id"],
+        ))
+
+    asyncio.run(bot._dispatch_update({
+        "type": "ChatUpdated",
+        "chat_id": "group-1",
+        "event_data": {
+            "title": "New title",
+            "member": {"user_id": "user-7"},
+        },
+    }))
+
+    assert seen == [("ChatUpdated", "group-1", "New title", "user-7")]
