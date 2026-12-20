@@ -257,3 +257,38 @@ def test_plugin_derived_name_accepts_clean_name():
         assert bot.get_plugins() == ["clean-plugin"]
 
     asyncio.run(run())
+
+
+def test_startup_failure_shuts_down_active_plugins_without_masking_error():
+    bot = Webot("test-token")
+    calls = []
+
+    class Plugin:
+        name = "startup-cleanup"
+
+        async def setup(self, instance):
+            calls.append("plugin-setup")
+
+        async def shutdown(self, instance):
+            calls.append("plugin-shutdown")
+            raise RuntimeError("secondary plugin shutdown failure")
+
+    async def broken_startup():
+        calls.append("startup-hook")
+        raise ValueError("primary startup failure")
+
+    async def run():
+        await bot.load_plugin(Plugin())
+        bot.on_startup()(broken_startup)
+        try:
+            await bot.start()
+        except ValueError as exc:
+            assert str(exc) == "primary startup failure"
+        else:
+            raise AssertionError("startup failure must propagate")
+        assert calls == ["plugin-setup", "startup-hook", "plugin-shutdown"]
+        assert not bot.plugins.is_active("startup-cleanup")
+        assert not bot.is_running
+        assert bot._stop_event is None
+
+    asyncio.run(run())
