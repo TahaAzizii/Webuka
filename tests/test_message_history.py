@@ -85,3 +85,15 @@ def test_save_message_rejects_non_message_objects():
     bot = Webot("test-token")
     with pytest.raises(TypeError):
         asyncio.run(bot.save_message({"chat_id": "chat-1"}))
+
+
+def test_message_history_persists_with_sqlite_state_backend(tmp_path):
+    database = str(tmp_path / "message-history.sqlite3")
+    first = Webot("test-token", state_db=database)
+    asyncio.run(first.save_message(make_message(first, "chat-1", "m-persist", "durable")))
+
+    second = Webot("test-token", state_db=database)
+    saved = asyncio.run(second.get_message("chat-1", "m-persist"))
+    assert saved is not None
+    assert saved["text"] == "durable"
+    assert saved["raw_data"]["message_id"] == "m-persist"
