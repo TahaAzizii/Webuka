@@ -448,8 +448,8 @@ def test_group_channel_and_member_helpers_route_through_native_api_proxy():
         ("set_chat_photo", {"chat_id": "chat-1", "file_id": "file-1"}, "setChatPhoto"),
         ("remove_chat_photo", {"chat_id": "chat-1"}, "removeChatPhoto"),
         ("add_member_chat", {"chat_id": "chat-1", "user_id": "user-1"}, "addMemberChat"),
-        ("ban_members_chat", {"chat_id": "chat-1", "user_id": "user-1"}, "banMembersChat"),
-        ("unban_chat_members", {"chat_id": "chat-1", "user_id": "user-1"}, "unbanChatMembers"),
+        ("ban_chat_member", {"chat_id": "chat-1", "user_id": "user-1"}, "banChatMember"),
+        ("unban_chat_member", {"chat_id": "chat-1", "user_id": "user-1"}, "unbanChatMember"),
         ("restrict_chat_member", {"chat_id": "chat-1", "user_id": "user-1"}, "restrictChatMember"),
         ("promote_chat_member", {"chat_id": "chat-1", "user_id": "user-1"}, "promoteChatMember"),
         ("demote_chat_member", {"chat_id": "chat-1", "user_id": "user-1"}, "demoteChatMember"),
@@ -471,26 +471,52 @@ def test_group_channel_and_member_helpers_route_through_native_api_proxy():
     assert calls == [(method, params) for _name, params, method in cases]
 
 
-def test_legacy_ban_member_aliases_use_documented_bot_api_endpoints():
+def test_single_and_bulk_ban_member_helpers_use_documented_endpoints():
     bot = Webot("test-token")
     calls = []
 
     async def api_call(method, **params):
         calls.append((method, params))
-        return {"method": method}
+        return {"method": method, **params}
 
     bot.api_call = api_call
 
     async def run():
+        assert await bot.ban_chat_member(
+            "chat-1", "single-ban"
+        ) == {
+            "method": "banChatMember",
+            "chat_id": "chat-1",
+            "user_id": "single-ban",
+        }
+        assert await bot.unban_chat_member(
+            "chat-1", "single-unban"
+        ) == {
+            "method": "unbanChatMember",
+            "chat_id": "chat-1",
+            "user_id": "single-unban",
+        }
         assert await bot.ban_members_chat(
-            chat_id="chat-1", user_id="user-1"
-        ) == {"method": "banChatMember"}
+            "chat-1", ["user-1", "user-2"]
+        ) == [
+            {"method": "banChatMember", "chat_id": "chat-1", "user_id": "user-1"},
+            {"method": "banChatMember", "chat_id": "chat-1", "user_id": "user-2"},
+        ]
         assert await bot.unban_chat_members(
-            chat_id="chat-1", user_id="user-1"
-        ) == {"method": "unbanChatMember"}
+            "chat-1", ["user-3", "user-4"]
+        ) == [
+            {"method": "unbanChatMember", "chat_id": "chat-1", "user_id": "user-3"},
+            {"method": "unbanChatMember", "chat_id": "chat-1", "user_id": "user-4"},
+        ]
+        assert await bot.ban_members_chat("chat-1", []) == []
+        assert await bot.unban_chat_members("chat-1", []) == []
 
     asyncio.run(run())
     assert calls == [
+        ("banChatMember", {"chat_id": "chat-1", "user_id": "single-ban"}),
+        ("unbanChatMember", {"chat_id": "chat-1", "user_id": "single-unban"}),
         ("banChatMember", {"chat_id": "chat-1", "user_id": "user-1"}),
-        ("unbanChatMember", {"chat_id": "chat-1", "user_id": "user-1"}),
+        ("banChatMember", {"chat_id": "chat-1", "user_id": "user-2"}),
+        ("unbanChatMember", {"chat_id": "chat-1", "user_id": "user-3"}),
+        ("unbanChatMember", {"chat_id": "chat-1", "user_id": "user-4"}),
     ]
