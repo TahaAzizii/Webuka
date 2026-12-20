@@ -351,3 +351,54 @@ def test_shutdown_failure_does_not_mask_primary_polling_error():
 
     asyncio.run(run())
 
+
+
+def test_normal_stop_cancels_and_drains_registered_background_tasks():
+    bot = Webot("test-token")
+    background_started = asyncio.Event()
+    background_cancelled = asyncio.Event()
+
+    async def background_work():
+        background_started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            background_cancelled.set()
+            raise
+
+    async def fake_get_updates(**kwargs):
+        return {
+            "data": {
+                "updates": [{
+                    "type": "NewMessage",
+                    "chat_id": "chat",
+                    "new_message": {
+                        "message_id": "message",
+                        "sender_id": "user",
+                        "text": "/stop",
+                    },
+                }]
+            }
+        }
+
+    bot.get_updates = fake_get_updates
+
+    @bot.on_message(commands=["stop"])
+    async def stop_handler(instance, message):
+        task = instance.add_task(background_work())
+        await background_started.wait()
+        await instance.stop()
+
+    async def run():
+        await bot.start()
+        assert background_cancelled.is_set()
+        assert not bot._background_tasks
+        assert not bot.is_running
+        await asyncio.sleep(0)
+        current = asyncio.current_task()
+        assert not [
+            task for task in asyncio.all_tasks()
+            if task is not current and not task.done()
+        ]
+
+    asyncio.run(run())
