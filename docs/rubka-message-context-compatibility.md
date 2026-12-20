@@ -48,6 +48,18 @@ filters for selecting particular chats or senders. They are not required for nor
 message handling. The same automatically extracted context is available to every
 registered handler.
 
+The rule applies by default to every update family:
+
+- `NewMessage` and `UpdatedMessage`: fields are read from the nested message payload first,
+  then filled from the outer Update envelope when absent.
+- `ReceiveQuery`: `InlineMessage` uses the same nested-first, envelope-fallback rule,
+  including identifiers, text, file metadata, sender type, time and auxiliary data.
+- Other event types: `on_event()` receives the complete original Update dictionary, so
+  event-specific fields are already available without manual extraction.
+
+Nested payload values always take precedence over conflicting outer values. The same
+normalization is used by direct handlers, typed `Update.from_payload()`, and Routers.
+
 
 
 ## Per-chat sessions
