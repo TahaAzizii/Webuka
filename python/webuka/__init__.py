@@ -93,6 +93,8 @@ class Webot:
         max_concurrent_transfers: int = 4,
         max_concurrent_handlers: int = 32,
         max_background_tasks: int = 1000,
+        max_message_sessions: int = 10000,
+        message_session_ttl: float = 86400,
         state_store: Any = None,
         state_db: str | None = None,
         persist_offset: bool = False,
@@ -138,6 +140,14 @@ class Webot:
 
         self.max_concurrent_handlers = max_concurrent_handlers
         self.max_background_tasks = max_background_tasks
+        if isinstance(max_message_sessions, bool) or not isinstance(max_message_sessions, int) or not 1 <= max_message_sessions <= 1_000_000:
+            raise ValueError("max_message_sessions must be between 1 and 1000000")
+        message_session_ttl = _finite_number(message_session_ttl, "message_session_ttl")
+        if not 1 <= message_session_ttl <= 2_592_000:
+            raise ValueError("message_session_ttl must be between 1 second and 30 days")
+        self.max_message_sessions = max_message_sessions
+        self.message_session_ttl = message_session_ttl
+        self._message_sessions: dict[str, tuple[dict[str, Any], float]] = {}
         self.max_concurrent_requests = max_concurrent_requests
         self._message_handlers: list[dict[str, Any]] = []
         self._edited_message_handlers: list[dict[str, Any]] = []
@@ -212,6 +222,35 @@ class Webot:
             max_upload_bytes=max_upload_bytes,
             max_concurrent_transfers=max_concurrent_transfers,
         )
+
+    def _get_message_session(self, chat_id: str) -> dict[str, Any]:
+        """Return a bounded, TTL-managed in-process session for one chat."""
+        if not isinstance(chat_id, str) or not chat_id:
+            raise ValueError("chat_id must be a non-empty string")
+        now = time.monotonic()
+        for key, (_, expires_at) in tuple(self._message_sessions.items()):
+            if expires_at <= now:
+                self._message_sessions.pop(key, None)
+        current = self._message_sessions.pop(chat_id, None)
+        if current is not None and current[1] > now:
+            data = current[0]
+        else:
+            if len(self._message_sessions) >= self.max_message_sessions:
+                oldest_key = next(iter(self._message_sessions))
+                self._message_sessions.pop(oldest_key, None)
+            data = {}
+        self._message_sessions[chat_id] = (data, now + self.message_session_ttl)
+        return data
+
+    def clear_message_sessions(self, chat_id: str | None = None) -> int:
+        """Clear all message sessions or one chat's session; return entries removed."""
+        if chat_id is None:
+            removed = len(self._message_sessions)
+            self._message_sessions.clear()
+            return removed
+        if not isinstance(chat_id, str) or not chat_id:
+            raise ValueError("chat_id must be a non-empty string")
+        return int(self._message_sessions.pop(chat_id, None) is not None)
 
     async def api_call(self, method: str, **params: Any) -> dict[str, Any]:
         """Call any Rubika Bot API method, including methods added in the future."""
