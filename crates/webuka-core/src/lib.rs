@@ -1,4 +1,5 @@
 use futures_util::StreamExt;
+use pyo3::types::PyAny;
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
@@ -442,7 +443,7 @@ impl NativeClient {
     }
 
     /// Upload a file as multipart/form-data without buffering the whole file in memory.
-    #[pyo3(signature = (upload_url, file_path, file_name = None, content_type = None))]
+    #[pyo3(signature = (upload_url, file_path, file_name = None, content_type = None, progress_callback = None))]
     fn upload_file<'py>(
         &self,
         py: Python<'py>,
@@ -450,6 +451,7 @@ impl NativeClient {
         file_path: String,
         file_name: Option<String>,
         content_type: Option<String>,
+        progress_callback: Option<Py<PyAny>>,
     ) -> PyResult<Bound<'py, PyAny>> {
         let url = Url::parse(&upload_url)
             .map_err(|_| PyValueError::new_err("upload_url must be a valid absolute URL"))?;
@@ -526,7 +528,27 @@ impl NativeClient {
             })?;
             let detected_content_type = infer_upload_content_type(&path, &header[..header_len]);
             let content_type = content_type.unwrap_or_else(|| detected_content_type.to_owned());
-            let body = Body::wrap_stream(ReaderStream::new(file.take(size)));
+            let mut uploaded = 0_u64;
+            let progress_stream = ReaderStream::new(file.take(size)).map(move |chunk| {
+                match chunk {
+                    Ok(bytes) => {
+                        uploaded = uploaded.saturating_add(bytes.len() as u64);
+                        if let Some(callback) = progress_callback.as_ref() {
+                            let callback_result = Python::attach(|py| {
+                                callback.call1(py, (uploaded, size)).map(|_| ())
+                            });
+                            if let Err(err) = callback_result {
+                                return Err(std::io::Error::other(format!(
+                                    "Upload progress callback failed: {err}"
+                                )));
+                            }
+                        }
+                        Ok(bytes)
+                    }
+                    Err(err) => Err(err),
+                }
+            });
+            let body = Body::wrap_stream(progress_stream);
             let part = Part::stream_with_length(body, size)
                 .file_name(name)
                 .mime_str(&content_type)
@@ -589,13 +611,14 @@ impl NativeClient {
     }
 
     /// Download a file to disk using bounded-memory streaming and a temporary file.
-    #[pyo3(signature = (download_url, destination, max_bytes = None))]
+    #[pyo3(signature = (download_url, destination, max_bytes = None, progress_callback = None))]
     fn download_file<'py>(
         &self,
         py: Python<'py>,
         download_url: String,
         destination: String,
         max_bytes: Option<usize>,
+        progress_callback: Option<Py<PyAny>>,
     ) -> PyResult<Bound<'py, PyAny>> {
         let url = Url::parse(&download_url)
             .map_err(|_| PyValueError::new_err("download_url must be a valid absolute URL"))?;
@@ -683,6 +706,7 @@ impl NativeClient {
                             "Could not create temporary download file: {err}"
                         ))
                     })?;
+                let total = response.content_length().unwrap_or(0);
                 let mut stream = response.bytes_stream();
                 let mut written: usize = 0;
                 while let Some(chunk) = stream.next().await {
@@ -701,6 +725,15 @@ impl NativeClient {
                     file.write_all(&chunk).await.map_err(|err| {
                         PyRuntimeError::new_err(format!("Could not write download file: {err}"))
                     })?;
+                    if let Some(callback) = progress_callback.as_ref() {
+                        Python::attach(|py| {
+                            callback.call1(py, (written as u64, total)).map(|_| ())
+                        }).map_err(|err| {
+                            PyRuntimeError::new_err(format!(
+                                "Download progress callback failed: {err}"
+                            ))
+                        })?;
+                    }
                 }
                 file.flush().await.map_err(|err| {
                     PyRuntimeError::new_err(format!("Could not flush download file: {err}"))
