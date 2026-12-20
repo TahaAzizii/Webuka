@@ -633,25 +633,61 @@ class Webot:
             raise translate_native_error(exc) from exc
 
     async def send_media(
-        self, chat_id: str, path: str, *, media_type: str = "File",
-        text: str | None = None, file_name: str | None = None,
-        content_type: str | None = None, **options: Any,
+        self, chat_id: str, path: str | None = None, *, file_id: str | None = None,
+        media_type: str = "File", text: str | None = None,
+        file_name: str | None = None, content_type: str | None = None,
+        **options: Any,
     ) -> dict[str, Any]:
-        requested = await self.request_send_file(media_type)
-        data = requested.get("data", requested)
-        upload_url = data.get("upload_url") if isinstance(data, dict) else None
-        if not isinstance(upload_url, str) or not upload_url:
-            raise ProtocolError("requestSendFile response did not contain data.upload_url")
-        uploaded = await self.upload_media_file(
-            upload_url, path, file_name=file_name, content_type=content_type
-        )
-        uploaded_data = uploaded.get("data", uploaded)
-        file_id = uploaded_data.get("file_id") if isinstance(uploaded_data, dict) else None
-        if not isinstance(file_id, str) or not file_id:
-            raise ProtocolError("Upload response did not contain file_id")
+        """Send a local file or reuse an existing Rubika file ID.
+
+        Exactly one of path and file_id must be supplied. Existing file IDs
+        bypass upload negotiation and multipart transfer entirely.
+        """
+        allowed = {"File", "Image", "Voice", "Music", "Gif", "Video"}
+        if media_type not in allowed:
+            raise ValueError(f"media_type must be one of: {', '.join(sorted(allowed))}")
+        if (path is None) == (file_id is None):
+            raise ValueError("provide exactly one of path or file_id")
+        if file_id is not None:
+            if not isinstance(file_id, str) or not file_id.strip():
+                raise ValueError("file_id must be a non-empty string")
+            resolved_file_id = file_id.strip()
+        else:
+            requested = await self.request_send_file(media_type)
+            data = requested.get("data", requested)
+            upload_url = data.get("upload_url") if isinstance(data, dict) else None
+            if not isinstance(upload_url, str) or not upload_url:
+                raise ProtocolError("requestSendFile response did not contain data.upload_url")
+            uploaded = await self.upload_media_file(
+                upload_url, str(path), file_name=file_name, content_type=content_type
+            )
+            uploaded_data = uploaded.get("data", uploaded)
+            resolved_file_id = (
+                uploaded_data.get("file_id") if isinstance(uploaded_data, dict) else None
+            )
+            if not isinstance(resolved_file_id, str) or not resolved_file_id:
+                raise ProtocolError("Upload response did not contain file_id")
         if text is not None:
             options["text"] = text
-        return await self.send_file(chat_id, file_id, **options)
+        return await self.send_file(chat_id, resolved_file_id, **options)
+
+    async def re_send(
+        self, chat_id: str, *, file_id: str, caption: str | None = None,
+        **options: Any,
+    ) -> dict[str, Any]:
+        """Rubka-compatible resend helper for an already uploaded file."""
+        if caption is not None:
+            options["text"] = caption
+        return await self.send_media(chat_id, file_id=file_id, **options)
+
+    async def resend_media(
+        self, chat_id: str, *, file_id: str, text: str | None = None,
+        media_type: str = "File", **options: Any,
+    ) -> dict[str, Any]:
+        """Descriptive alias for sending media again by its existing file ID."""
+        return await self.send_media(
+            chat_id, file_id=file_id, media_type=media_type, text=text, **options
+        )
 
     async def send_image(self, chat_id: str, path: str, **options: Any) -> dict[str, Any]:
         return await self.send_media(chat_id, path, media_type="Image", **options)
