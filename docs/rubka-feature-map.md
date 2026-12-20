@@ -18,7 +18,7 @@ This file is a roadmap; the detailed branch status is maintained in [compatibili
 ## 1. Developer experience and runtime
 
 - [x] Async `Webot` and Sync `Bot`
-- [x] Decorator-based message, callback, event and lifecycle handlers, including prefix-filtered inline queries
+- [x] Decorator-based message, callback, event and lifecycle handlers, including prefix-filtered inline queries and Rubka callback decorator aliases (`callback_query_handler`, `callback_query`)
 - [x] Runtime state, uptime and statistics
 - [x] Nested Router, middleware and explicit plugin lifecycle
 - [x] Async and Sync delayed message scheduling

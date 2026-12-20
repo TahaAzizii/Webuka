@@ -1210,6 +1210,8 @@ class Webot:
         return decorator
 
     on_callback_query = on_callback
+    callback_query_handler = on_callback
+    callback_query = on_callback
 
     def on_inline_query(self, button_id: str | None = None):
         """Register a handler for Rubika inline interaction updates."""
