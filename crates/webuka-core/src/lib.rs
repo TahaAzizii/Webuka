@@ -71,26 +71,59 @@ fn infer_content_type(path: &Path) -> &'static str {
 }
 
 fn sniff_content_type(header: &[u8]) -> Option<&'static str> {
-    if header.starts_with(b"\x89PNG\r\n\x1a\n") { return Some("image/png"); }
-    if header.starts_with(b"\xff\xd8\xff") { return Some("image/jpeg"); }
-    if header.starts_with(b"GIF87a") || header.starts_with(b"GIF89a") { return Some("image/gif"); }
-    if header.starts_with(b"%PDF-") { return Some("application/pdf"); }
-    if header.starts_with(b"PK\x03\x04") || header.starts_with(b"PK\x05\x06") || header.starts_with(b"PK\x07\x08") {
+    if header.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return Some("image/png");
+    }
+    if header.starts_with(b"\xff\xd8\xff") {
+        return Some("image/jpeg");
+    }
+    if header.starts_with(b"GIF87a") || header.starts_with(b"GIF89a") {
+        return Some("image/gif");
+    }
+    if header.starts_with(b"%PDF-") {
+        return Some("application/pdf");
+    }
+    if header.starts_with(b"PK\x03\x04")
+        || header.starts_with(b"PK\x05\x06")
+        || header.starts_with(b"PK\x07\x08")
+    {
         return Some("application/zip");
     }
-    if header.starts_with(b"\x1f\x8b") { return Some("application/gzip"); }
-    if header.starts_with(b"Rar!\x1a\x07") { return Some("application/vnd.rar"); }
-    if header.starts_with(b"7z\xbc\xaf\x27\x1c") { return Some("application/x-7z-compressed"); }
-    if header.starts_with(b"fLaC") { return Some("audio/flac"); }
-    if header.starts_with(b"OggS") { return Some("audio/ogg"); }
-    if header.starts_with(b"ID3") { return Some("audio/mpeg"); }
-    if header.len() >= 12 && &header[..4] == b"RIFF" {
-        if &header[8..12] == b"WAVE" { return Some("audio/wav"); }
-        if &header[8..12] == b"WEBP" { return Some("image/webp"); }
-        if &header[8..12] == b"AVI " { return Some("video/x-msvideo"); }
+    if header.starts_with(b"\x1f\x8b") {
+        return Some("application/gzip");
     }
-    if header.len() >= 12 && &header[4..8] == b"ftyp" { return Some("video/mp4"); }
-    if header.starts_with(b"\x00\x00\x01\x00") { return Some("image/vnd.microsoft.icon"); }
+    if header.starts_with(b"Rar!\x1a\x07") {
+        return Some("application/vnd.rar");
+    }
+    if header.starts_with(b"7z\xbc\xaf\x27\x1c") {
+        return Some("application/x-7z-compressed");
+    }
+    if header.starts_with(b"fLaC") {
+        return Some("audio/flac");
+    }
+    if header.starts_with(b"OggS") {
+        return Some("audio/ogg");
+    }
+    if header.starts_with(b"ID3") {
+        return Some("audio/mpeg");
+    }
+    if header.len() >= 12 && &header[..4] == b"RIFF" {
+        if &header[8..12] == b"WAVE" {
+            return Some("audio/wav");
+        }
+        if &header[8..12] == b"WEBP" {
+            return Some("image/webp");
+        }
+        if &header[8..12] == b"AVI " {
+            return Some("video/x-msvideo");
+        }
+    }
+    if header.len() >= 12 && &header[4..8] == b"ftyp" {
+        return Some("video/mp4");
+    }
+    if header.starts_with(b"\x00\x00\x01\x00") {
+        return Some("image/vnd.microsoft.icon");
+    }
     None
 }
 
