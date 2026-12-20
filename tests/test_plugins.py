@@ -422,3 +422,80 @@ def test_duplicate_unload_is_rejected_while_plugin_shutdown_is_in_flight():
         bot._running = False
 
     asyncio.run(run())
+
+
+
+def test_shutdown_all_rejects_in_flight_setup_and_can_retry_after_setup():
+    bot = Webot("test-token")
+
+    class Plugin:
+        name = "setup-shutdown-race"
+
+        def __init__(self):
+            self.started = asyncio.Event()
+            self.release = asyncio.Event()
+
+        async def setup(self, instance):
+            self.started.set()
+            await self.release.wait()
+
+    async def run():
+        plugin = Plugin()
+        await bot.load_plugin(plugin)
+        setup_task = asyncio.create_task(bot.plugins.setup_all())
+        await plugin.started.wait()
+        try:
+            await bot.plugins.shutdown_all()
+        except RuntimeError as exc:
+            assert "setup is running" in str(exc)
+        else:
+            raise AssertionError("shutdown_all must reject an in-flight setup")
+        plugin.release.set()
+        await setup_task
+        assert bot.plugins.is_active(plugin.name)
+        await bot.plugins.shutdown_all()
+        assert not bot.plugins.is_active(plugin.name)
+
+    asyncio.run(run())
+
+
+def test_setup_and_unload_are_rejected_during_global_plugin_shutdown():
+    bot = Webot("test-token")
+
+    class Plugin:
+        name = "global-shutdown-race"
+
+        def __init__(self):
+            self.started = asyncio.Event()
+            self.release = asyncio.Event()
+
+        async def setup(self, instance):
+            pass
+
+        async def shutdown(self, instance):
+            self.started.set()
+            await self.release.wait()
+
+    async def run():
+        plugin = Plugin()
+        await bot.load_plugin(plugin)
+        await bot.plugins.setup_all()
+        shutdown_task = asyncio.create_task(bot.plugins.shutdown_all())
+        await plugin.started.wait()
+        try:
+            await bot.plugins.setup_all()
+        except RuntimeError as exc:
+            assert "shutdown_all is running" in str(exc)
+        else:
+            raise AssertionError("setup_all must not overlap shutdown_all")
+        try:
+            await bot.unload_plugin(plugin.name)
+        except RuntimeError as exc:
+            assert "shutdown_all is running" in str(exc)
+        else:
+            raise AssertionError("unload must not overlap shutdown_all")
+        plugin.release.set()
+        await shutdown_task
+        assert not bot.plugins.is_active(plugin.name)
+
+    asyncio.run(run())
