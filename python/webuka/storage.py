@@ -61,9 +61,10 @@ class MemoryStateStore:
         namespace, key = _validate_key(key, namespace)
         payload = _encode(value)
         ttl = _validate_ttl(ttl)
-        normalized_value = json.loads(payload)
         try:
-            self._native.set(namespace, key, normalized_value, ttl)
+            # Keep JSON normalization in Rust; avoid rebuilding a Python object
+            # graph only to serialize it again at the PyO3 boundary.
+            self._native.set_json(namespace, key, payload, ttl)
         except RuntimeError as exc:
             if str(exc).startswith("Memory state capacity reached"):
                 raise StateCapacityError(str(exc)) from exc
