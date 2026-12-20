@@ -538,3 +538,36 @@ def test_group_handler_uses_identifiers_extracted_from_update_automatically():
         "Group",
         "hello from update",
     )]
+
+
+def test_updated_message_context_falls_back_to_update_level_fields():
+    bot = Webot("test-token")
+    received = []
+
+    @bot.on_edited_message()
+    async def edited(instance, message):
+        received.append((
+            message.chat_id,
+            message.sender_id,
+            message.message_id,
+            message.chat_type,
+            message.text,
+        ))
+
+    asyncio.run(bot._dispatch_update({
+        "type": "UpdatedMessage",
+        "chat_id": "outer-chat",
+        "chat_type": "Group",
+        "sender_id": "outer-sender",
+        "message_id": "outer-message",
+        "text": "edited text from update",
+        "updated_message": {},
+    }))
+
+    assert received == [(
+        "outer-chat",
+        "outer-sender",
+        "outer-message",
+        "Group",
+        "edited text from update",
+    )]
