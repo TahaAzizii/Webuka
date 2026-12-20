@@ -17,7 +17,7 @@ from typing import Any, Iterable
 
 from ._native import NativeClient, NativePollScheduler, NativePollingOffset, NativeRetryPolicy, NativeUpdateQueue, match_handler_indices, parse_poll_response, version
 from .models import (
-    InlineMessage, JoinResult, Message,
+    AuxDataInfo, ContactInfo, FileInfo, ForwardedFromInfo, InlineMessage, JoinResult,\n    LiveLocationInfo, LocationInfo, Message, PollInfo, PollStatusInfo, StickerInfo,
     _is_active_member, _member_payload, _member_status,
 )
 from .keyboards import ChatKeypadBuilder, InlineBuilder
@@ -1652,5 +1652,5 @@ from .sync import Bot, SyncInlineMessage, SyncScheduledTask
 __all__ = [
     "APIError", "Bot", "SyncInlineMessage", "SyncScheduledTask", "ChatKeypadBuilder", "CapacityError", "HTTPError", "NativeClient",
     "ProtocolError", "ResponseLimitError", "TransportError", "TransferError", "TransferLimitError",
-    "InlineBuilder", "InlineMessage", "JoinResult", "Message", "Webot", "WebukaError", "Router", "MiddlewareManager", "MiddlewarePriority", "MiddlewareExecutionError", "Conversation", "ConversationManager", "WebhookApp", "PluginManager", "MemoryStateStore", "SQLiteStateStore", "StateCapacityError", "__version__", "filters", "version",
+    "InlineBuilder", "InlineMessage", "JoinResult", "Message", "AuxDataInfo", "ContactInfo", "FileInfo", "ForwardedFromInfo", "LiveLocationInfo", "LocationInfo", "PollInfo", "PollStatusInfo", "StickerInfo", "Webot", "WebukaError", "Router", "MiddlewareManager", "MiddlewarePriority", "MiddlewareExecutionError", "Conversation", "ConversationManager", "WebhookApp", "PluginManager", "MemoryStateStore", "SQLiteStateStore", "StateCapacityError", "__version__", "filters", "version",
 ]
