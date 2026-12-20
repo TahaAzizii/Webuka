@@ -1,6 +1,7 @@
-def create_simple_keyboard(buttons: list[list[str]]) -> dict[str, Any]: ...
-
 from typing import Any
+
+
+def create_simple_keyboard(buttons: list[list[str]]) -> dict[str, Any]: ...
 
 class InlineBuilder:
     def __init__(self) -> None: ...
