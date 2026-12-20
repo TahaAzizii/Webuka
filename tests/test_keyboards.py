@@ -183,3 +183,43 @@ def test_phone_and_location_request_buttons_use_official_enum_values():
     assert InlineBuilder.button_my_phone_number("phone", "Phone")["type"] == "AskMyPhoneNumber"
     assert InlineBuilder.button_my_location("location", "Location")["type"] == "AskMyLocation"
     assert InlineBuilder.button_ask_location("location", "Location")["type"] == "AskMyLocation"
+
+
+
+def test_boolean_keypad_options_require_actual_booleans():
+    import pytest
+
+    for value in (0, 1, "false", None):
+        with pytest.raises(TypeError, match="ask_join"):
+            InlineBuilder.button_join_channel("join", "Join", "news", ask_join=value)
+        with pytest.raises(TypeError, match="is_multi_selection"):
+            InlineBuilder.button_selection_items(
+                "select", "Choose", "s1", "Title", [], is_multi_selection=value
+            )
+        with pytest.raises(TypeError, match="resize_keyboard"):
+            ChatKeypadBuilder().row(
+                ChatKeypadBuilder.button("ok", "OK")
+            ).build(resize_keyboard=value)
+
+
+def test_keypad_rows_reject_missing_or_invalid_button_fields():
+    import pytest
+
+    for button in (
+        {"type": "Simple", "button_text": "OK"},
+        {"id": "ok", "button_text": "OK"},
+        {"id": "ok", "type": "Simple", "button_text": " "},
+        {"id": 1, "type": "Simple", "button_text": "OK"},
+    ):
+        with pytest.raises((TypeError, ValueError)):
+            InlineBuilder().row(button)
+
+
+def test_selection_button_rejects_missing_protocol_identifiers():
+    import pytest
+
+    for selection_id, title in ((" ", "Title"), ("s1", "")):
+        with pytest.raises(ValueError):
+            InlineBuilder.button_selection_items(
+                "select", "Choose", selection_id, title, []
+            )
