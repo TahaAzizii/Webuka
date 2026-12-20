@@ -107,3 +107,62 @@ def test_error_middleware_chain_continues_and_reports_secondary_failures():
     assert len(caught.value.middleware_errors) == 1
     assert isinstance(caught.value.middleware_errors[0], RuntimeError)
     assert seen == [("broken", original), ("recovery", original)]
+
+
+
+def test_task_cancellation_propagates_without_running_error_middleware():
+    manager = MiddlewareManager()
+    seen = []
+
+    async def handler():
+        raise asyncio.CancelledError()
+
+    manager.add_error_middleware(
+        lambda bot, message, context, error: seen.append(type(error).__name__)
+    )
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(manager.run(None, object(), handler))
+
+    assert seen == []
+
+
+def test_removing_middleware_invalidates_order_cache_and_is_idempotent():
+    manager = MiddlewareManager()
+    seen = []
+
+    def first(bot, message, context):
+        seen.append("first")
+
+    def second(bot, message, context):
+        seen.append("second")
+
+    manager.add_before_middleware(first, MiddlewarePriority.HIGH)
+    manager.add_before_middleware(second, MiddlewarePriority.NORMAL)
+
+    async def handler():
+        return None
+
+    asyncio.run(manager.run(None, object(), handler))
+    assert seen == ["first", "second"]
+
+    assert manager.remove(first) is True
+    assert manager.remove(first) is False
+
+    seen.clear()
+    asyncio.run(manager.run(None, object(), handler))
+    assert seen == ["second"]
+
+
+def test_removing_bound_method_middleware_uses_method_equality():
+    manager = MiddlewareManager()
+
+    class Hooks:
+        def before(self, bot, message, context):
+            return None
+
+    hooks = Hooks()
+    manager.add_before_middleware(hooks.before)
+
+    assert manager.remove(hooks.before) is True
+    assert manager.remove(hooks.before) is False
