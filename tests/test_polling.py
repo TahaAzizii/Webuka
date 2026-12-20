@@ -1372,8 +1372,8 @@ def test_polling_lease_is_released_before_user_shutdown_handlers(tmp_path):
 
         bot.get_updates = blocked_poll
 
-        @bot.on_shutdown
-        async def wait_shutdown(instance):
+        @bot.on_shutdown()
+        async def wait_shutdown():
             hook_entered.set()
             await allow_hook_exit.wait()
 
