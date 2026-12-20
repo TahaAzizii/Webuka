@@ -29,10 +29,11 @@ def test_chat_keypad_builder_options_and_custom_type():
             ChatKeypadBuilder.button("profile", "Profile"),
             ChatKeypadBuilder.button("photo", "Photo", type="CameraImage"),
         )
-        .build(resize_keyboard=False, one_time_keyboard=True)
+        .build(resize_keyboard=False, on_time_keyboard=True)
     )
     assert keyboard["resize_keyboard"] is False
-    assert keyboard["one_time_keyboard"] is True
+    assert keyboard["on_time_keyboard"] is True
+    assert "one_time_keyboard" not in keyboard
     assert keyboard["rows"][0]["buttons"][1]["type"] == "CameraImage"
 
 
@@ -54,10 +55,10 @@ def test_inline_simple_typed_button_families():
         (InlineBuilder.button_file, "File"),
         (InlineBuilder.button_audio, "Audio"),
         (InlineBuilder.button_record_audio, "RecordAudio"),
-        (InlineBuilder.button_my_phone_number, "AskMyPhoneNumber"),
+        (InlineBuilder.button_my_phone_number, "MyPhoneNumber"),
         (InlineBuilder.button_ask_my_phone_number, "AskMyPhoneNumber"),
-        (InlineBuilder.button_my_location, "AskMyLocation"),
-        (InlineBuilder.button_ask_location, "AskMyLocation"),
+        (InlineBuilder.button_my_location, "MyLocation"),
+        (InlineBuilder.button_ask_location, "AskLocation"),
         (InlineBuilder.button_barcode, "Barcode"),
     ]
     for index, (builder, expected_type) in enumerate(builders):
@@ -83,7 +84,8 @@ def test_link_button_payloads_are_distinct_and_well_formed():
         "joinchannel_data": {"username": "news", "ask_join": True},
     }
     assert url["button_link"] == {"type": "url", "link_url": "https://example.com"}
-    assert legacy_url["button_link"] == url["button_link"]
+    assert legacy_url["url"] == "https://example.com"
+    assert "button_link" not in legacy_url
 
 
 def test_payment_calendar_and_picker_payloads():
@@ -158,12 +160,16 @@ def test_link_button_helpers_reject_blank_destinations():
 
 
 
-def test_chat_keypad_uses_official_one_time_keyboard_field():
+def test_chat_keypad_uses_rubka_on_time_keyboard_field_and_accepts_legacy_alias():
     keypad = ChatKeypadBuilder().row(
         ChatKeypadBuilder.button("ok", "OK")
+    ).build(True, True)
+    assert keypad["on_time_keyboard"] is True
+    assert "one_time_keyboard" not in keypad
+    alias = ChatKeypadBuilder().row(
+        ChatKeypadBuilder.button("ok", "OK")
     ).build(one_time_keyboard=True)
-    assert keypad["one_time_keyboard"] is True
-    assert "on_time_keyboard" not in keypad
+    assert alias["on_time_keyboard"] is True
 
 
 def test_location_button_uses_only_documented_button_location_fields():
@@ -180,9 +186,10 @@ def test_location_button_uses_only_documented_button_location_fields():
 
 
 def test_phone_and_location_request_buttons_use_official_enum_values():
-    assert InlineBuilder.button_my_phone_number("phone", "Phone")["type"] == "AskMyPhoneNumber"
-    assert InlineBuilder.button_my_location("location", "Location")["type"] == "AskMyLocation"
-    assert InlineBuilder.button_ask_location("location", "Location")["type"] == "AskMyLocation"
+    assert InlineBuilder.button_my_phone_number("phone", "Phone")["type"] == "MyPhoneNumber"
+    assert InlineBuilder.button_ask_my_phone_number("phone", "Phone")["type"] == "AskMyPhoneNumber"
+    assert InlineBuilder.button_my_location("location", "Location")["type"] == "MyLocation"
+    assert InlineBuilder.button_ask_location("location", "Location")["type"] == "AskLocation"
 
 
 
@@ -265,6 +272,19 @@ def test_location_button_can_include_legacy_image_url_without_changing_default()
             "loc", "Picker", location_image_url="javascript:alert(1)"
         )
     button = InlineBuilder.button_location(
-        "loc", "Picker", location_image_url="https://example.com/map.png"
+        "loc", "Picker", "https://example.com/map.png"
     )
     assert button["button_location"]["location_image_url"] == "https://example.com/map.png"
+
+
+def test_chat_keypad_inherits_inline_button_helpers_like_rubka():
+    builder = ChatKeypadBuilder()
+    keypad = builder.row(
+        builder.button_simple("simple", "Simple"),
+        builder.button_camera_image("camera", "Camera"),
+        builder.button_ask_location("location", "Location"),
+    ).build()
+    assert [button["type"] for button in keypad["rows"][0]["buttons"]] == [
+        "Simple", "CameraImage", "AskLocation"
+    ]
+    assert builder.rows == keypad["rows"]
