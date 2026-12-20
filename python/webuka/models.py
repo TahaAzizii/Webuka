@@ -2,10 +2,211 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from dataclasses import dataclass
 from typing import Any
 
 from .errors import ProtocolError
+
+
+def _payload_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _payload_str(data: dict[str, Any], key: str) -> str | None:
+    value = data.get(key)
+    return value if isinstance(value, str) else None
+
+
+def _payload_int(data: dict[str, Any], key: str) -> int | None:
+    value = data.get(key)
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+@dataclass(slots=True, frozen=True)
+class FileInfo:
+    file_id: str | None = None
+    file_name: str | None = None
+    size: int | str | None = None
+    mime_type: str | None = None
+    media_type: str | None = None
+
+    @classmethod
+    def from_payload(cls, value: Any) -> FileInfo | None:
+        data = _payload_dict(value)
+        if not data:
+            return None
+        size = data.get("size", data.get("file_size"))
+        if isinstance(size, bool) or not isinstance(size, (int, str)):
+            size = None
+        return cls(
+            file_id=_payload_str(data, "file_id"),
+            file_name=_payload_str(data, "file_name"),
+            size=size,
+            mime_type=_payload_str(data, "mime_type") or _payload_str(data, "mimeType"),
+            media_type=_payload_str(data, "type"),
+        )
+
+
+@dataclass(slots=True, frozen=True)
+class StickerInfo:
+    sticker_id: str | None = None
+    emoji_character: str | None = None
+    file: FileInfo | None = None
+
+    @classmethod
+    def from_payload(cls, value: Any) -> StickerInfo | None:
+        data = _payload_dict(value)
+        if not data:
+            return None
+        return cls(
+            sticker_id=_payload_str(data, "sticker_id"),
+            emoji_character=_payload_str(data, "emoji_character"),
+            file=FileInfo.from_payload(data.get("file")),
+        )
+
+
+@dataclass(slots=True, frozen=True)
+class PollStatusInfo:
+    state: str | None = None
+    selection_index: int | None = None
+    percent_vote_options: tuple[int, ...] = ()
+    total_vote: int | None = None
+    show_total_votes: bool | None = None
+
+    @classmethod
+    def from_payload(cls, value: Any) -> PollStatusInfo:
+        data = _payload_dict(value)
+        percentages = data.get("percent_vote_options", [])
+        if not isinstance(percentages, list):
+            percentages = []
+        safe_percentages = tuple(
+            item for item in percentages
+            if isinstance(item, int) and not isinstance(item, bool)
+        )
+        show = data.get("show_total_votes")
+        return cls(
+            state=_payload_str(data, "state"),
+            selection_index=_payload_int(data, "selection_index"),
+            percent_vote_options=safe_percentages,
+            total_vote=_payload_int(data, "total_vote"),
+            show_total_votes=show if isinstance(show, bool) else None,
+        )
+
+
+@dataclass(slots=True, frozen=True)
+class PollInfo:
+    question: str | None = None
+    options: tuple[str, ...] = ()
+    poll_status: PollStatusInfo = PollStatusInfo()
+
+    @classmethod
+    def from_payload(cls, value: Any) -> PollInfo | None:
+        data = _payload_dict(value)
+        if not data:
+            return None
+        options = data.get("options", [])
+        if not isinstance(options, list):
+            options = []
+        return cls(
+            question=_payload_str(data, "question"),
+            options=tuple(item for item in options if isinstance(item, str)),
+            poll_status=PollStatusInfo.from_payload(data.get("poll_status")),
+        )
+
+
+@dataclass(slots=True, frozen=True)
+class LocationInfo:
+    latitude: str | None = None
+    longitude: str | None = None
+
+    @classmethod
+    def from_payload(cls, value: Any) -> LocationInfo | None:
+        data = _payload_dict(value)
+        if not data:
+            return None
+        return cls(
+            latitude=_payload_str(data, "latitude"),
+            longitude=_payload_str(data, "longitude"),
+        )
+
+
+@dataclass(slots=True, frozen=True)
+class LiveLocationInfo:
+    start_time: str | None = None
+    live_period: int | None = None
+    current_location: LocationInfo | None = None
+    user_id: str | None = None
+    status: str | None = None
+    last_update_time: str | None = None
+
+    @classmethod
+    def from_payload(cls, value: Any) -> LiveLocationInfo | None:
+        data = _payload_dict(value)
+        if not data:
+            return None
+        return cls(
+            start_time=_payload_str(data, "start_time"),
+            live_period=_payload_int(data, "live_period"),
+            current_location=LocationInfo.from_payload(data.get("current_location")),
+            user_id=_payload_str(data, "user_id"),
+            status=_payload_str(data, "status"),
+            last_update_time=_payload_str(data, "last_update_time"),
+        )
+
+
+@dataclass(slots=True, frozen=True)
+class ContactInfo:
+    phone_number: str | None = None
+    first_name: str | None = None
+    last_name: str | None = None
+
+    @classmethod
+    def from_payload(cls, value: Any) -> ContactInfo | None:
+        data = _payload_dict(value)
+        if not data:
+            return None
+        return cls(
+            phone_number=_payload_str(data, "phone_number"),
+            first_name=_payload_str(data, "first_name"),
+            last_name=_payload_str(data, "last_name"),
+        )
+
+
+@dataclass(slots=True, frozen=True)
+class ForwardedFromInfo:
+    type_from: str | None = None
+    message_id: str | None = None
+    from_chat_id: str | None = None
+    from_sender_id: str | None = None
+
+    @classmethod
+    def from_payload(cls, value: Any) -> ForwardedFromInfo | None:
+        data = _payload_dict(value)
+        if not data:
+            return None
+        return cls(
+            type_from=_payload_str(data, "type_from"),
+            message_id=_payload_str(data, "message_id"),
+            from_chat_id=_payload_str(data, "from_chat_id"),
+            from_sender_id=_payload_str(data, "from_sender_id"),
+        )
+
+
+@dataclass(slots=True, frozen=True)
+class AuxDataInfo:
+    start_id: str | None = None
+    button_id: str | None = None
+
+    @classmethod
+    def from_payload(cls, value: Any) -> AuxDataInfo | None:
+        data = _payload_dict(value)
+        if not data:
+            return None
+        return cls(
+            start_id=_payload_str(data, "start_id"),
+            button_id=_payload_str(data, "button_id"),
+        )
 
 
 @dataclass(slots=True)
@@ -97,36 +298,36 @@ class Message:
 
     @property
     def is_reply(self) -> bool:
-        return bool(self.raw_data.get("reply_to_message_id") or self.raw_data.get("reply_to_message"))
+        return bool(self.reply_to_message_id or self.raw_data.get("reply_to_message"))
 
     @property
     def is_forwarded(self) -> bool:
-        return bool(self.raw_data.get("forwarded_from"))
+        return self.forwarded_from is not None
 
     @property
     def has_file(self) -> bool:
-        return self.file is not None
+        return isinstance(self.file, dict) and bool(self.file)
 
     @property
     def is_media(self) -> bool:
-        return any(self.raw_data.get(key) for key in ("file", "sticker", "music", "video", "voice", "image"))
+        return self.has_media
 
     @property
     def is_sticker(self) -> bool:
         file_data = self.file if isinstance(self.file, dict) else {}
-        return bool(self.raw_data.get("sticker") or file_data.get("type") == "Sticker")
+        return bool(self.sticker or file_data.get("type") == "Sticker")
 
     @property
     def is_poll(self) -> bool:
-        return self.raw_data.get("poll") is not None
+        return self.poll is not None
 
     @property
     def is_contact(self) -> bool:
-        return self.raw_data.get("contact") is not None or self.raw_data.get("contact_message") is not None
+        return self.contact_message is not None
 
     @property
     def is_location(self) -> bool:
-        return self.raw_data.get("location") is not None
+        return self.location is not None
 
     @property
     def is_group(self) -> bool:
@@ -139,6 +340,314 @@ class Message:
     @property
     def is_channel(self) -> bool:
         return self.chat_type.casefold() == "channel"
+
+    @property
+    def file_info(self) -> FileInfo | None:
+        return FileInfo.from_payload(self.file)
+
+    @property
+    def sticker_info(self) -> StickerInfo | None:
+        return StickerInfo.from_payload(self.sticker)
+
+    @property
+    def poll_info(self) -> PollInfo | None:
+        return PollInfo.from_payload(self.poll)
+
+    @property
+    def location_info(self) -> LocationInfo | None:
+        return LocationInfo.from_payload(self.location)
+
+    @property
+    def live_location_info(self) -> LiveLocationInfo | None:
+        return LiveLocationInfo.from_payload(self.live_location)
+
+    @property
+    def contact_info(self) -> ContactInfo | None:
+        return ContactInfo.from_payload(self.contact_message)
+
+    @property
+    def forwarded_from_info(self) -> ForwardedFromInfo | None:
+        return ForwardedFromInfo.from_payload(self.forwarded_from)
+
+    @property
+    def aux_data_info(self) -> AuxDataInfo | None:
+        return AuxDataInfo.from_payload(self.aux_data)
+
+    @property
+    def reply_to_message_id(self) -> str | None:
+        value = self.raw_data.get("reply_to_message_id")
+        return value if isinstance(value, str) and value else None
+
+    @property
+    def sticker(self) -> dict[str, Any] | None:
+        value = self.raw_data.get("sticker")
+        return value if isinstance(value, dict) else None
+
+    @property
+    def poll(self) -> dict[str, Any] | None:
+        value = self.raw_data.get("poll")
+        return value if isinstance(value, dict) else None
+
+    @property
+    def contact_message(self) -> dict[str, Any] | None:
+        value = self.raw_data.get("contact_message") or self.raw_data.get("contact")
+        return value if isinstance(value, dict) else None
+
+    @property
+    def location(self) -> dict[str, Any] | None:
+        value = self.raw_data.get("location")
+        return value if isinstance(value, dict) else None
+
+    @property
+    def live_location(self) -> dict[str, Any] | None:
+        value = self.raw_data.get("live_location")
+        return value if isinstance(value, dict) else None
+
+    @property
+    def forwarded_from(self) -> dict[str, Any] | None:
+        value = self.raw_data.get("forwarded_from")
+        return value if isinstance(value, dict) else None
+
+    @property
+    def has_media(self) -> bool:
+        return any((self.has_file, self.sticker, self.poll, self.location, self.live_location))
+
+    @property
+    def file_id(self) -> str | None:
+        value = self.file.get("file_id") if isinstance(self.file, dict) else None
+        return value if isinstance(value, str) and value else None
+
+    @property
+    def file_name(self) -> str | None:
+        value = self.file.get("file_name") if isinstance(self.file, dict) else None
+        return value if isinstance(value, str) and value else None
+
+    @property
+    def file_size(self) -> int | str | None:
+        if not isinstance(self.file, dict):
+            return None
+        value = self.file.get("size", self.file.get("file_size"))
+        return value if isinstance(value, (int, str)) and not isinstance(value, bool) else None
+
+    @property
+    def mime_type(self) -> str | None:
+        if not isinstance(self.file, dict):
+            return None
+        value = self.file.get("mime_type") or self.file.get("mimeType")
+        return value if isinstance(value, str) and value else None
+
+    @property
+    def media_type(self) -> str | None:
+        if not isinstance(self.file, dict):
+            return None
+        value = self.file.get("type") or self.raw_data.get("media_type")
+        return value if isinstance(value, str) and value else None
+
+    @property
+    def metadata(self) -> dict[str, Any]:
+        value = self.raw_data.get("metadata")
+        return value if isinstance(value, dict) else {}
+
+    @property
+    def meta_types(self) -> list[str]:
+        parts = self.metadata.get("meta_data_parts", [])
+        if not isinstance(parts, list):
+            return []
+        return [part["type"] for part in parts if isinstance(part, dict) and isinstance(part.get("type"), str)]
+
+    @property
+    def has_metadata(self) -> bool:
+        return bool(self.meta_types)
+
+    @property
+    def meta_links(self) -> list[str]:
+        parts = self.metadata.get("meta_data_parts", [])
+        if not isinstance(parts, list):
+            return []
+        return [part["link_url"] for part in parts if isinstance(part, dict) and part.get("type") == "Link" and isinstance(part.get("link_url"), str)]
+
+    @property
+    def has_link(self) -> bool:
+        return "Link" in self.meta_types or bool(re.search(r"(?:https?://|www\.)\S+", self.text, re.IGNORECASE))
+
+    @property
+    def is_link(self) -> bool:
+        return self.has_link
+
+    @property
+    def is_hashtag(self) -> bool:
+        return bool(re.search(r"#\w+", self.text))
+
+    @property
+    def is_number(self) -> bool:
+        return bool(re.search(r"\d+", self.text))
+
+    @property
+    def is_username(self) -> bool:
+        return bool(re.search(r"@\w+", self.text))
+
+    @property
+    def is_id(self) -> bool:
+        return self.is_username
+
+    @property
+    def is_edited(self) -> bool:
+        return bool(self.raw_data.get("is_edited", False))
+
+    @property
+    def edited_text(self) -> str | None:
+        value = self.raw_data.get("edited_text")
+        return value if self.is_edited and isinstance(value, str) else None
+
+    @property
+    def sender_info(self) -> dict[str, Any]:
+        for key in ("author", "sender", "user", "from"):
+            value = self.raw_data.get(key)
+            if isinstance(value, dict):
+                return value
+        return {}
+
+    @property
+    def sender_first_name(self) -> str:
+        value = self.sender_info.get("first_name") or self.sender_info.get("name")
+        return value.strip() if isinstance(value, str) else ""
+
+    @property
+    def sender_last_name(self) -> str:
+        value = self.sender_info.get("last_name")
+        return value.strip() if isinstance(value, str) else ""
+
+    @property
+    def sender_name(self) -> str:
+        return " ".join(
+            part for part in (self.sender_first_name, self.sender_last_name) if part
+        )
+
+    @property
+    def sender_username(self) -> str:
+        value = self.sender_info.get("username")
+        return value.strip().lstrip("@") if isinstance(value, str) else ""
+
+    @property
+    def sender_type(self) -> str | None:
+        value = self.raw_data.get("sender_type")
+        return value if isinstance(value, str) else None
+
+    @property
+    def time(self) -> str | None:
+        value = self.raw_data.get("time")
+        return value if isinstance(value, str) else None
+
+    @property
+    def has_buttons(self) -> bool:
+        buttons = self.raw_data.get("buttons")
+        return isinstance(buttons, (list, dict)) and bool(buttons)
+
+    @property
+    def is_bold(self) -> bool:
+        return "Bold" in self.meta_types
+
+    @property
+    def is_italic(self) -> bool:
+        return "Italic" in self.meta_types
+
+    @property
+    def is_strike(self) -> bool:
+        return "Strike" in self.meta_types
+
+    @property
+    def is_underline(self) -> bool:
+        return "Underline" in self.meta_types
+
+    @property
+    def is_quote(self) -> bool:
+        return "Quote" in self.meta_types
+
+    @property
+    def is_spoiler(self) -> bool:
+        return "Spoiler" in self.meta_types
+
+    @property
+    def is_pre(self) -> bool:
+        return "Pre" in self.meta_types
+
+    @property
+    def is_mono(self) -> bool:
+        return "Mono" in self.meta_types
+
+    @property
+    def is_link_meta(self) -> bool:
+        return "Link" in self.meta_types
+
+    @property
+    def is_formatted(self) -> bool:
+        return any(style in self.meta_types for style in ("Bold", "Italic", "Strike", "Underline", "Quote", "Spoiler", "Pre", "Mono"))
+
+    def _file_has_extension(self, *extensions: str) -> bool:
+        name = self.file_name
+        return bool(name and name.casefold().endswith(tuple(ext.casefold() for ext in extensions)))
+
+    @property
+    def is_photo(self) -> bool:
+        kind = (self.media_type or "").casefold()
+        mime = (self.mime_type or "").casefold()
+        return (
+            kind in {"photo", "image"}
+            or (mime.startswith("image/") and mime != "image/gif")
+            or self._file_has_extension(".jpg", ".jpeg", ".png", ".webp", ".bmp")
+        )
+
+    @property
+    def is_video(self) -> bool:
+        kind = (self.media_type or "").casefold()
+        return (
+            kind == "video"
+            or (self.mime_type or "").casefold().startswith("video/")
+            or self._file_has_extension(".mp4", ".mov", ".avi", ".mkv", ".webm")
+        )
+
+    @property
+    def is_gif(self) -> bool:
+        return (
+            (self.mime_type or "").casefold() == "image/gif"
+            or (self.media_type or "").casefold() == "gif"
+            or self._file_has_extension(".gif")
+        )
+
+    @property
+    def is_audio(self) -> bool:
+        kind = (self.media_type or "").casefold()
+        return (
+            kind in {"audio", "music", "voice"}
+            or (self.mime_type or "").casefold().startswith("audio/")
+            or self._file_has_extension(".mp3", ".wav", ".ogg", ".oga", ".opus", ".m4a", ".flac")
+        )
+
+    @property
+    def is_music(self) -> bool:
+        return self.is_audio and not self.is_voice
+
+    @property
+    def is_voice(self) -> bool:
+        kind = (self.media_type or "").casefold()
+        return kind in {"voice", "voicenote", "voice_note"} or self._file_has_extension(".ogg", ".oga", ".opus", ".m4a")
+
+    @property
+    def is_document(self) -> bool:
+        kind = (self.media_type or "").casefold()
+        return kind in {"document", "file"} or self._file_has_extension(".pdf", ".doc", ".docx", ".txt", ".xls", ".xlsx", ".ppt", ".pptx")
+
+    @property
+    def is_archive(self) -> bool:
+        return self._file_has_extension(".zip", ".rar", ".7z", ".tar", ".gz")
+
+    @property
+    def is_executable(self) -> bool:
+        return self._file_has_extension(".exe", ".msi", ".bat", ".sh")
+
+    @property
+    def is_font(self) -> bool:
+        return self._file_has_extension(".ttf", ".otf", ".woff", ".woff2")
 
     async def reply(self, text: str, **options: Any) -> dict[str, Any]:
         if not self.chat_id:
@@ -414,8 +923,126 @@ class InlineMessage:
 
     answer = reply
 
+    @property
+    def is_text(self) -> bool:
+        return bool(self.text)
+
+    @property
+    def has_file(self) -> bool:
+        return isinstance(self.file, dict) and bool(self.file)
+
+    @property
+    def is_media(self) -> bool:
+        return self.has_file
+
+    async def _reply_with(
+        self, method_name: str, *args: Any, **options: Any
+    ) -> dict[str, Any]:
+        if not self.chat_id:
+            raise ValueError("Cannot reply: this inline interaction has no chat_id")
+        if self.message_id:
+            options.setdefault("reply_to_message_id", self.message_id)
+        method = getattr(self.bot, method_name, None)
+        if not callable(method):
+            raise TypeError(f"Bot does not provide {method_name}()")
+        return await method(self.chat_id, *args, **options)
+
+    async def reply_file(self, file_id: str, **params: Any) -> dict[str, Any]:
+        return await self._reply_with("send_file", file_id, **params)
+
+    async def reply_image(self, path: str, **params: Any) -> dict[str, Any]:
+        return await self._reply_with("send_image", path, **params)
+
+    reply_photo = reply_image
+
+    async def reply_video(self, path: str, **params: Any) -> dict[str, Any]:
+        return await self._reply_with("send_video", path, **params)
+
+    async def reply_document(self, path: str, **params: Any) -> dict[str, Any]:
+        return await self._reply_with("send_document", path, **params)
+
+    async def reply_gif(self, path: str, **params: Any) -> dict[str, Any]:
+        return await self._reply_with("send_gif", path, **params)
+
+    async def reply_sticker(self, sticker_id: str, **params: Any) -> dict[str, Any]:
+        return await self._reply_with("send_sticker", sticker_id, **params)
+
+    async def edit(self, text: str, **options: Any) -> dict[str, Any]:
+        if not self.chat_id or not self.message_id:
+            raise ValueError(
+                "Cannot edit inline interaction: chat_id or message_id is missing"
+            )
+        return await self.bot.edit_message_text(
+            self.chat_id, self.message_id, text, **options
+        )
+
+    async def delete(self) -> dict[str, Any]:
+        if not self.chat_id or not self.message_id:
+            raise ValueError(
+                "Cannot delete inline interaction: chat_id or message_id is missing"
+            )
+        return await self.bot.delete_message(self.chat_id, self.message_id)
+
     def __repr__(self) -> str:
         return (
             f"InlineMessage(chat_id={self.chat_id!r}, message_id={self.message_id!r}, "
             f"button_id={self.button_id!r})"
         )
+
+@dataclass(slots=True, frozen=True)
+class Update:
+    """Typed envelope for a Rubika update, preserving unknown event payloads."""
+
+    type: str
+    chat_id: str | None
+    raw_data: dict[str, Any]
+    message: Message | None = None
+    inline_message: InlineMessage | None = None
+
+    @classmethod
+    def from_payload(cls, bot: Any, value: Any) -> Update:
+        if not isinstance(value, dict):
+            raise ProtocolError("update payload must be an object")
+        update_type = value.get("type")
+        if not isinstance(update_type, str) or not update_type.strip():
+            raise ProtocolError("update type must be a non-empty string")
+        chat_id_value = value.get("chat_id")
+        chat_id = chat_id_value if isinstance(chat_id_value, str) else None
+        message = None
+        inline_message = None
+        if update_type in {"NewMessage", "UpdatedMessage"}:
+            message_key = "new_message" if "new_message" in value else "updated_message"
+            if message_key not in value:
+                raise ProtocolError(f"{update_type} update is missing its message payload")
+            message = Message(bot, value)
+            chat_id = message.chat_id or chat_id
+        elif update_type == "ReceiveQuery":
+            payload = value.get("inline_message")
+            if not isinstance(payload, dict):
+                raise ProtocolError("ReceiveQuery update requires an inline_message object")
+            inline_message = InlineMessage(bot, payload)
+            chat_id = inline_message.chat_id or chat_id
+        return cls(
+            type=update_type,
+            chat_id=chat_id,
+            raw_data=dict(value),
+            message=message,
+            inline_message=inline_message,
+        )
+
+    @property
+    def is_message(self) -> bool:
+        return self.message is not None
+
+    @property
+    def is_inline_query(self) -> bool:
+        return self.inline_message is not None
+
+    @property
+    def is_edited_message(self) -> bool:
+        return self.type == "UpdatedMessage"
+
+    @property
+    def is_event(self) -> bool:
+        return self.message is None and self.inline_message is None
+

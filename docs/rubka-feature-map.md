@@ -32,15 +32,15 @@ This file is a roadmap; the detailed branch status is maintained in [compatibili
 - [~] ASGI webhook receiver with secret validation, body limit, bounded concurrency and deduplication
 - [ ] Move polling loop, retry/backoff, reconnect and offset cursor policy into Rust
 - [ ] Durable delivery semantics with explicit acknowledgement/replay guarantees
-- [ ] Complete typed Update model coverage
+- [~] Added typed immutable models for file, sticker, poll/status, location/live-location, contact, forwarded-from and aux-data payloads, plus a typed Update envelope for messages, inline queries and pass-through unknown events; event-specific schemas remain
 
 ## 3. Message model and responses
 
 - [x] Message context, reply/edit/delete, copy/forward and command arguments
 - [x] Poll, location, contact and media reply helpers
 - [x] Sticker send/reply helper
-- [~] Message author info/name/username and membership/admin/owner checks; full media metadata and all update predicates remain
-- [ ] Complete InlineMessage response surface
+- [~] Message file metadata, MIME/type-based media categories, formatting metadata, text/link/update predicates and local sender profile fields added; remote author lookup and membership/admin/owner contracts still need verification
+- [~] InlineMessage reply, media reply, edit and delete helpers; complete schema and live API contract verification remain
 - [ ] Markdown/HTML formatting helpers with safe escaping
 
 ## 4. Keyboards and callbacks

@@ -12,7 +12,7 @@ A method name alone is not proof of compatibility. Before marking a feature comp
 - [x] `Webot` Async client and `Bot` Sync facade
 - [x] Familiar `@bot.on_message(...)` and message-type decorators
 - [x] Callback and inline-interaction handler registration, including Rubka-compatible inline-query prefix filters
-- [~] Full InlineMessage/ReceiveQuery schema and all callback variants
+- [~] InlineMessage reply/media reply/edit/delete helpers implemented; full ReceiveQuery schema and callback variants still need contract verification
 - [x] Startup, shutdown, stop, readiness and runtime statistics
 - [x] Sync scheduled-task handle with cancel/result/exception and one reusable background event loop
 - [x] Sync conversation context manager, manager methods and shutdown cancellation
@@ -34,7 +34,7 @@ A method name alone is not proof of compatibility. Before marking a feature comp
 - [x] Polling retry for transport failures and transient HTTP statuses (408, 425, 429, 5xx), with capped exponential backoff
 - [~] Reconnect policy is polling-only; webhook delivery retry remains the ASGI server/platform responsibility
 - [ ] Persistent delivery checkpoints with crash/replay guarantees
-- [ ] Complete typed models for every documented Update type
+- [~] Typed immutable message payload models and Update envelope added for messages, inline queries and pass-through unknown events; event-specific schemas remain
 
 ## Messages and interactions
 
@@ -45,7 +45,7 @@ A method name alone is not proof of compatibility. Before marking a feature comp
 - [~] `sendSticker`, `send_button_join`, `send_button_link`, `closePoll` and translation wrappers; external API contract still needs live verification
 - [x] Basic Message/InlineMessage context and raw payload access
 - [x] Public `SyncInlineMessage` wrapper export with blocking `reply()` / `answer()` methods
-- [~] Message type detection; complete media, author, metadata and link properties remain
+- [~] Message file metadata, MIME/type-based media categories, formatting metadata, text/link/update predicates and local sender profile fields added; full author schema and remaining protocol variants still need verification
 - [x] Handler removal, event registration/removal and event dispatch
 - [~] `setCommands` wrapper; server-side behavior needs integration tests
 - [ ] Dedicated Markdown/HTML/metadata formatting helpers and safe escaping

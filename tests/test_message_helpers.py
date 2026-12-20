@@ -287,3 +287,342 @@ def test_inline_message_rejects_malformed_aux_data_and_button_id():
             pass
         else:
             raise AssertionError(f"malformed inline payload accepted: {payload!r}")
+
+
+def test_inline_message_reply_media_edit_and_delete_helpers():
+    from webuka import InlineMessage
+
+    calls = []
+
+    class FakeBot:
+        async def send_image(self, chat_id, path, **params):
+            calls.append(("send_image", chat_id, path, params))
+            return {"ok": True}
+
+        async def edit_message_text(self, chat_id, message_id, text, **params):
+            calls.append(("edit", chat_id, message_id, text, params))
+            return {"ok": True}
+
+        async def delete_message(self, chat_id, message_id):
+            calls.append(("delete", chat_id, message_id))
+            return {"ok": True}
+
+    message = InlineMessage(FakeBot(), {
+        "chat_id": "chat-1",
+        "message_id": "message-7",
+        "text": "query",
+        "file": {"file_id": "file-1"},
+    })
+
+    async def run():
+        assert message.is_text
+        assert message.has_file
+        assert message.is_media
+        assert await message.reply_image("photo.png", disable_notification=True) == {"ok": True}
+        assert await message.edit("updated") == {"ok": True}
+        assert await message.delete() == {"ok": True}
+
+    asyncio.run(run())
+    assert calls == [
+        ("send_image", "chat-1", "photo.png", {
+            "reply_to_message_id": "message-7",
+            "disable_notification": True,
+        }),
+        ("edit", "chat-1", "message-7", "updated", {}),
+        ("delete", "chat-1", "message-7"),
+    ]
+
+
+def test_inline_message_edit_and_delete_require_message_context():
+    from webuka import InlineMessage
+
+    message = InlineMessage(object(), {"chat_id": "chat-1"})
+    async def run():
+        for operation in (message.edit("text"), message.delete()):
+            try:
+                await operation
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("edit/delete without message_id must fail")
+
+    asyncio.run(run())
+
+
+def test_message_exposes_safe_file_metadata_and_media_categories():
+    message = Message(None, {
+        "type": "NewMessage",
+        "chat_id": "chat",
+        "new_message": {
+            "message_id": "m",
+            "text": "caption",
+            "file": {
+                "file_id": "f-1",
+                "file_name": "report.PDF",
+                "size": "2048",
+                "mime_type": "application/pdf",
+                "type": "Document",
+            },
+        },
+    })
+    assert message.has_file
+    assert message.has_media
+    assert message.file_id == "f-1"
+    assert message.file_name == "report.PDF"
+    assert message.file_size == "2048"
+    assert message.mime_type == "application/pdf"
+    assert message.media_type == "Document"
+    assert message.is_document
+    assert not message.is_photo
+
+
+def test_message_metadata_properties_handle_valid_and_malformed_parts():
+    message = Message(None, {
+        "type": "NewMessage",
+        "new_message": {
+            "text": "formatted https://example.com",
+            "metadata": {
+                "meta_data_parts": [
+                    {"type": "Bold", "from_index": 0, "length": 9},
+                    {"type": "Link", "link_url": "https://example.com"},
+                    "invalid-entry",
+                    {"type": 42},
+                ],
+            },
+        },
+    })
+    assert message.has_metadata
+    assert message.meta_types == ["Bold", "Link"]
+    assert message.is_bold
+    assert message.is_link_meta
+    assert message.has_link
+    assert message.meta_links == ["https://example.com"]
+    assert message.is_formatted
+
+
+def test_message_metadata_and_file_properties_are_safe_for_malformed_payloads():
+    message = Message(None, {
+        "type": "NewMessage",
+        "new_message": {
+            "file": "not-an-object",
+            "metadata": "not-an-object",
+            "location": [],
+            "poll": [],
+            "sticker": "bad",
+        },
+    })
+    assert message.file_id is None
+    assert message.file_name is None
+    assert message.file_size is None
+    assert message.mime_type is None
+    assert message.metadata == {}
+    assert message.meta_types == []
+    assert message.meta_links == []
+    assert message.sticker is None
+    assert message.poll is None
+    assert message.has_media is False
+    assert message.location is None
+    assert not message.has_file
+    assert not message.is_media
+    assert not message.is_sticker
+    assert not message.is_poll
+    assert not message.is_contact
+    assert not message.is_location
+
+
+def test_message_exposes_text_link_and_update_predicates():
+    message = Message(None, {
+        "type": "UpdatedMessage",
+        "chat_id": "chat",
+        "new_message": {
+            "message_id": "m",
+            "text": "visit https://example.com #webuka @webuka 42",
+            "is_edited": True,
+            "edited_text": "updated",
+            "sender_type": "User",
+            "time": "123456",
+            "buttons": [{"text": "Open"}],
+        },
+    })
+    assert message.is_text
+    assert message.has_link and message.is_link
+    assert message.is_hashtag
+    assert message.is_number
+    assert message.is_username and message.is_id
+    assert message.is_edited
+    assert message.edited_text == "updated"
+    assert message.sender_type == "User"
+    assert message.time == "123456"
+    assert message.has_buttons
+
+
+def test_message_with_media_caption_still_exposes_text_content():
+    message = Message(None, {
+        "type": "NewMessage",
+        "new_message": {
+            "text": "caption",
+            "file": {"file_id": "f", "file_name": "photo.jpg"},
+        },
+    })
+    assert message.has_media
+    assert message.is_text
+    assert message.is_photo
+
+
+def test_message_reads_sender_profile_fields_from_update_without_network():
+    message = Message(None, {
+        "type": "NewMessage",
+        "new_message": {
+            "message_id": "m",
+            "sender_id": "user-1",
+            "sender": {
+                "first_name": "Taha",
+                "last_name": "Azizi",
+                "username": "@taha",
+            },
+            "text": "hello",
+        },
+    })
+    assert message.sender_info["first_name"] == "Taha"
+    assert message.sender_first_name == "Taha"
+    assert message.sender_last_name == "Azizi"
+    assert message.sender_name == "Taha Azizi"
+    assert message.sender_username == "taha"
+
+
+def test_message_media_detection_uses_mime_and_explicit_type():
+    image = Message(None, {
+        "type": "NewMessage",
+        "new_message": {"file": {"mime_type": "image/png"}},
+    })
+    video = Message(None, {
+        "type": "NewMessage",
+        "new_message": {"file": {"mime_type": "video/mp4"}},
+    })
+    audio = Message(None, {
+        "type": "NewMessage",
+        "new_message": {"file": {"type": "Voice"}},
+    })
+    gif = Message(None, {
+        "type": "NewMessage",
+        "new_message": {"file": {"mime_type": "image/gif"}},
+    })
+    assert image.is_photo
+    assert video.is_video
+    assert audio.is_audio and audio.is_voice
+    assert gif.is_gif and not gif.is_photo
+
+
+def test_message_exposes_typed_media_and_auxiliary_models():
+    from webuka import (
+        AuxDataInfo, ContactInfo, FileInfo, ForwardedFromInfo,
+        LiveLocationInfo, LocationInfo, PollInfo, StickerInfo,
+    )
+
+    message = Message(None, {
+        "type": "NewMessage",
+        "chat_id": "chat",
+        "new_message": {
+            "file": {"file_id": "file-1", "file_name": "photo.png", "size": 123, "mime_type": "image/png"},
+            "sticker": {"sticker_id": "sticker-1", "emoji_character": "🙂", "file": {"file_id": "sticker-file"}},
+            "poll": {"question": "Choose", "options": ["A", "B"], "poll_status": {
+                "state": "Open", "selection_index": 1, "percent_vote_options": [40, 60],
+                "total_vote": 10, "show_total_votes": True,
+            }},
+            "location": {"latitude": "35.7", "longitude": "51.4"},
+            "live_location": {"start_time": "1", "live_period": 60,
+                              "current_location": {"latitude": "35.7", "longitude": "51.4"},
+                              "user_id": "u1", "status": "active", "last_update_time": "2"},
+            "contact_message": {"phone_number": "000", "first_name": "A", "last_name": "B"},
+            "forwarded_from": {"type_from": "User", "message_id": "m1",
+                               "from_chat_id": "c1", "from_sender_id": "u2"},
+            "aux_data": {"start_id": "s1", "button_id": "b1"},
+        },
+    })
+    assert isinstance(message.file_info, FileInfo)
+    assert message.file_info.file_id == "file-1"
+    assert isinstance(message.sticker_info, StickerInfo)
+    assert message.sticker_info.file.file_id == "sticker-file"
+    assert isinstance(message.poll_info, PollInfo)
+    assert message.poll_info.options == ("A", "B")
+    assert message.poll_info.poll_status.percent_vote_options == (40, 60)
+    assert isinstance(message.location_info, LocationInfo)
+    assert isinstance(message.live_location_info, LiveLocationInfo)
+    assert message.live_location_info.current_location.latitude == "35.7"
+    assert isinstance(message.contact_info, ContactInfo)
+    assert isinstance(message.forwarded_from_info, ForwardedFromInfo)
+    assert isinstance(message.aux_data_info, AuxDataInfo)
+
+
+def test_typed_message_models_ignore_malformed_nested_values():
+    message = Message(None, {
+        "type": "NewMessage",
+        "new_message": {
+            "file": [],
+            "sticker": "bad",
+            "poll": {"options": "not-a-list", "poll_status": {"percent_vote_options": "bad"}},
+            "location": None,
+            "live_location": {"current_location": []},
+            "contact_message": [],
+            "forwarded_from": "bad",
+            "aux_data": [],
+        },
+    })
+    assert message.file_info is None
+    assert message.sticker_info is None
+    assert message.poll_info.options == ()
+    assert message.poll_info.poll_status.percent_vote_options == ()
+    assert message.location_info is None
+    assert message.live_location_info.current_location is None
+    assert message.contact_info is None
+    assert message.forwarded_from_info is None
+    assert message.aux_data_info is None
+
+
+def test_typed_update_envelope_normalizes_message_inline_and_unknown_events():
+    from webuka import InlineMessage, Update
+
+    bot = Webot("test-token")
+    message_update = Update.from_payload(bot, {
+        "type": "NewMessage",
+        "chat_id": "chat-1",
+        "new_message": {"message_id": "m1", "sender_id": "u1", "text": "hello"},
+    })
+    assert message_update.is_message
+    assert not message_update.is_inline_query
+    assert message_update.chat_id == "chat-1"
+    assert message_update.message.message_id == "m1"
+
+    inline_update = Update.from_payload(bot, {
+        "type": "ReceiveQuery",
+        "inline_message": {"chat_id": "chat-2", "aux_data": {"button_id": "ok"}},
+    })
+    assert inline_update.is_inline_query
+    assert isinstance(inline_update.inline_message, InlineMessage)
+    assert inline_update.inline_message.button_id == "ok"
+
+    event_update = Update.from_payload(bot, {
+        "type": "ChatUpdated",
+        "chat_id": "chat-3",
+        "chat": {"title": "Example"},
+    })
+    assert event_update.is_event
+    assert event_update.raw_data["chat"]["title"] == "Example"
+
+
+def test_typed_update_envelope_rejects_invalid_known_update_shapes():
+    from webuka import ProtocolError, Update
+
+    for payload in (
+        None,
+        {},
+        {"type": ""},
+        {"type": "NewMessage"},
+        {"type": "ReceiveQuery", "inline_message": []},
+    ):
+        try:
+            Update.from_payload(None, payload)
+        except ProtocolError:
+            pass
+        else:
+            raise AssertionError(f"invalid update payload accepted: {payload!r}")
