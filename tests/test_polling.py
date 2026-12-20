@@ -1224,7 +1224,7 @@ def test_polling_lease_rejects_second_webot_and_releases_on_stop(tmp_path):
     asyncio.run(run())
 
 
-def test_polling_lease_loss_stops_webot_and_prevents_offset_commit(tmp_path):
+def test_polling_lease_loss_stops_webot_and_prevents_offset_commit(tmp_path, monkeypatch):
     database = str(tmp_path / "lost-polling-lease.sqlite3")
 
     async def run():
@@ -1232,14 +1232,16 @@ def test_polling_lease_loss_stops_webot_and_prevents_offset_commit(tmp_path):
             "test-token", state_db=database, persist_offset=True,
             offset_key="lost", polling_lease_ttl=0.3,
         )
+        from webuka.storage import SQLiteStateStore
+
         original_renew = bot.state.renew_lease
         renew_started = asyncio.Event()
 
-        async def lose_lease(*args, **kwargs):
+        async def lose_lease(self, *args, **kwargs):
             renew_started.set()
             return False
 
-        bot.state.renew_lease = lose_lease
+        monkeypatch.setattr(SQLiteStateStore, "renew_lease", lose_lease)
 
         async def blocked_poll(*, offset_id=None, limit=None):
             await asyncio.Future()
