@@ -505,3 +505,99 @@ def test_concurrent_start_is_rejected_and_repeated_stop_is_idempotent():
         assert not bot._ready_event.is_set()
 
     asyncio.run(run())
+
+
+def test_cancelling_startup_handler_runs_shutdown_cleanup_and_propagates():
+    bot = Webot("test-token")
+    startup_entered = asyncio.Event()
+    startup_cancelled = asyncio.Event()
+    cleanup_order = []
+
+    class Plugin:
+        name = "startup-cancel-plugin"
+
+        async def setup(self, instance):
+            cleanup_order.append("plugin-setup")
+
+        async def shutdown(self, instance):
+            cleanup_order.append("plugin-shutdown")
+
+    async def blocked_startup():
+        startup_entered.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            startup_cancelled.set()
+            raise
+
+    @bot.on_startup()
+    async def startup():
+        await blocked_startup()
+
+    @bot.on_shutdown()
+    async def shutdown():
+        cleanup_order.append("shutdown-handler")
+
+    async def run():
+        await bot.load_plugin(Plugin())
+        task = asyncio.create_task(bot.start())
+        await startup_entered.wait()
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        else:
+            raise AssertionError("startup cancellation must propagate")
+
+        assert startup_cancelled.is_set()
+        assert cleanup_order == [
+            "plugin-setup",
+            "shutdown-handler",
+            "plugin-shutdown",
+        ]
+        assert not bot.plugins.is_active("startup-cancel-plugin")
+        assert not bot.is_running
+        assert bot._stop_event is None
+        assert not bot._ready_event.is_set()
+
+    asyncio.run(run())
+
+
+def test_startup_handler_failure_runs_plugin_cleanup_and_preserves_error():
+    bot = Webot("test-token")
+    calls = []
+
+    class Plugin:
+        name = "startup-failure-plugin"
+
+        async def setup(self, instance):
+            calls.append("setup")
+
+        async def shutdown(self, instance):
+            calls.append("plugin-shutdown")
+
+    @bot.on_startup()
+    async def broken_startup():
+        raise ValueError("startup handler failed")
+
+    @bot.on_shutdown()
+    async def shutdown():
+        calls.append("shutdown-handler")
+
+    async def run():
+        await bot.load_plugin(Plugin())
+        try:
+            await bot.start()
+        except ValueError as exc:
+            assert str(exc) == "startup handler failed"
+        else:
+            raise AssertionError("startup handler failure must propagate")
+
+        assert calls == ["setup", "shutdown-handler", "plugin-shutdown"]
+        assert not bot.plugins.is_active("startup-failure-plugin")
+        assert not bot.is_running
+        assert bot._stop_event is None
+        assert not bot._ready_event.is_set()
+
+    asyncio.run(run())
