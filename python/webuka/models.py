@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -267,6 +268,35 @@ class Message:
         return value if self.is_edited and isinstance(value, str) else None
 
     @property
+    def sender_info(self) -> dict[str, Any]:
+        for key in ("author", "sender", "user", "from"):
+            value = self.raw_data.get(key)
+            if isinstance(value, dict):
+                return value
+        return {}
+
+    @property
+    def sender_first_name(self) -> str:
+        value = self.sender_info.get("first_name") or self.sender_info.get("name")
+        return value.strip() if isinstance(value, str) else ""
+
+    @property
+    def sender_last_name(self) -> str:
+        value = self.sender_info.get("last_name")
+        return value.strip() if isinstance(value, str) else ""
+
+    @property
+    def sender_name(self) -> str:
+        return " ".join(
+            part for part in (self.sender_first_name, self.sender_last_name) if part
+        )
+
+    @property
+    def sender_username(self) -> str:
+        value = self.sender_info.get("username")
+        return value.strip().lstrip("@") if isinstance(value, str) else ""
+
+    @property
     def sender_type(self) -> str | None:
         value = self.raw_data.get("sender_type")
         return value if isinstance(value, str) else None
@@ -327,19 +357,39 @@ class Message:
 
     @property
     def is_photo(self) -> bool:
-        return self._file_has_extension(".jpg", ".jpeg", ".png", ".webp", ".bmp")
+        kind = (self.media_type or "").casefold()
+        mime = (self.mime_type or "").casefold()
+        return (
+            kind in {"photo", "image"}
+            or (mime.startswith("image/") and mime != "image/gif")
+            or self._file_has_extension(".jpg", ".jpeg", ".png", ".webp", ".bmp")
+        )
 
     @property
     def is_video(self) -> bool:
-        return self._file_has_extension(".mp4", ".mov", ".avi", ".mkv", ".webm")
+        kind = (self.media_type or "").casefold()
+        return (
+            kind == "video"
+            or (self.mime_type or "").casefold().startswith("video/")
+            or self._file_has_extension(".mp4", ".mov", ".avi", ".mkv", ".webm")
+        )
 
     @property
     def is_gif(self) -> bool:
-        return self._file_has_extension(".gif")
+        return (
+            (self.mime_type or "").casefold() == "image/gif"
+            or (self.media_type or "").casefold() == "gif"
+            or self._file_has_extension(".gif")
+        )
 
     @property
     def is_audio(self) -> bool:
-        return self._file_has_extension(".mp3", ".wav", ".ogg", ".oga", ".opus", ".m4a", ".flac")
+        kind = (self.media_type or "").casefold()
+        return (
+            kind in {"audio", "music", "voice"}
+            or (self.mime_type or "").casefold().startswith("audio/")
+            or self._file_has_extension(".mp3", ".wav", ".ogg", ".oga", ".opus", ".m4a", ".flac")
+        )
 
     @property
     def is_music(self) -> bool:
@@ -347,11 +397,13 @@ class Message:
 
     @property
     def is_voice(self) -> bool:
-        return self._file_has_extension(".ogg", ".oga", ".opus", ".m4a")
+        kind = (self.media_type or "").casefold()
+        return kind in {"voice", "voicenote", "voice_note"} or self._file_has_extension(".ogg", ".oga", ".opus", ".m4a")
 
     @property
     def is_document(self) -> bool:
-        return self._file_has_extension(".pdf", ".doc", ".docx", ".txt", ".xls", ".xlsx", ".ppt", ".pptx")
+        kind = (self.media_type or "").casefold()
+        return kind in {"document", "file"} or self._file_has_extension(".pdf", ".doc", ".docx", ".txt", ".xls", ".xlsx", ".ppt", ".pptx")
 
     @property
     def is_archive(self) -> bool:
