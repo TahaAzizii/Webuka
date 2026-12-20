@@ -275,7 +275,7 @@ def test_sync_conversation_clear_cancels_waiters():
         },
     }),
     ("on_inline_query", {
-        "type": "ReceiveInlineMessage", "inline_message": {
+        "type": "ReceiveQuery", "inline_message": {
             "chat_id": "chat", "message_id": "m1", "sender_id": "u1",
             "aux_data": {"button_id": "ok"},
         },
@@ -293,4 +293,28 @@ def test_sync_non_message_handlers_reject_returned_coroutines(handler_name, upda
         with pytest.raises(TypeError, match="return synchronously"):
             await bot._webot._dispatch_update(update)
     asyncio.run(run())
+    bot.close()
+
+
+
+def test_sync_conversation_cancel_and_snapshot_run_on_bot_loop(monkeypatch):
+    bot = Bot("test-token")
+    observed = {}
+    manager = bot._webot.conversations
+
+    def cancel(chat_id, **options):
+        observed["cancel_thread"] = threading.current_thread().name
+        return 2
+
+    def pending():
+        observed["pending_thread"] = threading.current_thread().name
+        return [{"chat_id": "chat"}]
+
+    monkeypatch.setattr(type(manager), "cancel_ask", lambda self, chat_id, **options: cancel(chat_id, **options))
+    monkeypatch.setattr(type(manager), "get_pending_asks", lambda self: pending())
+
+    assert bot.conversations.cancel_ask("chat", user_id="u1") == 2
+    assert bot.conversations.get_pending_asks() == [{"chat_id": "chat"}]
+    assert observed["cancel_thread"] == observed["pending_thread"]
+    assert observed["cancel_thread"] == bot._loop_thread.name
     bot.close()

@@ -210,11 +210,18 @@ class _SyncConversationManager:
     def ask_confirm(self, chat_id: str, text: str, **options: Any) -> bool:
         return self._bot._run(self._bot._webot.conversations.ask_confirm(chat_id, text, **options))
 
+    def _call_on_loop(self, function: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+        async def invoke() -> Any:
+            return function(*args, **kwargs)
+        return self._bot._run(invoke())
+
     def cancel_ask(self, chat_id: str, **options: Any) -> int:
-        return self._bot._webot.conversations.cancel_ask(chat_id, **options)
+        return self._call_on_loop(
+            self._bot._webot.conversations.cancel_ask, chat_id, **options
+        )
 
     def get_pending_asks(self) -> list[dict[str, Any]]:
-        return self._bot._webot.conversations.get_pending_asks()
+        return self._call_on_loop(self._bot._webot.conversations.get_pending_asks)
 
     def clear_pending_asks(self) -> int:
         return self._bot._run(self._bot._webot.conversations.aclose())
