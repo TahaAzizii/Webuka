@@ -469,3 +469,28 @@ def test_group_channel_and_member_helpers_route_through_native_api_proxy():
 
     asyncio.run(run())
     assert calls == [(method, params) for _name, params, method in cases]
+
+
+def test_legacy_ban_member_aliases_use_documented_bot_api_endpoints():
+    bot = Webot("test-token")
+    calls = []
+
+    async def api_call(method, **params):
+        calls.append((method, params))
+        return {"method": method}
+
+    bot.api_call = api_call
+
+    async def run():
+        assert await bot.ban_members_chat(
+            chat_id="chat-1", user_id="user-1"
+        ) == {"method": "banChatMember"}
+        assert await bot.unban_chat_members(
+            chat_id="chat-1", user_id="user-1"
+        ) == {"method": "unbanChatMember"}
+
+    asyncio.run(run())
+    assert calls == [
+        ("banChatMember", {"chat_id": "chat-1", "user_id": "user-1"}),
+        ("unbanChatMember", {"chat_id": "chat-1", "user_id": "user-1"}),
+    ]
