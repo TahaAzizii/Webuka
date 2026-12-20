@@ -1425,7 +1425,6 @@ impl NativeMemoryStateStore {
         })
     }
 
-    #[pyo3(signature = (namespace, key, default=None))]
     fn get(
         &self,
         py: Python<'_>,
