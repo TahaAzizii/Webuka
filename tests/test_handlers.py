@@ -430,3 +430,20 @@ def test_private_message_filters_reject_invalid_options():
         bot.on_message_private(allow_files=1)
     with pytest.raises(ValueError, match="sender_id"):
         bot.on_message_private(sender_id=["user", ""])
+
+
+def test_private_message_filters_reject_empty_and_malformed_id_iterables():
+    import pytest
+
+    bot = Webot("test-token")
+    for option in ("chat_id", "sender_id"):
+        with pytest.raises(ValueError, match="empty iterable"):
+            bot.on_message_private(**{option: []})
+        with pytest.raises(ValueError, match="non-empty strings"):
+            bot.on_message_private(**{option: ["user", "   "]})
+        with pytest.raises(TypeError, match="iterable of strings"):
+            bot.on_message_private(**{option: 123})
+        with pytest.raises(TypeError, match="iterable of strings"):
+            bot.on_message_private(**{option: {"user": "metadata"}})
+        with pytest.raises(TypeError, match="iterable of strings"):
+            bot.on_message_private(**{option: b"user"})
