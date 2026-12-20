@@ -224,3 +224,36 @@ def test_plugin_name_override_is_used_when_valid():
         assert bot.get_plugins() == ["custom-name"]
 
     asyncio.run(run())
+
+
+def test_plugin_derived_name_rejects_empty_or_padded_values():
+    bot = Webot("test-token")
+
+    class Plugin:
+        def __init__(self, name):
+            self.name = name
+
+    async def run():
+        for invalid in ("", "   ", " padded "):
+            try:
+                await bot.load_plugin(Plugin(invalid))
+            except ValueError as exc:
+                assert "without surrounding whitespace" in str(exc)
+            else:
+                raise AssertionError(f"invalid derived plugin name accepted: {invalid!r}")
+        assert bot.get_plugins() == []
+
+    asyncio.run(run())
+
+
+def test_plugin_derived_name_accepts_clean_name():
+    bot = Webot("test-token")
+
+    class Plugin:
+        name = "clean-plugin"
+
+    async def run():
+        assert await bot.load_plugin(Plugin()) == "clean-plugin"
+        assert bot.get_plugins() == ["clean-plugin"]
+
+    asyncio.run(run())

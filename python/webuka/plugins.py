@@ -16,8 +16,11 @@ class PluginManager:
     @staticmethod
     def _plugin_name(plugin: Any) -> str:
         name = getattr(plugin, "name", None) or getattr(plugin, "__name__", None)
-        if not isinstance(name, str) or not name.strip():
-            raise ValueError("plugin must expose a non-empty name or module __name__")
+        if not isinstance(name, str) or not name.strip() or name != name.strip():
+            raise ValueError(
+                "plugin must expose a non-empty name or module __name__ "
+                "without surrounding whitespace"
+            )
         return name
 
     async def _cleanup_failed_setup(self, plugin: Any) -> None:
