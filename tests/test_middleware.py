@@ -182,3 +182,23 @@ def test_priority_accepts_integer_and_enum_values():
 
     assert manager.add_before_middleware(callback, 0) is callback
     assert manager.add_after_middleware(callback, MiddlewarePriority.LOW) is callback
+
+
+
+def test_middleware_manager_is_callable_with_rubka_decorator_syntax():
+    manager = MiddlewareManager()
+    seen = []
+
+    @manager()
+    async def middleware(bot, message, context):
+        seen.append((bot, message))
+        context["entered"] = True
+
+    async def handler():
+        assert seen[0] == ("bot", "message")
+        return "handled"
+
+    result = asyncio.run(manager.run("bot", "message", handler))
+
+    assert result == "handled"
+    assert seen == [("bot", "message")]
