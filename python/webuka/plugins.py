@@ -6,12 +6,14 @@ from typing import Any
 
 
 class PluginManager:
-    __slots__ = ("bot", "_plugins", "_active")
+    __slots__ = ("bot", "_plugins", "_active", "_starting", "_stopping")
 
     def __init__(self, bot: Any) -> None:
         self.bot = bot
         self._plugins: dict[str, Any] = {}
         self._active: set[str] = set()
+        self._starting: set[str] = set()
+        self._stopping: set[str] = set()
 
     @staticmethod
     def _plugin_name(plugin: Any) -> str:
@@ -53,6 +55,7 @@ class PluginManager:
             raise TypeError(f"plugin '{plugin_name}' setup attribute must be callable")
         self._plugins[plugin_name] = plugin
         if self.bot.is_running:
+            self._starting.add(plugin_name)
             try:
                 if setup is not None:
                     await self.bot._invoke(setup, self.bot)
@@ -61,19 +64,29 @@ class PluginManager:
                 self._plugins.pop(plugin_name, None)
                 await self._cleanup_failed_setup(plugin)
                 raise
+            finally:
+                self._starting.discard(plugin_name)
         return plugin_name
 
     async def unload(self, name: str) -> bool:
+        if name in self._starting:
+            raise RuntimeError(f"cannot unload plugin '{name}' while setup is running")
+        if name in self._stopping:
+            raise RuntimeError(f"cannot unload plugin '{name}' while shutdown is running")
         plugin = self._plugins.get(name)
         if plugin is None:
             return False
         if name in self._active:
-            shutdown = getattr(plugin, "shutdown", None)
-            if shutdown is not None:
-                if not callable(shutdown):
-                    raise TypeError(f"plugin '{name}' shutdown attribute must be callable")
-                await self.bot._invoke(shutdown, self.bot)
-            self._active.discard(name)
+            self._stopping.add(name)
+            try:
+                shutdown = getattr(plugin, "shutdown", None)
+                if shutdown is not None:
+                    if not callable(shutdown):
+                        raise TypeError(f"plugin '{name}' shutdown attribute must be callable")
+                    await self.bot._invoke(shutdown, self.bot)
+            finally:
+                self._stopping.discard(name)
+                self._active.discard(name)
         self._plugins.pop(name, None)
         return True
 
@@ -81,22 +94,29 @@ class PluginManager:
         for name, plugin in tuple(self._plugins.items()):
             if name in self._active:
                 continue
+            if name in self._starting:
+                raise RuntimeError(f"plugin '{name}' setup is already running")
+            self._starting.add(name)
             setup = getattr(plugin, "setup", None)
-            if setup is not None:
-                if not callable(setup):
-                    raise TypeError(f"plugin '{name}' setup attribute must be callable")
-                try:
-                    await self.bot._invoke(setup, self.bot)
-                except BaseException:
-                    await self._cleanup_failed_setup(plugin)
-                    raise
-            self._active.add(name)
+            try:
+                if setup is not None:
+                    if not callable(setup):
+                        raise TypeError(f"plugin '{name}' setup attribute must be callable")
+                    try:
+                        await self.bot._invoke(setup, self.bot)
+                    except BaseException:
+                        await self._cleanup_failed_setup(plugin)
+                        raise
+                self._active.add(name)
+            finally:
+                self._starting.discard(name)
 
     async def shutdown_all(self) -> None:
         first_error: BaseException | None = None
         for name, plugin in reversed(tuple(self._plugins.items())):
             if name not in self._active:
                 continue
+            self._stopping.add(name)
             try:
                 shutdown = getattr(plugin, "shutdown", None)
                 if shutdown is not None:
@@ -107,6 +127,7 @@ class PluginManager:
                 if first_error is None:
                     first_error = exc
             finally:
+                self._stopping.discard(name)
                 self._active.discard(name)
         if first_error is not None:
             raise first_error
