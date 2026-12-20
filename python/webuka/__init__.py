@@ -672,13 +672,16 @@ class Webot:
         return await self.send_file(chat_id, resolved_file_id, **options)
 
     async def re_send(
-        self, chat_id: str, *, file_id: str, caption: str | None = None,
-        **options: Any,
+        self, chat_id: str, path: str | None = None, *,
+        file_id: str | None = None, caption: str | None = None,
+        media_type: str = "File", **options: Any,
     ) -> dict[str, Any]:
-        """Rubka-compatible resend helper for an already uploaded file."""
+        """Rubka-compatible helper accepting a local path or existing file ID."""
         if caption is not None:
             options["text"] = caption
-        return await self.send_media(chat_id, file_id=file_id, **options)
+        return await self.send_media(
+            chat_id, path, file_id=file_id, media_type=media_type, **options
+        )
 
     async def resend_media(
         self, chat_id: str, *, file_id: str, text: str | None = None,
