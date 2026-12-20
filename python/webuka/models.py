@@ -1008,13 +1008,13 @@ class InlineMessage:
         self.bot = bot
         self._update_data = update_data if isinstance(update_data, dict) else {}
         self.raw_data = _merge_update_context(raw_data, self._update_data)
-        self.chat_id = str(raw_data.get("chat_id") or "")
-        self.message_id = str(raw_data.get("message_id") or "")
-        self.sender_id = str(raw_data.get("sender_id") or "")
-        self.text = str(raw_data.get("text") or "")
-        self.file = raw_data.get("file")
-        self.location = raw_data.get("location")
-        self.aux_data = raw_data.get("aux_data")
+        self.chat_id = str(self.raw_data.get("chat_id") or "")
+        self.message_id = str(self.raw_data.get("message_id") or "")
+        self.sender_id = str(self.raw_data.get("sender_id") or "")
+        self.text = str(self.raw_data.get("text") or "")
+        self.file = self.raw_data.get("file")
+        self.location = self.raw_data.get("location")
+        self.aux_data = self.raw_data.get("aux_data")
         if self.aux_data is not None and not isinstance(self.aux_data, dict):
             raise ProtocolError("inline message aux_data must be an object")
         button_id = self.aux_data.get("button_id") if self.aux_data is not None else None
