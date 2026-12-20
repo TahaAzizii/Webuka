@@ -41,7 +41,7 @@ This file is a roadmap; the detailed branch status is maintained in [compatibili
 - [x] Sticker send/reply helper
 - [~] Message file metadata, MIME/type-based media categories, formatting metadata, text/link/update predicates and local sender profile fields added; remote author lookup and membership/admin/owner contracts still need verification
 - [~] InlineMessage reply, media reply, edit and delete helpers; complete schema and live API contract verification remain
-- [ ] Markdown/HTML formatting helpers with safe escaping
+- [~] `Markdown` and `HTML` formatting namespaces with escaped text, safe HTTP(S) links, and delimiter-safe code fences; exact parser behavior still needs live API validation
 
 ## 4. Keyboards and callbacks
 
