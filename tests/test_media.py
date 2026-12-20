@@ -387,3 +387,93 @@ def test_progress_callback_must_be_sync_callable(tmp_path):
             raise AssertionError("async progress callback must be rejected")
     asyncio.run(run())
 
+def test_get_avatar_me_returns_url_and_optionally_downloads_once(tmp_path):
+    bot = Webot("test-token")
+    calls = []
+
+    async def fake_get_me():
+        return {"data": {"bot": {"avatar": {"file_id": "avatar-file"}}}}
+
+    async def fake_get_file(file_id):
+        calls.append(("get_file", file_id))
+        return {"data": {"file": {"download_url": "https://cdn.example/avatar.jpg"}}}
+
+    async def fake_download_url(url, save_as, *, max_bytes=None, progress_callback=None):
+        calls.append(("download", url, save_as, max_bytes, progress_callback))
+        return str(save_as)
+
+    bot.get_me = fake_get_me
+    bot.get_file = fake_get_file
+    bot._download_url = fake_download_url
+    callback = lambda sent, total: None
+
+    async def run():
+        url = await bot.get_avatar_me()
+        assert url == "https://cdn.example/avatar.jpg"
+        saved_url = await bot.get_avatar_me(
+            str(tmp_path / "avatar.jpg"), max_bytes=1024, progress_callback=callback
+        )
+        assert saved_url == url
+
+    asyncio.run(run())
+    assert calls == [
+        ("get_file", "avatar-file"),
+        ("get_file", "avatar-file"),
+        ("download", "https://cdn.example/avatar.jpg", str(tmp_path / "avatar.jpg"), 1024, callback),
+    ]
+
+
+def test_get_avatar_me_returns_none_when_bot_has_no_avatar():
+    bot = Webot("test-token")
+
+    async def fake_get_me():
+        return {"data": {"bot": {"avatar": {}}}}
+
+    bot.get_me = fake_get_me
+    assert asyncio.run(bot.get_avatar_me()) is None
+
+
+def test_get_avatar_me_rejects_async_progress_callback():
+    bot = Webot("test-token")
+
+    async def callback(sent, total):
+        return None
+
+    async def fake_get_me():
+        raise AssertionError("callback validation must happen before API access")
+
+    bot.get_me = fake_get_me
+
+    async def run():
+        try:
+            await bot.get_avatar_me("avatar.jpg", progress_callback=callback)
+        except TypeError as exc:
+            assert "synchronous callable" in str(exc)
+        else:
+            raise AssertionError("async progress callback must be rejected")
+
+    asyncio.run(run())
+
+
+def test_send_gif_uses_rubika_file_media_and_gif_extension():
+    bot = Webot("test-token")
+    calls = []
+
+    async def fake_send_media(chat_id, path, **options):
+        calls.append((chat_id, path, options))
+        return {"status": "OK"}
+
+    bot.send_media = fake_send_media
+
+    async def run():
+        await bot.send_gif("chat-1", r"media\animation.mp4")
+        await bot.send_gif("chat-2", "animation", file_name="custom-name")
+        await bot.send_gif("chat-3", file_id="stored-gif")
+
+    asyncio.run(run())
+    assert calls == [
+        ("chat-1", r"media\animation.mp4", {"media_type": "File", "file_name": "animation.gif"}),
+        ("chat-2", "animation", {"file_name": "custom-name.gif", "media_type": "File"}),
+        ("chat-3", None, {"file_id": "stored-gif", "file_name": "gif.gif", "media_type": "File"}),
+    ]
+
