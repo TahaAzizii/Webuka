@@ -1073,3 +1073,37 @@ def test_polling_offset_survives_webot_restart_with_sqlite_state(tmp_path):
         assert restarted._offset_id == "cursor-after-batch"
 
     asyncio.run(run())
+
+
+
+def test_failed_offset_restore_preserves_existing_in_memory_cursor():
+    class CorruptState:
+        async def get(self, key, *, namespace, default=None):
+            return {"invalid": "cursor"}
+
+        async def set(self, key, value, *, namespace):
+            raise AssertionError("restore must not write state")
+
+        async def delete(self, key, *, namespace):
+            return False
+
+        async def clear(self, *, namespace=None):
+            return 0
+
+        async def ttl(self, key, *, namespace):
+            return None
+
+    bot = Webot("test-token", persist_offset=True, state_store=CorruptState())
+    bot._offset_id = "last-known-good"
+
+    async def run():
+        try:
+            await bot.load_offset_id()
+        except ValueError as exc:
+            assert "stored polling offset" in str(exc)
+        else:
+            raise AssertionError("corrupt persisted cursor must be rejected")
+
+        assert bot._offset_id == "last-known-good"
+
+    asyncio.run(run())
