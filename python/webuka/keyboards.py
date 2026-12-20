@@ -164,7 +164,7 @@ class InlineBuilder:
 
     @staticmethod
     def button_calendar(
-        id: str, title: str, type_: str, *,
+        id: str, title: str, type_: str,
         default_value: str | None = None,
         min_year: str | None = None,
         max_year: str | None = None,
@@ -206,10 +206,12 @@ class InlineBuilder:
             picker["default_value"] = default_value
         if title:
             picker["title"] = title
-        return _custom_button(
-            "StringPicker", id or "selection", title or "انتخاب",
-            button_string_picker=picker,
-        )
+        return {
+            "id": id,
+            "type": "StringPicker",
+            "button_text": title or "انتخاب",
+            "button_string_picker": picker,
+        }
 
     @staticmethod
     def button_selection(
