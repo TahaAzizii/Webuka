@@ -761,3 +761,27 @@ def test_nested_message_context_wins_over_conflicting_outer_update_fields():
     assert message.text == "nested text"
     assert message.file_id == "nested-file"
     assert message.aux_data_info.button_id == "nested-button"
+
+
+
+def test_direct_message_command_matching_uses_nested_payload_by_default():
+    bot = Webot("test-token")
+    seen = []
+
+    @bot.on_message(commands=["nested"])
+    async def handler(instance, message):
+        seen.append((message.text, message.args))
+
+    asyncio.run(bot._dispatch_update({
+        "type": "NewMessage",
+        "chat_id": "outer-chat",
+        "text": "/wrong outer",
+        "new_message": {
+            "chat_id": "nested-chat",
+            "message_id": "nested-message",
+            "sender_id": "nested-sender",
+            "text": "/nested hello",
+        },
+    }))
+
+    assert seen == [("/nested hello", ["hello"])]
