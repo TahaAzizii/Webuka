@@ -45,6 +45,10 @@ class MiddlewareManager:
 
     def __init__(self) -> None:
         self._before: list[tuple[int, int, Callable[..., Any]]] = []
+
+    def __call__(self, priority=MiddlewarePriority.NORMAL):
+        """Register a before-handler middleware using Rubka's ``@bot.middleware()`` syntax."""
+        return self.before_middleware(priority)
         self._after: list[tuple[int, int, Callable[..., Any]]] = []
         self._error: list[tuple[int, int, Callable[..., Any]]] = []
         self._sequence = 0
