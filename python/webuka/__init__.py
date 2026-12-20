@@ -1760,6 +1760,32 @@ class Webot:
             return await result
         return result
 
+    async def _dispatch_typed_update_handlers(
+        self, update: dict[str, Any]
+    ) -> None:
+        handlers = tuple(self._update_handlers)
+        if not handlers:
+            return
+        typed_update = Update.from_payload(self, update)
+        registrations = [
+            {
+                "kind": "event",
+                "event_types": (
+                    sorted(entry["event_types"], key=str)
+                    if entry["event_types"] is not None else None
+                ),
+            }
+            for entry in handlers
+        ]
+        for index in match_handler_indices(update, registrations):
+            entry = handlers[index]
+            try:
+                await self._run_registered_handler(
+                    entry["function"], typed_update, self, typed_update
+                )
+            except Exception as exc:
+                await self._report_handler_error(exc)
+
     async def _dispatch_update(self, update: dict[str, Any]) -> None:
         if not isinstance(update, dict):
             raise ProtocolError("getUpdates returned an update that is not an object")
@@ -1767,33 +1793,12 @@ class Webot:
         if not isinstance(update_type, str) or not update_type.strip():
             raise ProtocolError("update is missing a non-empty type field")
 
-        typed_handlers = tuple(self._update_handlers)
-        if typed_handlers:
-            typed_update = Update.from_payload(self, update)
-            typed_registrations = [
-                {
-                    "kind": "event",
-                    "event_types": (
-                        sorted(entry["event_types"], key=str)
-                        if entry["event_types"] is not None else None
-                    ),
-                }
-                for entry in typed_handlers
-            ]
-            for index in match_handler_indices(update, typed_registrations):
-                entry = typed_handlers[index]
-                try:
-                    await self._run_registered_handler(
-                        entry["function"], typed_update, self, typed_update
-                    )
-                except Exception as exc:
-                    await self._report_handler_error(exc)
-
         if update_type == "ReceiveQuery":
             if "inline_message" not in update or not isinstance(update["inline_message"], dict):
                 raise ProtocolError("ReceiveQuery update must contain an inline_message object")
             inline_message = InlineMessage(self, update["inline_message"], update)
             self.conversations.resolve_callback(inline_message)
+            await self._dispatch_typed_update_handlers(update)
             registrations = [
                 {"kind": "callback", "button_id": entry["button_id"]}
                 for entry in self._callback_handlers
@@ -1820,6 +1825,7 @@ class Webot:
             await self._dispatch_routers(update)
             return
         if update_type not in {"NewMessage", "UpdatedMessage"}:
+            await self._dispatch_typed_update_handlers(update)
             handlers = tuple(self._event_handlers)
             registrations = [
                 {
@@ -1853,6 +1859,7 @@ class Webot:
 
         if update_type == "NewMessage":
             self.conversations.resolve_message(message)
+        await self._dispatch_typed_update_handlers(update)
 
         message_key = "new_message" if update_type == "NewMessage" else "updated_message"
         routing_update = dict(update)
