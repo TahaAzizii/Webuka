@@ -82,7 +82,7 @@ def test_on_update_receives_typed_generic_event_context_by_default():
     bot = Webot("test-token")
     seen = []
 
-    @bot.on_update("ChatUpdated")
+    @bot.on_typed_update("ChatUpdated")
     async def on_chat_updated(instance, update):
         assert isinstance(update, Update)
         seen.append((
@@ -112,7 +112,7 @@ def test_on_update_receives_typed_message_and_inline_query_models():
     bot = Webot("test-token")
     seen = []
 
-    @bot.on_update(["NewMessage", "ReceiveQuery"])
+    @bot.on_typed_update(["NewMessage", "ReceiveQuery"])
     async def on_any_update(instance, update):
         assert isinstance(update, Update)
         seen.append((update.type, update.chat_id, update.is_message, update.is_inline_query))
@@ -164,9 +164,26 @@ def test_on_event_keeps_legacy_raw_dictionary_callback_contract():
 def test_remove_handler_removes_typed_update_handlers():
     bot = Webot("test-token")
 
-    @bot.on_update("ChatUpdated")
+    @bot.on_typed_update("ChatUpdated")
     async def handler(instance, update):
         pass
 
     assert bot.remove_handler(handler)
     assert bot.get_stats()["update_handlers"] == 0
+
+
+def test_on_update_preserves_legacy_raw_dictionary_alias():
+    bot = Webot("test-token")
+    seen = []
+
+    @bot.on_update("ChatUpdated")
+    async def on_chat_updated(instance, update):
+        seen.append((type(update) is dict, update["chat_id"]))
+
+    asyncio.run(bot._dispatch_update({
+        "type": "ChatUpdated",
+        "chat_id": "group-legacy",
+        "event_data": {"title": "Legacy"},
+    }))
+
+    assert seen == [(True, "group-legacy")]
