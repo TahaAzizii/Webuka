@@ -400,17 +400,17 @@ def test_private_message_filters_match_rubka_style_options():
 
     async def run():
         await bot._dispatch_update({
-            "type": "NewMessage", "chat_id": "private-chat",
+            "type": "NewMessage", "chat_id": "private-chat", "chat_type": "User",
             "new_message": {"message_id": "1", "sender_id": "user-7",
                             "sender_type": "User", "text": "Hello World"},
         })
         await bot._dispatch_update({
-            "type": "NewMessage", "chat_id": "other-chat",
+            "type": "NewMessage", "chat_id": "other-chat", "chat_type": "User",
             "new_message": {"message_id": "2", "sender_id": "user-7",
                             "sender_type": "User", "text": "Hello World"},
         })
         await bot._dispatch_update({
-            "type": "NewMessage", "chat_id": "private-chat",
+            "type": "NewMessage", "chat_id": "private-chat", "chat_type": "User",
             "new_message": {"message_id": "3", "sender_id": "user-7",
                             "sender_type": "User", "text": "Hello World",
                             "forwarded_from": {"type_from": "User"}},
