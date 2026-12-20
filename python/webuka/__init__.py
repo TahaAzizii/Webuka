@@ -692,25 +692,25 @@ class Webot:
             chat_id, file_id=file_id, media_type=media_type, text=text, **options
         )
 
-    async def send_image(self, chat_id: str, path: str, **options: Any) -> dict[str, Any]:
+    async def send_image(self, chat_id: str, path: str | None = None, **options: Any) -> dict[str, Any]:
         return await self.send_media(chat_id, path, media_type="Image", **options)
 
-    async def send_photo(self, chat_id: str, path: str, **options: Any) -> dict[str, Any]:
+    async def send_photo(self, chat_id: str, path: str | None = None, **options: Any) -> dict[str, Any]:
         return await self.send_image(chat_id, path, **options)
 
-    async def send_video(self, chat_id: str, path: str, **options: Any) -> dict[str, Any]:
+    async def send_video(self, chat_id: str, path: str | None = None, **options: Any) -> dict[str, Any]:
         return await self.send_media(chat_id, path, media_type="Video", **options)
 
-    async def send_document(self, chat_id: str, path: str, **options: Any) -> dict[str, Any]:
+    async def send_document(self, chat_id: str, path: str | None = None, **options: Any) -> dict[str, Any]:
         return await self.send_media(chat_id, path, media_type="File", **options)
 
-    async def send_music(self, chat_id: str, path: str, **options: Any) -> dict[str, Any]:
+    async def send_music(self, chat_id: str, path: str | None = None, **options: Any) -> dict[str, Any]:
         return await self.send_media(chat_id, path, media_type="Music", **options)
 
-    async def send_voice(self, chat_id: str, path: str, **options: Any) -> dict[str, Any]:
+    async def send_voice(self, chat_id: str, path: str | None = None, **options: Any) -> dict[str, Any]:
         return await self.send_media(chat_id, path, media_type="Voice", **options)
 
-    async def send_gif(self, chat_id: str, path: str, **options: Any) -> dict[str, Any]:
+    async def send_gif(self, chat_id: str, path: str | None = None, **options: Any) -> dict[str, Any]:
         return await self.send_media(chat_id, path, media_type="Gif", **options)
 
     @staticmethod
