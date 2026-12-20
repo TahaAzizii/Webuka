@@ -1792,6 +1792,9 @@ class Webot:
         if update_type == "NewMessage":
             self.conversations.resolve_message(message)
 
+        message_key = "new_message" if update_type == "NewMessage" else "updated_message"
+        routing_update = dict(update)
+        routing_update[message_key] = message.raw_data
         registrations = [
             {
                 "kind": kind,
@@ -1799,7 +1802,7 @@ class Webot:
             }
             for entry in handlers
         ]
-        for index in match_handler_indices(update, registrations):
+        for index in match_handler_indices(routing_update, registrations):
             entry = handlers[index]
             try:
                 if entry["commands"] is not None:
@@ -1815,7 +1818,7 @@ class Webot:
                 await self._run_registered_handler(entry["function"], message, self, message)
             except Exception as exc:
                 await self._report_handler_error(exc)
-        await self._dispatch_routers(update)
+        await self._dispatch_routers(routing_update)
 
 
     async def _renew_polling_lease(self, stop_event: asyncio.Event) -> None:
