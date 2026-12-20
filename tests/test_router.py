@@ -204,3 +204,49 @@ def test_router_rebuilds_native_match_table_after_remove_and_register():
     asyncio.run(router.dispatch(bot, update))
 
     assert seen == ["first", "second"]
+
+
+
+def test_router_callback_matches_only_canonical_aux_data_button_id():
+    bot = Webot("test-token")
+    router = Router()
+    seen = []
+
+    @router.callback(button_id="canonical")
+    async def canonical(instance, message):
+        seen.append(("canonical", message.button_id))
+
+    @router.callback(button_id="spoofed")
+    async def spoofed(instance, message):
+        seen.append(("spoofed", message.button_id))
+
+    update = {
+        "type": "ReceiveQuery",
+        "button_id": "spoofed",
+        "inline_message": {
+            "chat_id": "chat",
+            "aux_data": {"button_id": "canonical"},
+        },
+    }
+
+    asyncio.run(router.dispatch(bot, update))
+
+    assert seen == [("canonical", "canonical")]
+
+
+def test_router_callback_does_not_match_top_level_button_id_without_aux_data():
+    bot = Webot("test-token")
+    router = Router()
+    seen = []
+
+    @router.callback(button_id="legacy-top-level")
+    async def legacy(instance, message):
+        seen.append(message.button_id)
+
+    asyncio.run(router.dispatch(bot, {
+        "type": "ReceiveQuery",
+        "button_id": "legacy-top-level",
+        "inline_message": {"chat_id": "chat"},
+    }))
+
+    assert seen == []
