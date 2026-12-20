@@ -1523,9 +1523,10 @@ impl NativeMemoryStateStore {
     }
 
     fn delete(&self, namespace: &str, key: &str) -> PyResult<bool> {
-        let mut state = self.state.lock().map_err(|_| {
-            PyRuntimeError::new_err("memory state store lock is poisoned")
-        })?;
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| PyRuntimeError::new_err("memory state store lock is poisoned"))?;
         let removed = state
             .entries
             .remove(&(namespace.to_owned(), key.to_owned()))
