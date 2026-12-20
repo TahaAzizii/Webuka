@@ -22,6 +22,22 @@ def _simple_button(button_id: str, text: str) -> dict[str, Any]:
     return _custom_button("Simple", button_id, text)
 
 
+def _require_bool(value: Any, name: str) -> None:
+    if not isinstance(value, bool):
+        raise TypeError(f"{name} must be a boolean")
+
+
+def _require_button(button: Any) -> None:
+    if not isinstance(button, dict):
+        raise TypeError("each keypad button must be a dictionary")
+    if not isinstance(button.get("id"), str) or not button["id"].strip():
+        raise ValueError("each keypad button must have a non-empty string id")
+    if not isinstance(button.get("type"), str) or not button["type"].strip():
+        raise ValueError("each keypad button must have a non-empty string type")
+    if not isinstance(button.get("button_text"), str) or not button["button_text"].strip():
+        raise ValueError("each keypad button must have non-empty button_text")
+
+
 def _typed_button(button_type: str, button_id: str, text: str) -> dict[str, Any]:
     return _custom_button(button_type, button_id, text)
 
@@ -66,6 +82,7 @@ class InlineBuilder:
         username = username.strip().lstrip("@") if isinstance(username, str) else ""
         if not username:
             raise ValueError("username must be a non-empty channel username")
+        _require_bool(ask_join, "ask_join")
         return _custom_button(
             "Link", id, text,
             button_link={
@@ -165,6 +182,15 @@ class InlineBuilder:
     ) -> dict[str, Any]:
         if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
             raise TypeError("items must be a list of dictionaries")
+        if not isinstance(selection_id, str) or not selection_id.strip():
+            raise ValueError("selection_id must be a non-empty string")
+        if not isinstance(title, str) or not title.strip():
+            raise ValueError("title must be a non-empty string")
+        if not isinstance(search_type, str) or not search_type.strip():
+            raise ValueError("search_type must be a non-empty string")
+        if not isinstance(get_type, str) or not get_type.strip():
+            raise ValueError("get_type must be a non-empty string")
+        _require_bool(is_multi_selection, "is_multi_selection")
         if isinstance(columns_count, bool) or not isinstance(columns_count, int) or columns_count < 1:
             raise ValueError("columns_count must be a positive integer")
         selection = {
@@ -266,8 +292,7 @@ class InlineBuilder:
         if not buttons:
             raise ValueError("an inline keyboard row must contain at least one button")
         for button in buttons:
-            if not isinstance(button, dict) or not button.get("type") or not button.get("button_text"):
-                raise ValueError("each inline button must be a valid button dictionary")
+            _require_button(button)
         self._rows.append({"buttons": deepcopy(list(buttons))})
         return self
 
@@ -299,8 +324,7 @@ class ChatKeypadBuilder:
         if not buttons:
             raise ValueError("a chat keypad row must contain at least one button")
         for button in buttons:
-            if not isinstance(button, dict) or not button.get("type") or not button.get("button_text"):
-                raise ValueError("each keypad button must be a valid button dictionary")
+            _require_button(button)
         self._rows.append({"buttons": deepcopy(list(buttons))})
         return self
 
@@ -309,8 +333,10 @@ class ChatKeypadBuilder:
     ) -> dict[str, Any]:
         if not self._rows:
             raise ValueError("cannot build an empty chat keypad")
+        _require_bool(resize_keyboard, "resize_keyboard")
+        _require_bool(one_time_keyboard, "one_time_keyboard")
         return {
             "rows": deepcopy(self._rows),
-            "resize_keyboard": bool(resize_keyboard),
-            "one_time_keyboard": bool(one_time_keyboard),
+            "resize_keyboard": resize_keyboard,
+            "one_time_keyboard": one_time_keyboard,
         }
