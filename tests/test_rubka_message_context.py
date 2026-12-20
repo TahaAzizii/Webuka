@@ -284,3 +284,35 @@ def test_generic_update_envelope_values_override_event_data_fallbacks():
 
     assert typed.chat_id == "outer-group"
     assert typed.sender_id == "outer-user"
+
+
+
+def test_generic_update_exposes_event_specific_fields_as_attributes():
+    from webuka import Update
+
+    typed = Update.from_payload(Webot("test-token"), {
+        "type": "ChatMemberUpdated",
+        "chat_id": "group-1",
+        "event_data": {
+            "title": "Project room",
+            "member": {"user_id": "user-7", "role": "member"},
+            "permissions": {"can_send_messages": True},
+        },
+    })
+
+    assert typed.title == "Project room"
+    assert typed.member == {"user_id": "user-7", "role": "member"}
+    assert typed.permissions == {"can_send_messages": True}
+    assert typed.event_data["title"] == typed.title
+
+
+def test_generic_update_unknown_attributes_raise_attribute_error():
+    from webuka import Update
+
+    typed = Update.from_payload(Webot("test-token"), {
+        "type": "ChatUpdated",
+        "event_data": {"title": "Updated"},
+    })
+
+    with pytest.raises(AttributeError, match="missing_field"):
+        _ = typed.missing_field
