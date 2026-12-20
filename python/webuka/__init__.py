@@ -242,8 +242,30 @@ class Webot:
     async def get_bot_share_url(self) -> dict[str, Any]:
         return await self.api.get_bot_share_url()
 
-    async def get_avatar_me(self, **params: Any) -> dict[str, Any]:
-        return await self.api.get_avatar_me(**params)
+    async def get_avatar_me(
+        self, save_as: str | None = None, *, max_bytes: int | None = None,
+        progress_callback: Any = None,
+    ) -> str | None:
+        """Return the bot avatar URL and optionally stream it to a local file."""
+        if progress_callback is not None and (
+            not callable(progress_callback) or inspect.iscoroutinefunction(progress_callback)
+        ):
+            raise TypeError("progress_callback must be a synchronous callable")
+        me = await self.get_me()
+        data = me.get("data", {}) if isinstance(me, dict) else {}
+        bot_info = data.get("bot", {}) if isinstance(data, dict) else {}
+        avatar = bot_info.get("avatar", {}) if isinstance(bot_info, dict) else {}
+        file_id = avatar.get("file_id") if isinstance(avatar, dict) else None
+        if not isinstance(file_id, str) or not file_id.strip():
+            return None
+        file_info = await self.get_file(file_id.strip())
+        download_url = self._extract_download_url(file_info)
+        if save_as is not None:
+            await self._download_url(
+                download_url, save_as, max_bytes=max_bytes,
+                progress_callback=progress_callback,
+            )
+        return download_url
 
     async def get_updates(
         self, *, offset_id: str | None = None, limit: int | None = None
@@ -721,7 +743,16 @@ class Webot:
         return await self.send_media(chat_id, path, media_type="Voice", **options)
 
     async def send_gif(self, chat_id: str, path: str | None = None, **options: Any) -> dict[str, Any]:
-        return await self.send_media(chat_id, path, media_type="Gif", **options)
+        """Send a GIF using Rubika's file media type and a .gif filename."""
+        file_name = options.get("file_name")
+        if file_name is None:
+            source_name = str(path).replace("\\\\", "/").rsplit("/", 1)[-1] if path is not None else "gif"
+            stem = source_name.rsplit(".", 1)[0] if "." in source_name else source_name
+            file_name = f"{stem or 'gif'}.gif"
+        elif not str(file_name).lower().endswith(".gif"):
+            file_name = f"{file_name}.gif"
+        options["file_name"] = file_name
+        return await self.send_media(chat_id, path, media_type="File", **options)
 
     @staticmethod
     def _extract_download_url(result: Any) -> str:
@@ -736,19 +767,30 @@ class Webot:
             raise ProtocolError("getFile response did not contain a download_url")
         return url
 
-    async def download(
-        self, file_id: str, save_as: str, *, max_bytes: int | None = None,
+    async def _download_url(
+        self, download_url: str, save_as: str, *, max_bytes: int | None = None,
         progress_callback: Any = None,
     ) -> str:
-        if progress_callback is not None and not callable(progress_callback):
-            raise TypeError("progress_callback must be callable")
-        download_url = self._extract_download_url(await self.get_file(file_id))
+        if progress_callback is not None and (
+            not callable(progress_callback) or inspect.iscoroutinefunction(progress_callback)
+        ):
+            raise TypeError("progress_callback must be a synchronous callable")
         try:
             return await self._client.download_file(
                 download_url, str(save_as), max_bytes, progress_callback
             )
         except RuntimeError as exc:
             raise translate_native_error(exc) from exc
+
+    async def download(
+        self, file_id: str, save_as: str, *, max_bytes: int | None = None,
+        progress_callback: Any = None,
+    ) -> str:
+        download_url = self._extract_download_url(await self.get_file(file_id))
+        return await self._download_url(
+            download_url, save_as, max_bytes=max_bytes,
+            progress_callback=progress_callback,
+        )
 
     async def get_url_file(self, file_id: str) -> str:
         return self._extract_download_url(await self.get_file(file_id))
