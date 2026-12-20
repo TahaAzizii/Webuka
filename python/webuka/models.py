@@ -398,10 +398,12 @@ class InlineMessage:
         self.file = raw_data.get("file")
         self.location = raw_data.get("location")
         self.aux_data = raw_data.get("aux_data")
-        if isinstance(self.aux_data, dict):
-            self.button_id = self.aux_data.get("button_id")
-        else:
-            self.button_id = getattr(self.aux_data, "button_id", None)
+        if self.aux_data is not None and not isinstance(self.aux_data, dict):
+            raise ProtocolError("inline message aux_data must be an object")
+        button_id = self.aux_data.get("button_id") if self.aux_data is not None else None
+        if button_id is not None and (not isinstance(button_id, str) or not button_id.strip()):
+            raise ProtocolError("inline message button_id must be a non-empty string")
+        self.button_id = button_id
 
     async def reply(self, text: str, **options: Any) -> dict[str, Any]:
         if not self.chat_id:
