@@ -33,7 +33,14 @@ class PluginManager:
         if isinstance(plugin, str):
             # Importing a plugin executes its module code; only load trusted modules.
             plugin = importlib.import_module(plugin)
-        plugin_name = name or self._plugin_name(plugin)
+        if name is None:
+            plugin_name = self._plugin_name(plugin)
+        else:
+            if not isinstance(name, str):
+                raise TypeError("plugin name override must be a string")
+            if not name.strip() or name != name.strip():
+                raise ValueError("plugin name override must be non-empty and have no surrounding whitespace")
+            plugin_name = name
         if plugin_name in self._plugins:
             raise ValueError(f"plugin '{plugin_name}' is already loaded")
         setup = getattr(plugin, "setup", None)
