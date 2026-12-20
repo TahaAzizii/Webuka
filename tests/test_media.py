@@ -307,3 +307,83 @@ def test_transfer_admission_is_bounded_independently(tmp_path):
         thread.join(timeout=2)
         server.server_close()
 
+def test_upload_reports_native_progress_in_monotonic_order(tmp_path):
+    server = ThreadingHTTPServer(("127.0.0.1", 0), TransferHandler)
+    server.download_body = b""
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address
+    bot = Webot("test-token", base_url=f"http://{host}:{port}/v3")
+    source = tmp_path / "progress.bin"
+    source.write_bytes(b"x" * (256 * 1024))
+    progress = []
+
+    try:
+        result = asyncio.run(bot.upload_media_file(
+            f"http://{host}:{port}/upload", str(source),
+            progress_callback=lambda sent, total: progress.append((sent, total)),
+        ))
+        assert result["data"]["file_id"] == "uploaded-file"
+        assert progress
+        assert progress == sorted(progress)
+        assert progress[-1] == (source.stat().st_size, source.stat().st_size)
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+
+
+def test_download_reports_native_progress_and_callback_errors_preserve_destination(tmp_path):
+    server = ThreadingHTTPServer(("127.0.0.1", 0), TransferHandler)
+    server.download_body = b"download-progress" * 8192
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address
+    bot = Webot("test-token", base_url=f"http://{host}:{port}/v3")
+    destination = tmp_path / "progress-download.bin"
+    progress = []
+
+    async def download():
+        return await bot._client.download_file(
+            f"http://{host}:{port}/download", str(destination), None,
+            lambda received, total: progress.append((received, total)),
+        )
+
+    try:
+        asyncio.run(download())
+        assert destination.read_bytes() == server.download_body
+        assert progress
+        assert progress == sorted(progress)
+        assert progress[-1] == (len(server.download_body), len(server.download_body))
+        destination.write_bytes(b"keep-existing")
+        async def fail_download():
+            await bot._client.download_file(
+                f"http://{host}:{port}/download", str(destination), None,
+                lambda received, total: (_ for _ in ()).throw(ValueError("stop")),
+            )
+        try:
+            asyncio.run(fail_download())
+        except RuntimeError as exc:
+            assert "progress callback failed" in str(exc).lower()
+        else:
+            raise AssertionError("callback failure must abort the transfer")
+        assert destination.read_bytes() == b"keep-existing"
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+
+
+def test_progress_callback_must_be_sync_callable(tmp_path):
+    bot = Webot("test-token")
+    async def callback(sent, total):
+        return None
+    async def run():
+        try:
+            await bot.download("file-id", str(tmp_path / "x"), progress_callback=callback)
+        except TypeError as exc:
+            assert "synchronous callable" in str(exc)
+        else:
+            raise AssertionError("async progress callback must be rejected")
+    asyncio.run(run())
+
