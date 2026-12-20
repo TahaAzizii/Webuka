@@ -950,22 +950,75 @@ class InlineMessage:
     async def reply_file(self, file_id: str, **params: Any) -> dict[str, Any]:
         return await self._reply_with("send_file", file_id, **params)
 
-    async def reply_image(self, path: str, **params: Any) -> dict[str, Any]:
+    async def reply_poll(
+        self, question: str, options: list[str], **params: Any
+    ) -> dict[str, Any]:
+        return await self._reply_with("send_poll", question, options, **params)
+
+    async def reply_file(self, file_id: str, **params: Any) -> dict[str, Any]:
+        return await self._reply_with("send_file", file_id, **params)
+
+    async def reply_image(
+        self, path: str | None = None, **params: Any
+    ) -> dict[str, Any]:
         return await self._reply_with("send_image", path, **params)
 
     reply_photo = reply_image
 
-    async def reply_video(self, path: str, **params: Any) -> dict[str, Any]:
+    async def reply_video(
+        self, path: str | None = None, **params: Any
+    ) -> dict[str, Any]:
         return await self._reply_with("send_video", path, **params)
 
-    async def reply_document(self, path: str, **params: Any) -> dict[str, Any]:
+    async def reply_document(
+        self, path: str | None = None, **params: Any
+    ) -> dict[str, Any]:
         return await self._reply_with("send_document", path, **params)
 
-    async def reply_gif(self, path: str, **params: Any) -> dict[str, Any]:
+    async def reply_music(
+        self, path: str | None = None, **params: Any
+    ) -> dict[str, Any]:
+        return await self._reply_with("send_music", path, **params)
+
+    async def reply_voice(
+        self, path: str | None = None, **params: Any
+    ) -> dict[str, Any]:
+        return await self._reply_with("send_voice", path, **params)
+
+    async def reply_gif(
+        self, path: str | None = None, **params: Any
+    ) -> dict[str, Any]:
         return await self._reply_with("send_gif", path, **params)
 
     async def reply_sticker(self, sticker_id: str, **params: Any) -> dict[str, Any]:
         return await self._reply_with("send_sticker", sticker_id, **params)
+
+    async def reply_location(
+        self, latitude: str | float, longitude: str | float, **params: Any
+    ) -> dict[str, Any]:
+        return await self._reply_with(
+            "send_location", latitude, longitude, **params
+        )
+
+    async def reply_contact(
+        self, first_name: str, last_name: str, phone_number: str, **params: Any
+    ) -> dict[str, Any]:
+        return await self._reply_with(
+            "send_contact", first_name, last_name, phone_number, **params
+        )
+
+    async def reply_keypad(
+        self, text: str, chat_keypad: dict[str, Any], **params: Any
+    ) -> dict[str, Any]:
+        params.setdefault("chat_keypad_type", "New")
+        params.setdefault("chat_keypad", chat_keypad)
+        return await self.reply(text, **params)
+
+    async def reply_inline(
+        self, text: str, inline_keypad: dict[str, Any], **params: Any
+    ) -> dict[str, Any]:
+        params.setdefault("inline_keypad", inline_keypad)
+        return await self.reply(text, **params)
 
     async def edit(self, text: str, **options: Any) -> dict[str, Any]:
         if not self.chat_id or not self.message_id:
