@@ -146,16 +146,25 @@ class WebhookApp:
             # Rubika sends receiveUpdate as {"update": {...}} and
             # receiveInlineMessage as {"inline_message": {...}}.
             if "update" in update:
-                update = update["update"]
-                if not isinstance(update, dict) or not isinstance(update.get("type"), str) or not update.get("type").strip():
+                envelope = {key: value for key, value in update.items() if key != "update"}
+                nested_update = update["update"]
+                if not isinstance(nested_update, dict) or not isinstance(nested_update.get("type"), str) or not nested_update.get("type").strip():
                     await self._respond(send, 400, b'{"error":"invalid_update"}')
                     return
+                # Preserve transport-envelope metadata (for example update_id),
+                # while the actual event payload remains authoritative.
+                update = {**envelope, **nested_update}
             elif "inline_message" in update:
                 inline_message = update["inline_message"]
                 if not isinstance(inline_message, dict):
                     await self._respond(send, 400, b'{"error":"invalid_update"}')
                     return
+                envelope = {
+                    key: value for key, value in update.items()
+                    if key not in {"inline_message", "type"}
+                }
                 update = {
+                    **envelope,
                     "type": "ReceiveQuery",
                     "inline_message": inline_message,
                 }
