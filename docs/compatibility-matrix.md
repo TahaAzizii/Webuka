@@ -100,6 +100,7 @@ Webuka exposes additional group/member helpers (for example member/admin listing
 ## State, operations and extensibility
 
 - [x] Bounded MemoryStateStore and SQLiteStateStore with TTL
+- [x] Rubka-style `save_message`, `get_message` and `start_save_message` using the configured state backend; bounded retention and SQLite persistence
 - [x] Bulk send/edit/delete with bounded concurrency
 - [x] Async scheduled send, delayed edit/delete and Sync scheduled task handle
 - [x] Typed API/HTTP/transport/capacity/protocol/transfer errors
