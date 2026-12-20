@@ -1165,8 +1165,85 @@ class Webot:
 
         return self.on_message(filters=self._and_filters(filters, matches), commands=commands)
 
-    def on_message_group(self, filters: Any = None, commands: Any = None):
-        return self.on_message(filters=self._and_filters(filters, lambda m: m.is_group), commands=commands)
+    def on_message_group(
+        self,
+        filters: Any = None,
+        commands: Any = None,
+        *,
+        chat_id: str | Iterable[str] | None = None,
+        sender_id: str | Iterable[str] | None = None,
+        sender_type: str | None = None,
+        allow_forwarded: bool = True,
+        allow_files: bool = True,
+        allow_stickers: bool = True,
+        allow_polls: bool = True,
+        allow_contacts: bool = True,
+        allow_locations: bool = True,
+    ):
+        """Register a group-message handler with concise built-in filters."""
+        def normalize_ids(value: str | Iterable[str] | None, name: str):
+            if value is None:
+                return None
+            if isinstance(value, str):
+                values = [value]
+            else:
+                if isinstance(value, (bytes, bytearray, dict)):
+                    raise TypeError(f"{name} must be a string or an iterable of strings")
+                try:
+                    values = list(value)
+                except TypeError as exc:
+                    raise TypeError(
+                        f"{name} must be a string or an iterable of strings"
+                    ) from exc
+            if not values:
+                raise ValueError(f"{name} cannot be an empty iterable")
+            if any(not isinstance(item, str) or not item.strip() for item in values):
+                raise ValueError(f"{name} must contain non-empty strings")
+            return frozenset(item.strip() for item in values)
+
+        chat_ids = normalize_ids(chat_id, "chat_id")
+        sender_ids = normalize_ids(sender_id, "sender_id")
+        if sender_type is not None and (
+            not isinstance(sender_type, str) or not sender_type.strip()
+        ):
+            raise ValueError("sender_type must be a non-empty string or None")
+        for name, value in (
+            ("allow_forwarded", allow_forwarded),
+            ("allow_files", allow_files),
+            ("allow_stickers", allow_stickers),
+            ("allow_polls", allow_polls),
+            ("allow_contacts", allow_contacts),
+            ("allow_locations", allow_locations),
+        ):
+            if not isinstance(value, bool):
+                raise TypeError(f"{name} must be a boolean")
+
+        def matches(message):
+            if not message.is_group:
+                return False
+            if chat_ids is not None and message.chat_id not in chat_ids:
+                return False
+            if sender_ids is not None and message.sender_id not in sender_ids:
+                return False
+            if sender_type is not None and message.sender_type != sender_type:
+                return False
+            if not allow_forwarded and message.is_forwarded:
+                return False
+            if not allow_stickers and message.is_sticker:
+                return False
+            if not allow_files and message.has_file and not message.is_sticker:
+                return False
+            if not allow_polls and message.is_poll:
+                return False
+            if not allow_contacts and message.is_contact:
+                return False
+            if not allow_locations and message.is_location:
+                return False
+            return True
+
+        return self.on_message(
+            filters=self._and_filters(filters, matches), commands=commands
+        )
 
     def on_message_channel(self, filters: Any = None, commands: Any = None):
         return self.on_message(filters=self._and_filters(filters, lambda m: m.is_channel), commands=commands)
