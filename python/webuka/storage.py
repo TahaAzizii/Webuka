@@ -79,97 +79,6 @@ class MemoryStateStore:
         return self._native.clear(namespace)
 
 
-    async def acquire_lease(
-        self, key: str, owner: str, *, namespace: str = "default", ttl: float = 30.0
-    ) -> int | None:
-        """Atomically acquire an expiring lease and return its fencing token.
-
-        Returns None when another unexpired owner holds the lease. Reacquiring
-        with the same owner renews the lease without changing its fencing token.
-        """
-        namespace, key = _validate_key(key, namespace)
-        if not isinstance(owner, str) or not owner:
-            raise ValueError("lease owner must be a non-empty string")
-        ttl = _validate_ttl(ttl)
-        expires_at = time.time() + ttl
-        if not math.isfinite(expires_at):
-            raise ValueError("lease ttl is too large to represent an expiration time")
-
-        def operation():
-            with self._connection() as connection:
-                connection.execute("BEGIN IMMEDIATE")
-                row = connection.execute(
-                    "SELECT owner, expires_at, fencing_token FROM webuka_polling_leases "
-                    "WHERE namespace=? AND lease_key=?",
-                    (namespace, key),
-                ).fetchone()
-                now = time.time()
-                if row is None:
-                    token = 1
-                    connection.execute(
-                        "INSERT INTO webuka_polling_leases "
-                        "(namespace,lease_key,owner,expires_at,fencing_token) "
-                        "VALUES(?,?,?,?,?)",
-                        (namespace, key, owner, now + ttl, token),
-                    )
-                    return token
-                current_owner, current_expiry, token = row
-                if current_expiry > now and current_owner != owner:
-                    return None
-                if current_owner != owner:
-                    token += 1
-                connection.execute(
-                    "UPDATE webuka_polling_leases SET owner=?, expires_at=?, fencing_token=? "
-                    "WHERE namespace=? AND lease_key=?",
-                    (owner, now + ttl, token, namespace, key),
-                )
-                return token
-
-        return await asyncio.to_thread(operation)
-
-    async def renew_lease(
-        self, key: str, owner: str, fencing_token: int, *,
-        namespace: str = "default", ttl: float = 30.0,
-    ) -> bool:
-        """Renew a lease only while its owner and fencing token still match."""
-        namespace, key = _validate_key(key, namespace)
-        if not isinstance(owner, str) or not owner:
-            raise ValueError("lease owner must be a non-empty string")
-        if isinstance(fencing_token, bool) or not isinstance(fencing_token, int) or fencing_token < 1:
-            raise ValueError("fencing_token must be a positive integer")
-        ttl = _validate_ttl(ttl)
-        def operation():
-            now = time.time()
-            with self._connection() as connection:
-                cursor = connection.execute(
-                    "UPDATE webuka_polling_leases SET expires_at=? "
-                    "WHERE namespace=? AND lease_key=? AND owner=? "
-                    "AND fencing_token=? AND expires_at>?",
-                    (now + ttl, namespace, key, owner, fencing_token, now),
-                )
-                return cursor.rowcount == 1
-        return await asyncio.to_thread(operation)
-
-    async def release_lease(
-        self, key: str, owner: str, fencing_token: int, *,
-        namespace: str = "default",
-    ) -> bool:
-        """Release only the lease generation identified by owner and token."""
-        namespace, key = _validate_key(key, namespace)
-        if not isinstance(owner, str) or not owner:
-            raise ValueError("lease owner must be a non-empty string")
-        if isinstance(fencing_token, bool) or not isinstance(fencing_token, int) or fencing_token < 1:
-            raise ValueError("fencing_token must be a positive integer")
-        def operation():
-            with self._connection() as connection:
-                cursor = connection.execute(
-                    "DELETE FROM webuka_polling_leases WHERE namespace=? AND lease_key=? "
-                    "AND owner=? AND fencing_token=?",
-                    (namespace, key, owner, fencing_token),
-                )
-                return cursor.rowcount == 1
-        return await asyncio.to_thread(operation)
-
     async def ttl(self, key: str, *, namespace: str = "default") -> float | None:
         namespace, key = _validate_key(key, namespace)
         return self._native.ttl(namespace, key)
@@ -297,6 +206,98 @@ class SQLiteStateStore:
                         "DELETE FROM webuka_state WHERE namespace=?", (namespace,)
                     )
                 return cursor.rowcount
+        return await asyncio.to_thread(operation)
+
+    async def acquire_lease(
+        self, key: str, owner: str, *, namespace: str = "default", ttl: float = 30.0
+    ) -> int | None:
+        """Atomically acquire an expiring lease and return its fencing token.
+
+        Returns None when another unexpired owner holds the lease. Reacquiring
+        with the same owner renews the lease without changing its fencing token.
+        """
+        namespace, key = _validate_key(key, namespace)
+        if not isinstance(owner, str) or not owner:
+            raise ValueError("lease owner must be a non-empty string")
+        ttl = _validate_ttl(ttl)
+        expires_at = time.time() + ttl
+        if not math.isfinite(expires_at):
+            raise ValueError("lease ttl is too large to represent an expiration time")
+
+        def operation():
+            with self._connection() as connection:
+                connection.execute("BEGIN IMMEDIATE")
+                row = connection.execute(
+                    "SELECT owner, expires_at, fencing_token FROM webuka_polling_leases "
+                    "WHERE namespace=? AND lease_key=?",
+                    (namespace, key),
+                ).fetchone()
+                now = time.time()
+                if row is None:
+                    token = 1
+                    connection.execute(
+                        "INSERT INTO webuka_polling_leases "
+                        "(namespace,lease_key,owner,expires_at,fencing_token) "
+                        "VALUES(?,?,?,?,?)",
+                        (namespace, key, owner, now + ttl, token),
+                    )
+                    return token
+                current_owner, current_expiry, token = row
+                if current_expiry > now:
+                    if current_owner != owner:
+                        return None
+                else:
+                    token += 1
+                connection.execute(
+                    "UPDATE webuka_polling_leases SET owner=?, expires_at=?, fencing_token=? "
+                    "WHERE namespace=? AND lease_key=?",
+                    (owner, now + ttl, token, namespace, key),
+                )
+                return token
+
+        return await asyncio.to_thread(operation)
+
+    async def renew_lease(
+        self, key: str, owner: str, fencing_token: int, *,
+        namespace: str = "default", ttl: float = 30.0,
+    ) -> bool:
+        """Renew a lease only while its owner and fencing token still match."""
+        namespace, key = _validate_key(key, namespace)
+        if not isinstance(owner, str) or not owner:
+            raise ValueError("lease owner must be a non-empty string")
+        if isinstance(fencing_token, bool) or not isinstance(fencing_token, int) or fencing_token < 1:
+            raise ValueError("fencing_token must be a positive integer")
+        ttl = _validate_ttl(ttl)
+        def operation():
+            now = time.time()
+            with self._connection() as connection:
+                cursor = connection.execute(
+                    "UPDATE webuka_polling_leases SET expires_at=? "
+                    "WHERE namespace=? AND lease_key=? AND owner=? "
+                    "AND fencing_token=? AND expires_at>?",
+                    (now + ttl, namespace, key, owner, fencing_token, now),
+                )
+                return cursor.rowcount == 1
+        return await asyncio.to_thread(operation)
+
+    async def release_lease(
+        self, key: str, owner: str, fencing_token: int, *,
+        namespace: str = "default",
+    ) -> bool:
+        """Release only the lease generation identified by owner and token."""
+        namespace, key = _validate_key(key, namespace)
+        if not isinstance(owner, str) or not owner:
+            raise ValueError("lease owner must be a non-empty string")
+        if isinstance(fencing_token, bool) or not isinstance(fencing_token, int) or fencing_token < 1:
+            raise ValueError("fencing_token must be a positive integer")
+        def operation():
+            with self._connection() as connection:
+                cursor = connection.execute(
+                    "UPDATE webuka_polling_leases SET expires_at=0 "
+                    "WHERE namespace=? AND lease_key=? AND owner=? AND fencing_token=?",
+                    (namespace, key, owner, fencing_token),
+                )
+                return cursor.rowcount == 1
         return await asyncio.to_thread(operation)
 
     async def ttl(self, key: str, *, namespace: str = "default") -> float | None:
