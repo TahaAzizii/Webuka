@@ -940,12 +940,12 @@ fn match_handler_indices(
         .and_then(|value| value.split_whitespace().next())
         .map(|value| value.split('@').next().unwrap_or(value));
 
-    let button_id = inline.get("button_id").and_then(Value::as_str).or_else(|| {
-        inline
-            .get("aux_data")
-            .and_then(|value| value.get("button_id"))
-            .and_then(Value::as_str)
-    });
+    // InlineMessage exposes aux_data.button_id as the canonical public value.
+    // Match against the same field so routing cannot disagree with the handler context.
+    let button_id = inline
+        .get("aux_data")
+        .and_then(|value| value.get("button_id"))
+        .and_then(Value::as_str);
 
     let mut matched = Vec::new();
     for (index, registration) in registrations.iter().enumerate() {
