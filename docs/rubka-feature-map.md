@@ -39,7 +39,7 @@ This file is a roadmap; the detailed branch status is maintained in [compatibili
 - [x] Message context, reply/edit/delete, copy/forward and command arguments
 - [x] Poll, location, contact and media reply helpers
 - [x] Sticker send/reply helper
-- [~] Message author info/name/username and membership/admin/owner checks; full media metadata and all update predicates remain
+- [~] Message file metadata, media-category and formatting-metadata accessors added; author info/name/username, membership/admin/owner checks and broader update predicates remain
 - [~] InlineMessage reply, media reply, edit and delete helpers; complete schema and live API contract verification remain
 - [ ] Markdown/HTML formatting helpers with safe escaping
 
