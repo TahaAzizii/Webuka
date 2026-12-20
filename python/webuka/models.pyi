@@ -422,6 +422,7 @@ class InlineMessage:
 
 @dataclass(slots=True, frozen=True)
 class Update:
+    def __getattr__(self, name: str) -> Any: ...
     type: str
     chat_id: str | None
     raw_data: dict[str, Any]
