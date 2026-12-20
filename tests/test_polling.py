@@ -771,3 +771,36 @@ def test_shutdown_cancels_and_drains_background_error_reporting_task():
         ]
 
     asyncio.run(run())
+
+
+def test_background_error_handler_failure_reaches_loop_exception_handler():
+    bot = Webot("test-token")
+    reported = []
+
+    async def broken_error_handler(instance, error):
+        raise ValueError("error handler failed")
+
+    bot._error_handlers.append(broken_error_handler)
+
+    async def failing_background_work():
+        raise RuntimeError("background work failed")
+
+    async def run():
+        loop = asyncio.get_running_loop()
+        previous_handler = loop.get_exception_handler()
+        loop.set_exception_handler(lambda current_loop, context: reported.append(context))
+        try:
+            bot.add_task(failing_background_work())
+            for _ in range(5):
+                await asyncio.sleep(0)
+                if reported:
+                    break
+            assert len(reported) == 1
+            assert reported[0]["message"] == "Webot background task error handler failed"
+            assert isinstance(reported[0]["exception"], ValueError)
+            assert str(reported[0]["exception"]) == "error handler failed"
+            assert not bot._background_tasks
+        finally:
+            loop.set_exception_handler(previous_handler)
+
+    asyncio.run(run())
