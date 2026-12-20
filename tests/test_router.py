@@ -318,3 +318,29 @@ def test_router_awaits_async_filters_and_short_circuits_false_results():
     assert filter_calls == ["reject", "accept"]
     assert seen == ["accepted"]
     assert count == 1
+
+
+
+def test_router_command_matching_uses_nested_payload_over_outer_conflicts():
+    bot = Webot("test-token")
+    router = Router()
+    seen = []
+
+    @router.message(commands=["nested"])
+    async def handler(instance, message):
+        seen.append((message.chat_id, message.text, message.args))
+
+    bot.include_router(router)
+    asyncio.run(bot._dispatch_update({
+        "type": "NewMessage",
+        "chat_id": "outer-chat",
+        "text": "/wrong outer",
+        "new_message": {
+            "chat_id": "nested-chat",
+            "message_id": "nested-message",
+            "sender_id": "nested-sender",
+            "text": "/nested hello",
+        },
+    }))
+
+    assert seen == [("nested-chat", "/nested hello", ["hello"])]

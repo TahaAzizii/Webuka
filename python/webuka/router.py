@@ -101,9 +101,17 @@ class Router:
         elif update_type == "ReceiveQuery":
             if "inline_message" not in update or not isinstance(update["inline_message"], dict):
                 raise ProtocolError("ReceiveQuery update must contain an inline_message object")
-            kind, context = "callback", InlineMessage(bot, update["inline_message"])
+            kind, context = "callback", InlineMessage(bot, update["inline_message"], update)
         else:
             kind, context = "event", update
+
+        routing_update = dict(update)
+        if update_type == "ReceiveQuery":
+            routing_update["inline_message"] = context.raw_data
+        elif update_type == "NewMessage":
+            routing_update["new_message"] = context.raw_data
+        elif update_type == "UpdatedMessage":
+            routing_update["updated_message"] = context.raw_data
 
         invoked = 0
         for router in self._walk():
@@ -119,7 +127,7 @@ class Router:
                     for entry in entries
                 ]
                 router._native_table = NativeHandlerTable(registrations)
-            for index in router._native_table.match_indices(update):
+            for index in router._native_table.match_indices(routing_update):
                 entry = entries[index]
                 try:
                     if entry["commands"] is not None:

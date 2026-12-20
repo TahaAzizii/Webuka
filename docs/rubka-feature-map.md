@@ -33,6 +33,7 @@ This file is a roadmap; the detailed branch status is maintained in [compatibili
 - [ ] Move polling loop, retry/backoff, reconnect and offset cursor policy into Rust
 - [ ] Durable delivery semantics with explicit acknowledgement/replay guarantees
 - [~] Added typed immutable models for file, sticker, poll/status, location/live-location, contact, forwarded-from and aux-data payloads, plus a typed Update envelope for messages, inline queries and pass-through unknown events; event-specific schemas remain
+- [x] Automatic context extraction for `NewMessage`, `UpdatedMessage` and `ReceiveQuery`: nested payload fields take precedence, missing values fall back to the outer Update; all other event handlers receive the complete original Update without manual field extraction
 
 ## 3. Message model and responses
 

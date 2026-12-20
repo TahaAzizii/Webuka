@@ -327,3 +327,52 @@ def test_webhook_rejects_empty_update_type():
 
     response, _ = asyncio.run(run())
     assert response == 400
+
+
+
+def test_webhook_preserves_outer_metadata_when_normalizing_update_envelope():
+    bot = Webot("test-token")
+    seen = []
+    async def dispatch(update):
+        seen.append(update)
+    bot._dispatch_update = dispatch
+    app = bot.webhook_app()
+    payload = {
+        "update_id": "delivery-42",
+        "source": "official-webhook",
+        "update": {"type": "ChatUpdated", "chat_id": "chat-1"},
+    }
+
+    status, _ = asyncio.run(call_asgi(app, body=json.dumps(payload).encode()))
+
+    assert status == 200
+    assert seen == [{
+        "update_id": "delivery-42",
+        "source": "official-webhook",
+        "type": "ChatUpdated",
+        "chat_id": "chat-1",
+    }]
+
+
+def test_webhook_preserves_outer_metadata_for_inline_message_envelope():
+    bot = Webot("test-token")
+    seen = []
+    async def dispatch(update):
+        seen.append(update)
+    bot._dispatch_update = dispatch
+    app = bot.webhook_app()
+    payload = {
+        "update_id": "callback-42",
+        "source": "official-webhook",
+        "inline_message": {"chat_id": "chat-1", "aux_data": {"button_id": "ok"}},
+    }
+
+    status, _ = asyncio.run(call_asgi(app, body=json.dumps(payload).encode()))
+
+    assert status == 200
+    assert seen == [{
+        "update_id": "callback-42",
+        "source": "official-webhook",
+        "type": "ReceiveQuery",
+        "inline_message": payload["inline_message"],
+    }]

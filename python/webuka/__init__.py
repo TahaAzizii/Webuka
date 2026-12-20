@@ -1730,7 +1730,7 @@ class Webot:
         if update_type == "ReceiveQuery":
             if "inline_message" not in update or not isinstance(update["inline_message"], dict):
                 raise ProtocolError("ReceiveQuery update must contain an inline_message object")
-            inline_message = InlineMessage(self, update["inline_message"])
+            inline_message = InlineMessage(self, update["inline_message"], update)
             self.conversations.resolve_callback(inline_message)
             registrations = [
                 {"kind": "callback", "button_id": entry["button_id"]}
@@ -1739,7 +1739,9 @@ class Webot:
                 {"kind": "inline_query", "button_id": entry["button_id"]}
                 for entry in self._inline_query_handlers
             ]
-            selected = match_handler_indices(update, registrations)
+            routing_update = dict(update)
+            routing_update["inline_message"] = inline_message.raw_data
+            selected = match_handler_indices(routing_update, registrations)
             combined = [
                 ("callback", entry) for entry in tuple(self._callback_handlers)
             ] + [
@@ -1790,6 +1792,9 @@ class Webot:
         if update_type == "NewMessage":
             self.conversations.resolve_message(message)
 
+        message_key = "new_message" if update_type == "NewMessage" else "updated_message"
+        routing_update = dict(update)
+        routing_update[message_key] = message.raw_data
         registrations = [
             {
                 "kind": kind,
@@ -1797,7 +1802,7 @@ class Webot:
             }
             for entry in handlers
         ]
-        for index in match_handler_indices(update, registrations):
+        for index in match_handler_indices(routing_update, registrations):
             entry = handlers[index]
             try:
                 if entry["commands"] is not None:
@@ -1813,7 +1818,7 @@ class Webot:
                 await self._run_registered_handler(entry["function"], message, self, message)
             except Exception as exc:
                 await self._report_handler_error(exc)
-        await self._dispatch_routers(update)
+        await self._dispatch_routers(routing_update)
 
 
     async def _renew_polling_lease(self, stop_event: asyncio.Event) -> None:

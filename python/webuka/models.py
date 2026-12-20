@@ -13,6 +13,13 @@ def _payload_dict(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+
+def _merge_update_context(payload: dict[str, Any], update: dict[str, Any] | None) -> dict[str, Any]:
+    """Merge envelope defaults with event payload; payload fields always win."""
+    if not isinstance(update, dict):
+        return dict(payload)
+    return {**update, **payload}
+
 def _payload_str(data: dict[str, Any], key: str) -> str | None:
     value = data.get(key)
     return value if isinstance(value, str) else None
@@ -266,7 +273,11 @@ class Message:
             raise ProtocolError("message update must be an object")
         self.bot = bot
         self.type = str(update.get("type", ""))
-        if "new_message" in update:
+        if self.type == "NewMessage" and "new_message" in update:
+            raw = update["new_message"]
+        elif self.type == "UpdatedMessage" and "updated_message" in update:
+            raw = update["updated_message"]
+        elif "new_message" in update:
             raw = update["new_message"]
         elif "updated_message" in update:
             raw = update["updated_message"]
@@ -274,9 +285,9 @@ class Message:
             raw = update
         if not isinstance(raw, dict):
             raise ProtocolError("message payload must be an object")
-        self.raw_data = raw
+        self.raw_data = _merge_update_context(raw, update)
         self._update_data = update
-        self.chat_id = str(update.get("chat_id") or raw.get("chat_id") or "")
+        self.chat_id = str(raw.get("chat_id") or update.get("chat_id") or "")
         self.chat_type = str(raw.get("chat_type") or update.get("chat_type") or "")
         self.message_id = str(raw.get("message_id") or update.get("message_id") or "")
         self.sender_id = str(raw.get("sender_id") or update.get("sender_id") or "")
@@ -286,8 +297,8 @@ class Message:
             if self.text.lstrip().startswith("/") and len(self.text.lstrip().split()) > 1
             else []
         )
-        self.file = raw.get("file")
-        self.aux_data = raw.get("aux_data")
+        self.file = self.raw_data.get("file")
+        self.aux_data = self.raw_data.get("aux_data")
 
     @property
     def session(self) -> dict[str, Any]:
@@ -989,22 +1000,25 @@ class InlineMessage:
     """Callback/inline interaction context received from a Rubika update."""
 
     __slots__ = (
-        "bot", "raw_data", "chat_id", "message_id", "sender_id",
+        "bot", "raw_data", "_update_data", "chat_id", "message_id", "sender_id",
         "text", "file", "location", "aux_data", "button_id",
     )
 
-    def __init__(self, bot: Any, raw_data: dict[str, Any]) -> None:
+    def __init__(
+        self, bot: Any, raw_data: dict[str, Any], update_data: dict[str, Any] | None = None
+    ) -> None:
         if not isinstance(raw_data, dict):
             raise ProtocolError("inline message payload must be an object")
         self.bot = bot
-        self.raw_data = raw_data
-        self.chat_id = str(raw_data.get("chat_id") or "")
-        self.message_id = str(raw_data.get("message_id") or "")
-        self.sender_id = str(raw_data.get("sender_id") or "")
-        self.text = str(raw_data.get("text") or "")
-        self.file = raw_data.get("file")
-        self.location = raw_data.get("location")
-        self.aux_data = raw_data.get("aux_data")
+        self._update_data = update_data if isinstance(update_data, dict) else {}
+        self.raw_data = _merge_update_context(raw_data, self._update_data)
+        self.chat_id = str(self.raw_data.get("chat_id") or "")
+        self.message_id = str(self.raw_data.get("message_id") or "")
+        self.sender_id = str(self.raw_data.get("sender_id") or "")
+        self.text = str(self.raw_data.get("text") or "")
+        self.file = self.raw_data.get("file")
+        self.location = self.raw_data.get("location")
+        self.aux_data = self.raw_data.get("aux_data")
         if self.aux_data is not None and not isinstance(self.aux_data, dict):
             raise ProtocolError("inline message aux_data must be an object")
         button_id = self.aux_data.get("button_id") if self.aux_data is not None else None
@@ -1357,15 +1371,40 @@ class Update:
     def from_payload(cls, bot: Any, value: Any) -> Update:
         if not isinstance(value, dict):
             raise ProtocolError("update payload must be an object")
+        if "update" in value:
+            nested_update = value["update"]
+            if not isinstance(nested_update, dict):
+                raise ProtocolError("update envelope must contain an update object")
+            envelope = {key: item for key, item in value.items() if key != "update"}
+            value = {**envelope, **nested_update}
+        elif "inline_message" in value and "type" not in value:
+            inline_payload = value["inline_message"]
+            if not isinstance(inline_payload, dict):
+                raise ProtocolError("inline message envelope must contain an object")
+            envelope = {
+                key: item for key, item in value.items()
+                if key not in {"inline_message", "type"}
+            }
+            value = {
+                **envelope,
+                "type": "ReceiveQuery",
+                "inline_message": inline_payload,
+            }
         update_type = value.get("type")
         if not isinstance(update_type, str) or not update_type.strip():
             raise ProtocolError("update type must be a non-empty string")
+        event_data = value.get("event_data")
+        event_data = event_data if isinstance(event_data, dict) else {}
         chat_id_value = value.get("chat_id")
+        if not isinstance(chat_id_value, str):
+            chat_id_value = event_data.get("chat_id")
         chat_id = chat_id_value if isinstance(chat_id_value, str) else None
         message = None
         inline_message = None
         if update_type in {"NewMessage", "UpdatedMessage"}:
-            message_key = "new_message" if "new_message" in value else "updated_message"
+            message_key = (
+                "new_message" if update_type == "NewMessage" else "updated_message"
+            )
             if message_key not in value:
                 raise ProtocolError(f"{update_type} update is missing its message payload")
             message = Message(bot, value)
@@ -1374,7 +1413,7 @@ class Update:
             payload = value.get("inline_message")
             if not isinstance(payload, dict):
                 raise ProtocolError("ReceiveQuery update requires an inline_message object")
-            inline_message = InlineMessage(bot, payload)
+            inline_message = InlineMessage(bot, payload, value)
             chat_id = inline_message.chat_id or chat_id
         return cls(
             type=update_type,
@@ -1383,6 +1422,62 @@ class Update:
             message=message,
             inline_message=inline_message,
         )
+
+    @property
+    def context(self) -> dict[str, Any]:
+        """Normalized event context; message payloads are nested-first, other events stay intact."""
+        if self.message is not None:
+            return self.message.raw_data
+        if self.inline_message is not None:
+            return self.inline_message.raw_data
+        event_data = self.raw_data.get("event_data")
+        if isinstance(event_data, dict):
+            # Event-specific fields fill gaps; the explicit update envelope wins.
+            return {**event_data, **self.raw_data}
+        return self.raw_data
+
+    @property
+    def sender_id(self) -> str:
+        value = self.context.get("sender_id")
+        return str(value) if value is not None else ""
+
+    @property
+    def message_id(self) -> str:
+        value = self.context.get("message_id")
+        return str(value) if value is not None else ""
+
+    @property
+    def text(self) -> str:
+        value = self.context.get("text")
+        return value if isinstance(value, str) else ""
+
+    @property
+    def chat_type(self) -> str:
+        value = self.context.get("chat_type")
+        return str(value) if value is not None else ""
+
+    @property
+    def sender_type(self) -> str:
+        value = self.context.get("sender_type")
+        return str(value) if value is not None else ""
+
+    @property
+    def time(self) -> str | None:
+        value = self.context.get("time")
+        return str(value) if value is not None else None
+
+    @property
+    def file(self) -> Any:
+        return self.context.get("file")
+
+    @property
+    def aux_data(self) -> Any:
+        return self.context.get("aux_data")
+
+    @property
+    def event_data(self) -> dict[str, Any]:
+        value = self.raw_data.get("event_data")
+        return value if isinstance(value, dict) else {}
 
     @property
     def is_message(self) -> bool:

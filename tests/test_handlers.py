@@ -682,3 +682,130 @@ def test_message_context_falls_back_to_update_level_sender_type_and_time():
     }))
 
     assert received == [("User", "1700000000")]
+
+
+def test_inline_message_context_falls_back_to_outer_update_fields_by_default():
+    bot = Webot("test-token")
+    seen = []
+
+    @bot.on_callback("outer-button")
+    async def callback(instance, message):
+        seen.append((
+            message.chat_id, message.message_id, message.sender_id,
+            message.text, message.sender_type, message.time,
+            message.file_id, message.aux_data_info.button_id,
+        ))
+
+    asyncio.run(bot._dispatch_update({
+        "type": "ReceiveQuery",
+        "chat_id": "outer-chat",
+        "message_id": "outer-message",
+        "sender_id": "outer-sender",
+        "text": "outer query",
+        "sender_type": "User",
+        "time": "1700000000",
+        "file": {"file_id": "outer-file", "file_name": "photo.jpg"},
+        "aux_data": {"button_id": "outer-button"},
+        "inline_message": {},
+    }))
+
+    assert seen == [(
+        "outer-chat", "outer-message", "outer-sender", "outer query",
+        "User", "1700000000", "outer-file", "outer-button",
+    )]
+
+
+def test_inline_message_nested_fields_override_outer_update_fields():
+    from webuka import InlineMessage
+
+    message = InlineMessage(Webot("test-token"), {
+        "chat_id": "nested-chat",
+        "text": "nested text",
+        "aux_data": {"button_id": "nested-button"},
+    }, {
+        "chat_id": "outer-chat",
+        "text": "outer text",
+        "aux_data": {"button_id": "outer-button"},
+    })
+
+    assert message.chat_id == "nested-chat"
+    assert message.text == "nested text"
+    assert message.button_id == "nested-button"
+
+
+def test_nested_message_context_wins_over_conflicting_outer_update_fields():
+    from webuka import Message
+
+    message = Message(Webot("test-token"), {
+        "type": "NewMessage",
+        "chat_id": "outer-chat",
+        "chat_type": "outer-type",
+        "message_id": "outer-message",
+        "sender_id": "outer-sender",
+        "text": "outer text",
+        "new_message": {
+            "chat_id": "nested-chat",
+            "chat_type": "nested-type",
+            "message_id": "nested-message",
+            "sender_id": "nested-sender",
+            "text": "nested text",
+            "file": {"file_id": "nested-file"},
+            "aux_data": {"button_id": "nested-button"},
+        },
+    })
+
+    assert message.chat_id == "nested-chat"
+    assert message.chat_type == "nested-type"
+    assert message.message_id == "nested-message"
+    assert message.sender_id == "nested-sender"
+    assert message.text == "nested text"
+    assert message.file_id == "nested-file"
+    assert message.aux_data_info.button_id == "nested-button"
+
+
+
+def test_direct_message_command_matching_uses_nested_payload_by_default():
+    bot = Webot("test-token")
+    seen = []
+
+    @bot.on_message(commands=["nested"])
+    async def handler(instance, message):
+        seen.append((message.text, message.args))
+
+    asyncio.run(bot._dispatch_update({
+        "type": "NewMessage",
+        "chat_id": "outer-chat",
+        "text": "/wrong outer",
+        "new_message": {
+            "chat_id": "nested-chat",
+            "message_id": "nested-message",
+            "sender_id": "nested-sender",
+            "text": "/nested hello",
+        },
+    }))
+
+    assert seen == [("/nested hello", ["hello"])]
+
+
+
+def test_edited_message_command_matching_uses_nested_payload_by_default():
+    bot = Webot("test-token")
+    seen = []
+
+    @bot.on_edited_message(commands=["edited"])
+    async def handler(instance, message):
+        seen.append((message.message_id, message.text, message.args))
+
+    asyncio.run(bot._dispatch_update({
+        "type": "UpdatedMessage",
+        "chat_id": "outer-chat",
+        "text": "/wrong outer",
+        "updated_message": {
+            "chat_id": "nested-chat",
+            "message_id": "edited-message",
+            "sender_id": "nested-sender",
+            "text": "/edited corrected",
+        },
+    }))
+
+    assert seen == [("edited-message", "/edited corrected", ["corrected"])]

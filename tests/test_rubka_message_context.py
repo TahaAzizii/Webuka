@@ -113,3 +113,174 @@ def test_message_session_requires_webot_and_chat_id():
         assert "Webot" in str(error)
     else:
         raise AssertionError("message.session without Webot must fail")
+
+
+
+def test_typed_update_accepts_official_update_envelope_and_preserves_metadata():
+    from webuka import Update
+
+    typed = Update.from_payload(Webot("test-token"), {
+        "update_id": "delivery-7",
+        "source": "webhook",
+        "update": {
+            "type": "NewMessage",
+            "new_message": {
+                "chat_id": "chat-7",
+                "message_id": "message-7",
+                "sender_id": "user-7",
+                "text": "hello",
+            },
+        },
+    })
+
+    assert typed.type == "NewMessage"
+    assert typed.chat_id == "chat-7"
+    assert typed.message.text == "hello"
+    assert typed.raw_data["update_id"] == "delivery-7"
+    assert typed.raw_data["source"] == "webhook"
+
+
+def test_typed_update_infers_receive_query_from_official_inline_envelope():
+    from webuka import Update
+
+    typed = Update.from_payload(Webot("test-token"), {
+        "update_id": "callback-7",
+        "inline_message": {
+            "chat_id": "chat-7",
+            "message_id": "message-7",
+            "aux_data": {"button_id": "confirm"},
+        },
+    })
+
+    assert typed.type == "ReceiveQuery"
+    assert typed.chat_id == "chat-7"
+    assert typed.inline_message.button_id == "confirm"
+    assert typed.raw_data["update_id"] == "callback-7"
+
+
+
+def test_message_uses_update_type_specific_payload_when_both_message_keys_exist():
+    message = Message(Webot("test-token"), {
+        "type": "UpdatedMessage",
+        "new_message": {
+            "chat_id": "wrong-chat",
+            "message_id": "new-message",
+            "text": "new payload",
+        },
+        "updated_message": {
+            "chat_id": "edited-chat",
+            "message_id": "edited-message",
+            "text": "edited payload",
+        },
+    })
+
+    assert message.chat_id == "edited-chat"
+    assert message.message_id == "edited-message"
+    assert message.text == "edited payload"
+
+
+def test_typed_update_requires_payload_matching_its_exact_message_type():
+    import pytest
+    from webuka import ProtocolError, Update
+
+    with pytest.raises(ProtocolError, match="UpdatedMessage"):
+        Update.from_payload(Webot("test-token"), {
+            "type": "UpdatedMessage",
+            "new_message": {"message_id": "not-an-edit"},
+        })
+
+
+
+def test_typed_update_exposes_common_context_fields_for_generic_events():
+    from webuka import Update
+
+    typed = Update.from_payload(Webot("test-token"), {
+        "type": "ChatMemberUpdated",
+        "chat_id": "group-1",
+        "chat_type": "Group",
+        "sender_id": "user-1",
+        "sender_type": "User",
+        "message_id": "event-message-1",
+        "text": "member joined",
+        "time": "1700000000",
+        "event_data": {"member": {"user_id": "user-1"}},
+    })
+
+    assert typed.is_event
+    assert typed.context["event_data"]["member"]["user_id"] == "user-1"
+    assert typed.chat_id == "group-1"
+    assert typed.sender_id == "user-1"
+    assert typed.message_id == "event-message-1"
+    assert typed.chat_type == "Group"
+    assert typed.sender_type == "User"
+    assert typed.text == "member joined"
+    assert typed.time == "1700000000"
+    assert typed.event_data["member"]["user_id"] == "user-1"
+
+
+def test_typed_update_context_uses_normalized_nested_message_for_common_fields():
+    from webuka import Update
+
+    typed = Update.from_payload(Webot("test-token"), {
+        "type": "NewMessage",
+        "chat_id": "outer-chat",
+        "sender_id": "outer-user",
+        "text": "outer text",
+        "new_message": {
+            "chat_id": "nested-chat",
+            "sender_id": "nested-user",
+            "message_id": "nested-message",
+            "text": "nested text",
+        },
+    })
+
+    assert typed.chat_id == "nested-chat"
+    assert typed.sender_id == "nested-user"
+    assert typed.message_id == "nested-message"
+    assert typed.text == "nested text"
+
+
+
+def test_generic_update_context_falls_back_to_event_data_fields():
+    from webuka import Update
+
+    typed = Update.from_payload(Webot("test-token"), {
+        "type": "ChatMemberUpdated",
+        "update_id": "event-9",
+        "event_data": {
+            "chat_id": "nested-group",
+            "sender_id": "nested-user",
+            "message_id": "nested-event-message",
+            "chat_type": "Group",
+            "sender_type": "User",
+            "text": "member joined",
+            "time": "1700000009",
+            "member": {"user_id": "nested-user"},
+        },
+    })
+
+    assert typed.chat_id == "nested-group"
+    assert typed.sender_id == "nested-user"
+    assert typed.message_id == "nested-event-message"
+    assert typed.chat_type == "Group"
+    assert typed.sender_type == "User"
+    assert typed.text == "member joined"
+    assert typed.time == "1700000009"
+    assert typed.event_data["member"]["user_id"] == "nested-user"
+
+
+def test_generic_update_envelope_values_override_event_data_fallbacks():
+    from webuka import Update
+
+    typed = Update.from_payload(Webot("test-token"), {
+        "type": "ChatMemberUpdated",
+        "chat_id": "outer-group",
+        "sender_id": "outer-user",
+        "event_data": {
+            "chat_id": "nested-group",
+            "sender_id": "nested-user",
+        },
+    })
+
+    assert typed.chat_id == "outer-group"
+    assert typed.sender_id == "outer-user"

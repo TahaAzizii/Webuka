@@ -48,6 +48,18 @@ filters for selecting particular chats or senders. They are not required for nor
 message handling. The same automatically extracted context is available to every
 registered handler.
 
+The rule applies by default to every update family:
+
+- `NewMessage` and `UpdatedMessage`: the payload matching the exact event type is selected (`new_message` versus `updated_message`); fields are read from that nested payload first,
+  then filled from the outer Update envelope when absent.
+- `ReceiveQuery`: `InlineMessage` uses the same nested-first, envelope-fallback rule,
+  including identifiers, text, file metadata, sender type, time and auxiliary data.
+- Other event types: `on_event()` receives the complete original Update dictionary, so
+  event-specific fields are already available without manual extraction. If a generic event groups its fields inside `event_data`, `Update` exposes those fields directly as fallbacks while explicit outer envelope values take precedence; the original nested object remains available as `update.event_data`. `Update.from_payload()` also exposes common top-level fields (`chat_id`, `sender_id`, `message_id`, `text`, `chat_type`, `sender_type`, `time`, `file`, `aux_data`) as direct properties, while retaining the complete event dictionary and `event_data`.
+
+Nested payload values always take precedence over conflicting outer values. The same
+normalization is used by direct handlers, typed `Update.from_payload()`, and Routers. Router and command matching also use the normalized nested message payload, so conflicting outer text or IDs cannot hide the actual message. Official webhook envelopes retain outer delivery metadata such as `update_id`, and `Update.from_payload()` accepts those official envelopes directly.
+
 
 
 ## Per-chat sessions
