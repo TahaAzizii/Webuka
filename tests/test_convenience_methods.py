@@ -1,5 +1,7 @@
 import asyncio
 
+import pytest
+
 from webuka import Webot
 
 
@@ -963,3 +965,54 @@ def test_edit_message_text_uses_same_markdown_metadata_pipeline():
             {"type": "Italic", "from_index": 0, "length": 6},
         ]},
     })]
+
+
+def test_delete_bulk_message_is_bounded_and_preserves_input_order_and_errors():
+    bot = Webot("test-token", max_concurrent_requests=2)
+    calls = []
+
+    async def delete_message(chat_id, message_id):
+        calls.append((chat_id, message_id))
+        if message_id == "bad":
+            raise RuntimeError("delete failed")
+        return {"message_id": message_id}
+
+    bot.delete_message = delete_message
+    results = asyncio.run(bot.delete_bulk_message(
+        "chat-1", ["m1", "bad", "m2"], concurrency=2
+    ))
+    assert [r["message_id"] if isinstance(r, dict) else str(r) for r in results] == [
+        "m1", "delete failed", "m2"
+    ]
+    assert calls == [("chat-1", "m1"), ("chat-1", "bad"), ("chat-1", "m2")]
+
+
+def test_edit_bulk_message_returns_gather_style_results_and_formats_text():
+    bot = Webot("test-token", max_concurrent_requests=2)
+    calls = []
+
+    async def edit_message_text(chat_id, message_id, text):
+        calls.append((chat_id, message_id, text))
+        if message_id == "bad":
+            raise RuntimeError("edit failed")
+        return {"message_id": message_id, "text": text}
+
+    bot.edit_message_text = edit_message_text
+    results = asyncio.run(bot.edit_bulk_message(
+        "chat-1", {"m1": "one", "bad": "two", "m2": "three"}, concurrency=2
+    ))
+    assert results[0] == {"message_id": "m1", "text": "one"}
+    assert isinstance(results[1], RuntimeError)
+    assert results[2] == {"message_id": "m2", "text": "three"}
+    assert calls == [
+        ("chat-1", "m1", "one"), ("chat-1", "bad", "two"),
+        ("chat-1", "m2", "three"),
+    ]
+
+
+def test_edit_bulk_message_rejects_invalid_mapping_entries():
+    bot = Webot("test-token")
+    with pytest.raises(ValueError):
+        asyncio.run(bot.edit_bulk_message("chat-1", {"": "text"}))
+    with pytest.raises(TypeError):
+        asyncio.run(bot.edit_bulk_message("chat-1", {"m1": 123}))
