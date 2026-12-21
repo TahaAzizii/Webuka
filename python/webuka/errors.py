@@ -216,7 +216,12 @@ def translate_native_error(exc: RuntimeError) -> WebukaError:
     if "HTTP error:" in message:
         match = re.search(r"HTTP error:\s*(\d{3})", message)
         status_code = int(match.group(1)) if match else None
+        retry_after_match = re.search(
+            r"Retry-After-Seconds:\\s*(\\d+(?:\\.\\d+)?)", message
+        )
         metadata = {"status_code": status_code}
+        if retry_after_match:
+            metadata["retry_after"] = float(retry_after_match.group(1))
         is_upload = "upload" in lowered
         is_download = "download" in lowered
         if is_upload or is_download:
