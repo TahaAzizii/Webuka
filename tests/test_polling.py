@@ -3,6 +3,111 @@ import asyncio
 from webuka import Webot
 
 
+def test_polling_deduplicates_stable_update_ids_across_sqlite_restart(tmp_path):
+    database = str(tmp_path / "polling-dedup.sqlite3")
+    calls = []
+
+    async def run():
+        first = Webot(
+            "test-token", state_db=database, persist_offset=True,
+            offset_key="dedup-restart",
+        )
+
+        async def record_first(update):
+            calls.append(("first", update["update_id"]))
+
+        first._dispatch_update = record_first
+        update = {"type": "NewMessage", "update_id": "provider-100"}
+        await first._dispatch_polling_update(update)
+
+        restarted = Webot(
+            "test-token", state_db=database, persist_offset=True,
+            offset_key="dedup-restart",
+        )
+
+        async def record_restarted(update):
+            calls.append(("restarted", update["update_id"]))
+
+        restarted._dispatch_update = record_restarted
+        await restarted._dispatch_polling_update(update)
+
+    asyncio.run(run())
+    assert calls == [("first", "provider-100")]
+
+
+def test_polling_does_not_deduplicate_without_stable_update_id():
+    bot = Webot("test-token")
+    calls = []
+
+    async def record(update):
+        calls.append(update)
+
+    bot._dispatch_update = record
+
+    async def run():
+        update = {"type": "NewMessage", "chat_id": "chat"}
+        await bot._dispatch_polling_update(update)
+        await bot._dispatch_polling_update(update)
+
+    asyncio.run(run())
+    assert len(calls) == 2
+
+
+def test_polling_failed_dispatch_is_not_marked_as_processed(tmp_path):
+    database = str(tmp_path / "polling-dedup-retry.sqlite3")
+    bot = Webot(
+        "test-token", state_db=database, persist_offset=True,
+        offset_key="dedup-retry",
+    )
+    calls = []
+
+    async def flaky_dispatch(update):
+        calls.append(update["update_id"])
+        if len(calls) == 1:
+            raise RuntimeError("temporary handler failure")
+
+    bot._dispatch_update = flaky_dispatch
+
+    async def run():
+        update = {"type": "NewMessage", "update_id": "provider-101"}
+        try:
+            await bot._dispatch_polling_update(update)
+        except RuntimeError as exc:
+            assert "temporary handler failure" in str(exc)
+        else:
+            raise AssertionError("handler failure must propagate")
+        await bot._dispatch_polling_update(update)
+
+    asyncio.run(run())
+    assert calls == ["provider-101", "provider-101"]
+
+
+def test_concurrent_duplicate_polling_updates_dispatch_once():
+    bot = Webot("test-token")
+    calls = []
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    async def record(update):
+        calls.append(update["update_id"])
+        entered.set()
+        await release.wait()
+
+    bot._dispatch_update = record
+
+    async def run():
+        update = {"type": "NewMessage", "update_id": "provider-concurrent"}
+        first = asyncio.create_task(bot._dispatch_polling_update(update))
+        await entered.wait()
+        second = asyncio.create_task(bot._dispatch_polling_update(update))
+        await asyncio.sleep(0)
+        release.set()
+        await asyncio.gather(first, second)
+
+    asyncio.run(run())
+    assert calls == ["provider-concurrent"]
+
+
 def test_start_polls_updates_and_stops_cleanly():
     bot = Webot("test-token")
     calls = []
