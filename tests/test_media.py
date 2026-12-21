@@ -716,6 +716,51 @@ def test_native_download_never_overwrites_destination_created_mid_transfer(tmp_p
         server.server_close()
 
 
+def test_native_download_enforces_limit_without_content_length(tmp_path):
+    class ChunkedHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            for chunk in (b"1234", b"5678", b"90ab"):
+                try:
+                    self.wfile.write(f"{len(chunk):X}\r\n".encode("ascii"))
+                    self.wfile.write(chunk + b"\r\n")
+                    self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError):
+                    return
+            self.wfile.write(b"0\r\n\r\n")
+            self.wfile.flush()
+
+        def log_message(self, format, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), ChunkedHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address
+    bot = Webot("test-token", base_url=f"http://{host}:{port}/v3")
+    destination = tmp_path / "chunked-over-limit.bin"
+
+    try:
+        async def download():
+            with pytest.raises(RuntimeError, match="configured limit"):
+                await bot._client.download_file(
+                    f"http://{host}:{port}/download",
+                    str(destination),
+                    8,
+                    None,
+                )
+
+        asyncio.run(download())
+        assert not destination.exists()
+        assert not list(tmp_path.glob(".chunked-over-limit.bin.webuka-*.part"))
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+
+
 def test_native_download_rejects_truncated_content_length_response(tmp_path):
     class TruncatedHandler(BaseHTTPRequestHandler):
         def do_GET(self):
