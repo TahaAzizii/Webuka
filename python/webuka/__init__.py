@@ -63,6 +63,7 @@ from .errors import (
     ServerError,
     TransportError,
     TransferError,
+    TransferHTTPError,
     TransferLimitError,
     TransferTimeoutError,
     WebukaError,
@@ -2850,6 +2851,6 @@ Robot = Webot
 
 __all__ = [
     "APIError", "AuthenticationError", "CallbackError", "Bot", "Robot", "SyncInlineMessage", "SyncScheduledTask", "ChatKeypadBuilder", "create_simple_keyboard", "CapacityError", "ClientHTTPError", "HTTPError", "LocalFileError", "NetworkConnectionError", "NetworkDNSError", "NetworkTLSError", "NetworkTimeoutError", "PermissionDeniedError", "RateLimitError", "RequestTimeoutError", "ServerError", "NativeClient",
-    "ProtocolError", "ResponseLimitError", "TransportError", "TransferError", "TransferLimitError", "TransferTimeoutError",
+    "ProtocolError", "ResponseLimitError", "TransportError", "TransferError", "TransferHTTPError", "TransferLimitError", "TransferTimeoutError",
     "HTML", "Markdown", "GlyphWeaver", "parse_text_metadata", "InlineBuilder", "InlineMessage", "JoinResult", "Message", "AuxDataInfo", "ContactInfo", "FileInfo", "ForwardedFromInfo", "LiveLocationInfo", "LocationInfo", "PollInfo", "PollStatusInfo", "StickerInfo", "Update", "Webot", "WebukaError", "Router", "MiddlewareManager", "MiddlewarePriority", "MiddlewareExecutionError", "Conversation", "ConversationManager", "WebhookApp", "PluginManager", "MemoryStateStore", "SQLiteStateStore", "StateCapacityError", "__version__", "filters", "version",
 ]
