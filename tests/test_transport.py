@@ -38,6 +38,20 @@ class MockRubikaHandler(BaseHTTPRequestHandler):
             return
 
         body = self.server.response_body
+        if (
+            self.server.truncate_method == self.path.rsplit("/", 1)[-1]
+            and self.server.truncate_remaining > 0
+        ):
+            self.server.truncate_remaining -= 1
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body) + 32))
+            self.end_headers()
+            self.wfile.write(body)
+            self.wfile.flush()
+            self.close_connection = True
+            return
+
         self.send_response(self.server.status_code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -59,6 +73,8 @@ def mock_api():
     server.retry_status = 503
     server.retry_after = "0"
     server.failures_remaining = 0
+    server.truncate_method = None
+    server.truncate_remaining = 0
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
 
@@ -300,3 +316,15 @@ def test_safe_read_method_does_not_retry_permanent_client_error(mock_api):
         asyncio.run(bot.api_call("getChat", chat_id="chat-1"))
 
     assert server.request_counts["/v3/local-token/getChat"] == 1
+
+
+def test_safe_read_method_retries_interrupted_response_body(mock_api):
+    base_url, server = mock_api
+    server.truncate_method = "getChat"
+    server.truncate_remaining = 1
+    bot = Webot("local-token", base_url=base_url)
+
+    result = asyncio.run(bot.api_call("getChat", chat_id="chat-1"))
+
+    assert result == {"status": "OK", "data": {"accepted": True}}
+    assert server.request_counts["/v3/local-token/getChat"] == 2
