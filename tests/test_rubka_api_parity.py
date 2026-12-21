@@ -474,3 +474,72 @@ def test_edit_message_text_explicit_metadata_takes_precedence():
 
     assert calls[0]["text"] == "**hello**"
     assert calls[0]["metadata"] == metadata
+
+
+
+def test_bulk_edit_and_delete_preserve_order_and_individual_exceptions():
+    bot = Webot("test-token")
+
+    async def edit(chat_id, message_id, text):
+        await asyncio.sleep({"first": 0.02, "bad": 0.01, "last": 0}[message_id])
+        if message_id == "bad":
+            raise RuntimeError("edit failed")
+        return f"{message_id}:{text}"
+
+    async def delete(chat_id, message_id):
+        await asyncio.sleep({"first": 0.02, "bad": 0.01, "last": 0}[message_id])
+        if message_id == "bad":
+            raise ValueError("delete failed")
+        return f"deleted:{message_id}"
+
+    bot.edit_message_text = edit
+    bot.delete_message = delete
+
+    edited = asyncio.run(bot.edit_bulk_message(
+        "chat-1", {"first": "A", "bad": "B", "last": "C"}, concurrency=3
+    ))
+    deleted = asyncio.run(bot.delete_bulk_message(
+        "chat-1", ["first", "bad", "last"], concurrency=3
+    ))
+
+    assert edited[0] == "first:A"
+    assert isinstance(edited[1], RuntimeError)
+    assert str(edited[1]) == "edit failed"
+    assert edited[2] == "last:C"
+
+    assert deleted[0] == "deleted:first"
+    assert isinstance(deleted[1], ValueError)
+    assert str(deleted[1]) == "delete failed"
+    assert deleted[2] == "deleted:last"
+
+
+def test_bulk_operations_respect_configured_concurrency_bound():
+    bot = Webot("test-token")
+    bot.max_concurrent_handlers = 2
+    bot.max_concurrent_requests = 2
+    active = 0
+    peak = 0
+
+    async def delete(chat_id, message_id):
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        await asyncio.sleep(0.005)
+        active -= 1
+        return message_id
+
+    bot.delete_message = delete
+    result = asyncio.run(bot.delete_bulk_message(
+        "chat-1", [f"message-{index}" for index in range(8)], concurrency=8
+    ))
+
+    assert len(result) == 8
+    assert peak == 2
+    assert result == [f"message-{index}" for index in range(8)]
+
+
+def test_bulk_operations_reject_invalid_concurrency():
+    bot = Webot("test-token")
+
+    with pytest.raises(ValueError, match="concurrency"):
+        asyncio.run(bot.delete_bulk_message("chat-1", ["message-1"], concurrency=0))
