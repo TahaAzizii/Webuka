@@ -256,6 +256,35 @@ def test_cancelled_api_response_stream_releases_capacity_and_stops_reading():
         thread.join(timeout=2)
         server.server_close()
 
+
+def test_cancelled_rate_limit_wait_does_not_consume_future_slot(mock_api):
+    base_url, server = mock_api
+    bot = Webot(
+        "local-token",
+        base_url=base_url,
+        max_requests_per_second=2,
+        max_concurrent_requests=4,
+    )
+
+    async def run():
+        # First call uses the immediately available slot.
+        await bot.api_call("echo")
+
+        # This call waits for the next rate slot and is cancelled.
+        cancelled = asyncio.create_task(bot.api_call("echo"))
+        await asyncio.sleep(0.08)
+        cancelled.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await cancelled
+
+        # A cancelled waiter must not reserve an additional future interval.
+        started = time.monotonic()
+        await bot.api_call("echo")
+        elapsed = time.monotonic() - started
+        assert elapsed < 0.75, f"cancelled rate slot caused an extra delay: {elapsed:.3f}s"
+
+    asyncio.run(run())
+
 def test_request_capacity_rejects_overload_without_queueing(mock_api):
     base_url, server = mock_api
     bot = Webot("local-token", base_url=base_url, max_concurrent_requests=1)
