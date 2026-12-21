@@ -1,3 +1,4 @@
+import pytest
 import asyncio
 import json
 import threading
