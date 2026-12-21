@@ -242,18 +242,15 @@ fn build_http_client(
 
 async fn wait_for_rate_slot(rate_gate: &Arc<Mutex<Instant>>, interval: Option<Duration>) {
     if let Some(interval) = interval {
-        let scheduled_at = {
-            let mut next_allowed = rate_gate.lock().await;
-            let now = Instant::now();
-            let scheduled = if *next_allowed > now {
-                *next_allowed
-            } else {
-                now
-            };
-            *next_allowed = scheduled + interval;
-            scheduled
-        };
-        tokio::time::sleep_until(scheduled_at).await;
+        // Keep the reservation lock while waiting. If this future is cancelled,
+        // the mutex guard is dropped without advancing the next allowed slot.
+        // This prevents cancelled requests from leaving artificial rate-limit gaps.
+        let mut next_allowed = rate_gate.lock().await;
+        let now = Instant::now();
+        if *next_allowed > now {
+            tokio::time::sleep_until(*next_allowed).await;
+        }
+        *next_allowed = Instant::now() + interval;
     }
 }
 
