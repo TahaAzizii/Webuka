@@ -16,6 +16,11 @@ use tokio::sync::{Mutex, Semaphore};
 use tokio::time::Instant;
 use tokio_util::io::ReaderStream;
 
+fn checked_download_size(current: usize, chunk_len: usize, limit: usize) -> Option<usize> {
+    let next = current.checked_add(chunk_len)?;
+    (next <= limit).then_some(next)
+}
+
 async fn write_download_chunk<W>(writer: &mut W, chunk: &[u8]) -> std::io::Result<()>
 where
     W: tokio::io::AsyncWrite + Unpin,
@@ -1009,12 +1014,11 @@ impl NativeClient {
                             err.without_url()
                         ))
                     })?;
-                    written = written.saturating_add(chunk.len());
-                    if written > limit {
-                        return Err(PyRuntimeError::new_err(format!(
+                    written = checked_download_size(written, chunk.len(), limit).ok_or_else(|| {
+                        PyRuntimeError::new_err(format!(
                             "Download exceeds configured limit of {limit} bytes"
-                        )));
-                    }
+                        ))
+                    })?;
                     write_download_chunk(&mut file, &chunk).await.map_err(|err| {
                         PyRuntimeError::new_err(format!("Could not write download file: {err}"))
                     })?;
@@ -2746,6 +2750,14 @@ mod redirect_policy_tests {
         ) -> std::task::Poll<std::io::Result<()>> {
             std::task::Poll::Ready(Ok(()))
         }
+    }
+
+    #[test]
+    fn download_size_check_accepts_exact_limit_and_rejects_overflow() {
+        assert_eq!(checked_download_size(0, 0, 0), Some(0));
+        assert_eq!(checked_download_size(7, 3, 10), Some(10));
+        assert_eq!(checked_download_size(7, 4, 10), None);
+        assert_eq!(checked_download_size(usize::MAX, 1, usize::MAX), None);
     }
 
     #[test]
