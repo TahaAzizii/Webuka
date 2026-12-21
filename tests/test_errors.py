@@ -4,7 +4,7 @@ from webuka.errors import (
     APIError, AuthenticationError, CallbackError, CapacityError, ClientHTTPError,
     HTTPError, LocalFileError, NetworkConnectionError, NetworkTimeoutError, PermissionDeniedError,
     ProtocolError, RateLimitError, RequestTimeoutError, ServerError,
-    TransferError, TransferLimitError, TransferTimeoutError, TransportError, translate_native_error,
+    TransferError, TransferHTTPError, TransferLimitError, TransferTimeoutError, TransportError, translate_native_error,
 )
 
 
@@ -144,4 +144,26 @@ def test_transfer_deadlines_local_io_and_callback_failures_are_distinct(
     assert error.retryable is retryable
     assert error.to_dict()["type"] == expected.__name__
     assert error.to_dict()["code"] == expected.code
+    assert error.hint
+
+
+@pytest.mark.parametrize(
+    ("message", "expected_retryable"),
+    [
+        ("Upload server HTTP error: 429 Too Many Requests", False),
+        ("Upload server HTTP error: 503 Service Unavailable", False),
+        ("Download server HTTP error: 429 Too Many Requests", True),
+        ("Download server HTTP error: 503 Service Unavailable", True),
+        ("Download server HTTP error: 404 Not Found", False),
+        ("Upload server HTTP error: 413 Content Too Large", False),
+    ],
+)
+def test_transfer_http_errors_never_mark_uploads_for_automatic_retry(
+    message, expected_retryable
+):
+    error = translate_native_error(RuntimeError(message))
+    assert isinstance(error, TransferHTTPError)
+    assert error.retryable is expected_retryable
+    assert error.status_code == int(message.split("HTTP error: ")[1][:3])
+    assert error.to_dict()["status_code"] == error.status_code
     assert error.hint
