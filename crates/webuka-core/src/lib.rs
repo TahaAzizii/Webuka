@@ -37,12 +37,28 @@ where
     sync.await
 }
 
-async fn publish_download_file(temporary: &Path, destination: &Path) -> std::io::Result<()> {
-    tokio::fs::hard_link(temporary, destination).await?;
-    // The destination is now a complete hard link. Removing the temporary name
-    // is best-effort; the RAII guard retries cleanup when the transfer returns.
-    let _ = tokio::fs::remove_file(temporary).await;
+fn publish_download_file_sync(temporary: &Path, destination: &Path) -> std::io::Result<()> {
+    std::fs::hard_link(temporary, destination)?;
+    // The destination is now a complete hard link. Temporary-name removal is
+    // best-effort; the owned guard performs a final cleanup on this worker.
+    let _ = std::fs::remove_file(temporary);
     Ok(())
+}
+
+async fn publish_download_file(
+    temporary: PathBuf,
+    destination: PathBuf,
+    guard: TemporaryDownloadFile,
+) -> std::io::Result<()> {
+    tokio::task::spawn_blocking(move || {
+        let result = publish_download_file_sync(&temporary, &destination);
+        // Keep ownership with the blocking operation. If the caller cancels its
+        // JoinHandle, this task still completes and then cleans its own temp file.
+        drop(guard);
+        result
+    })
+    .await
+    .map_err(|error| std::io::Error::other(format!("download publication task failed: {error}")))?
 }
 
 struct TemporaryDownloadFile {
@@ -999,7 +1015,11 @@ impl NativeClient {
                 // Hard-link creation is atomic and fails if another process created
                 // the destination while the transfer was in progress. Unlike rename,
                 // it never silently replaces an existing file on Unix or Windows.
-                publish_download_file(&temporary, &destination)
+                publish_download_file(
+                    temporary.clone(),
+                    destination.clone(),
+                    temporary_guard,
+                )
                     .await
                     .map_err(|err| {
                         PyRuntimeError::new_err(format!(
