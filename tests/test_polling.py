@@ -1963,3 +1963,80 @@ def test_cancellation_during_lease_acquisition_releases_acquired_lease(
         assert replacement == 2
 
     asyncio.run(run())
+
+
+
+def test_async_close_waits_for_polling_shutdown_and_allows_restart():
+    async def run():
+        bot = Webot("test-token")
+        poll_entered = asyncio.Event()
+        shutdown_entered = asyncio.Event()
+        allow_shutdown = asyncio.Event()
+
+        async def blocked_poll(*, offset_id=None, limit=None):
+            poll_entered.set()
+            await asyncio.Future()
+
+        bot.get_updates = blocked_poll
+
+        @bot.on_shutdown()
+        async def delayed_shutdown():
+            shutdown_entered.set()
+            await allow_shutdown.wait()
+
+        first_run = asyncio.create_task(bot.start(poll_interval=0.01))
+        await asyncio.wait_for(bot.wait_until_ready(), timeout=2)
+        await asyncio.wait_for(poll_entered.wait(), timeout=2)
+
+        closing = asyncio.create_task(bot.close())
+        await asyncio.wait_for(shutdown_entered.wait(), timeout=2)
+        assert not closing.done()
+        assert bot.is_running is False
+
+        allow_shutdown.set()
+        await asyncio.wait_for(closing, timeout=2)
+        await asyncio.wait_for(first_run, timeout=2)
+        assert bot._polling_task is None
+        assert bot._stop_event is None
+
+        # A completed close releases the lifecycle so the same Webot can run again.
+        bot._shutdown_handlers.clear()
+        second_entered = asyncio.Event()
+
+        async def second_poll(*, offset_id=None, limit=None):
+            second_entered.set()
+            await asyncio.Future()
+
+        bot.get_updates = second_poll
+        second_run = asyncio.create_task(bot.start(poll_interval=0.01))
+        await asyncio.wait_for(bot.wait_until_ready(), timeout=2)
+        await asyncio.wait_for(second_entered.wait(), timeout=2)
+        await bot.close()
+        await asyncio.wait_for(second_run, timeout=2)
+        assert bot._polling_task is None
+        assert not bot.is_running
+
+    asyncio.run(run())
+
+
+def test_async_close_inside_startup_handler_does_not_self_await():
+    async def run():
+        bot = Webot("test-token")
+        poll_called = False
+
+        @bot.on_startup()
+        async def close_from_startup():
+            await bot.close()
+
+        async def unexpected_poll(**kwargs):
+            nonlocal poll_called
+            poll_called = True
+            raise AssertionError("polling must not begin after close from startup")
+
+        bot.get_updates = unexpected_poll
+        await asyncio.wait_for(bot.start(), timeout=2)
+        assert not poll_called
+        assert not bot.is_running
+        assert bot._polling_task is None
+
+    asyncio.run(run())
