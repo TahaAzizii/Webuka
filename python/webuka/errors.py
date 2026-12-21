@@ -171,6 +171,26 @@ class TransferLimitError(TransferError):
     color = "\033[33m"
 
 
+class TransferHTTPError(HTTPError):
+    """An upload or download endpoint returned a non-success HTTP status."""
+    code = "TRANSFER_HTTP_ERROR"
+
+
+class TransferTimeoutError(TransferError):
+    """A file transfer exceeded its total or idle deadline."""
+    code = "TRANSFER_TIMEOUT"
+
+
+class LocalFileError(TransferError):
+    """A local file operation failed during a transfer."""
+    code = "LOCAL_FILE_ERROR"
+
+
+class CallbackError(WebukaError):
+    """A user-supplied progress callback failed."""
+    code = "CALLBACK_ERROR"
+
+
 class ProtocolError(WebukaError):
     """The remote service returned data Webuka could not decode."""
     code = "PROTOCOL_ERROR"
