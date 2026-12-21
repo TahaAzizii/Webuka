@@ -868,10 +868,16 @@ class Webot:
         )
 
     async def edit_message_text(
-        self, chat_id: str, message_id: str, text: str, **params: Any
+        self,
+        chat_id: str,
+        message_id: str,
+        text: str,
+        parse_mode: str | None = None,
+        meta_data: dict[str, Any] | None = None,
+        **params: Any,
     ) -> dict[str, Any]:
-        parse_mode = params.pop("parse_mode", self.parse_mode)
-        meta_data = params.pop("meta_data", None)
+        """Edit message text with Rubka-compatible positional formatting options."""
+        parse_mode = parse_mode or self.parse_mode
         text, metadata = await self._format_message_text(
             text, parse_mode=parse_mode, meta_data=meta_data
         )

@@ -401,3 +401,76 @@ def test_send_file_shortcut_uses_path_before_file_id():
     assert captured["path"] == "file.bin"
     assert captured["file_id"] is None
     assert captured["text"] == "caption"
+
+
+def test_edit_message_text_accepts_rubka_positional_formatting_arguments():
+    bot = Webot("test-token")
+    calls = []
+
+    async def api_call(method, **params):
+        calls.append((method, params))
+        return {"status": "OK"}
+
+    bot.api_call = api_call
+    result = asyncio.run(
+        bot.edit_message_text(
+            "chat-1", "message-1", "**hello**", "Markdown", None,
+            extra_field="preserved",
+        )
+    )
+
+    assert result == {"status": "OK"}
+    assert calls == [("editMessageText", {
+        "chat_id": "chat-1",
+        "message_id": "message-1",
+        "text": "hello",
+        "metadata": {
+            "meta_data_parts": [
+                {"type": "Bold", "from_index": 0, "length": 5}
+            ]
+        },
+        "extra_field": "preserved",
+    })]
+
+
+def test_edit_message_text_empty_metadata_falls_back_to_parser():
+    bot = Webot("test-token")
+    calls = []
+
+    async def api_call(method, **params):
+        calls.append(params)
+        return {"status": "OK"}
+
+    bot.api_call = api_call
+    asyncio.run(
+        bot.edit_message_text(
+            "chat-1", "message-1", "**hello**", "Markdown", {}
+        )
+    )
+
+    assert calls[0]["text"] == "hello"
+    assert calls[0]["metadata"]["meta_data_parts"][0]["type"] == "Bold"
+
+
+def test_edit_message_text_explicit_metadata_takes_precedence():
+    bot = Webot("test-token")
+    calls = []
+
+    async def api_call(method, **params):
+        calls.append(params)
+        return {"status": "OK"}
+
+    bot.api_call = api_call
+    metadata = {
+        "meta_data_parts": [
+            {"type": "Italic", "from_index": 0, "length": 5}
+        ]
+    }
+    asyncio.run(
+        bot.edit_message_text(
+            "chat-1", "message-1", "**hello**", "Markdown", metadata
+        )
+    )
+
+    assert calls[0]["text"] == "**hello**"
+    assert calls[0]["metadata"] == metadata
