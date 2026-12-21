@@ -295,11 +295,21 @@ def translate_native_error(exc: RuntimeError) -> WebukaError:
             hint="Check the progress callback; it must complete successfully and must not block the event loop.",
         )
 
-    is_transfer = "upload" in lowered or "download" in lowered
+    is_upload = "upload" in lowered
+    is_download = "download" in lowered
+    is_transfer = is_upload or is_download
     if is_transfer and ("timeout" in lowered or "timed out" in lowered):
+        # A timed-out upload may already have reached the server; never label it
+        # safe to repeat automatically. Read-only downloads can be retried.
         return TransferTimeoutError(
-            message, retryable=True,
-            hint="The transfer exceeded its deadline. Check network stability or use a larger transfer timeout when supported.",
+            message, retryable=is_download and not is_upload,
+            hint=(
+                "The download exceeded its deadline and may be retried with bounded backoff."
+                if is_download and not is_upload
+                else "The upload outcome may be unknown; verify the remote result before attempting it again."
+                if is_upload
+                else "The transfer exceeded its deadline. Check network stability and timeout settings."
+            ),
         )
 
     if any(term in lowered for term in (
