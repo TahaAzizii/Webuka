@@ -30,7 +30,7 @@ bot = Webot(
 
 The native transport rejects new calls immediately when all request slots are occupied. This avoids silently accumulating an unbounded queue of pending request futures.
 
-Polling automatically retries only safe, read-only `getUpdates` requests after transient transport failures and HTTP 408, 425, 429 or 5xx responses. Rust owns retry classification, capped exponential-backoff state, and the decision to wait between empty polling batches; Python only performs interruptible async waits so shutdown remains responsive. Retry delay starts at 0.5 seconds and doubles up to 30 seconds by default. You can tune it:
+Polling automatically retries safe, read-only `getUpdates` requests after transient transport failures, HTTP 408, 425, 429 or 5xx responses, and API errors explicitly marked retryable. Permanent HTTP/API errors fail fast. Rust owns retry classification, capped exponential-backoff state, and the decision to wait between empty polling batches; Python only performs interruptible async waits so shutdown remains responsive. Retry delay starts at 0.5 seconds and doubles up to 30 seconds by default. You can tune it:
 
 ```python
 await bot.start(
@@ -41,6 +41,30 @@ await bot.start(
 ```
 
 Permanent HTTP errors and Rubika API rejections are surfaced immediately. Webuka does not blindly retry message sends or other side-effecting operations.
+
+## Default behavior (no extra configuration required)
+
+A normal bot should work with only its token. Webuka chooses bounded defaults for common workloads; advanced constructor options are overrides, not setup requirements.
+
+| Behavior | Default |
+|---|---:|
+| Request timeout | 30 seconds |
+| Concurrent API requests | 16 |
+| Concurrent file transfers | 4 |
+| Maximum API response body | 4 MiB |
+| Maximum upload size | 50 MiB |
+| Concurrent handlers | 32 |
+| Background tasks | 1,000 |
+| Per-chat message sessions | 10,000, with 24-hour inactivity TTL |
+| Message parse mode | Markdown |
+| API retries | Up to 3 additional attempts for an explicit safe-read allowlist |
+| API retry delay | 0.5-second initial delay, exponential backoff capped at 8 seconds |
+| Server `Retry-After` | Honors delta-seconds and HTTP-date, but never retries earlier than requested; values beyond the configured wait budget are surfaced instead |
+| Client-side request rate cap | Disabled; bounded concurrency remains enabled |
+
+Updates are normalized automatically: handlers receive the message/event context and its available identifiers without manually extracting `chat_id`, `sender_id` or `message_id`. Nested event payload fields take precedence, with outer Update fields filling missing context. The polling cursor is committed only after the full batch is dispatched. With durable offset storage, processing is at-least-once rather than exactly-once: a crash between handler completion and cursor commit can redeliver an update, so handlers that trigger external side effects should be idempotent. When the provider supplies a stable `update_id`, Webuka also suppresses successful duplicate polling deliveries for 24 hours using a bounded in-process cache; with SQLite state storage, those markers survive restarts. Updates without a stable ID are never deduplicated by payload hash, because identical-looking events may be legitimate. For multiple processes, enable the SQLite polling lease so only one poller owns a cursor. SQLite dedup-marker read/write failures stop the batch and prevent cursor advancement rather than silently accepting an unrecorded delivery. A handler's external side effect may already have happened before a marker-write failure, so handlers should be idempotent.
+
+The defaults are intentionally not a literal copy of Rubka's constructor values. They are selected for Webuka's bounded Rust runtime and can be overridden when a deployment has different latency, traffic or memory requirements. Side-effecting operations such as sending messages are not retried automatically.
 
 ## Current Python API
 

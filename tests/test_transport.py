@@ -1,5 +1,6 @@
 import asyncio
 import json
+from email.utils import formatdate
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -14,6 +15,19 @@ class MockRubikaHandler(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length", "0"))
         payload = self.rfile.read(length)
         self.server.last_request = (self.path, json.loads(payload or b"{}"))
+        self.server.request_counts[self.path] = self.server.request_counts.get(self.path, 0) + 1
+
+        if (
+            self.server.retry_method == self.path.rsplit("/", 1)[-1]
+            and self.server.failures_remaining > 0
+        ):
+            self.server.failures_remaining -= 1
+            self.send_response(self.server.retry_status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Retry-After", self.server.retry_after)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
 
         if self.path.endswith("/slow"):
             time.sleep(0.25)
@@ -25,6 +39,20 @@ class MockRubikaHandler(BaseHTTPRequestHandler):
             return
 
         body = self.server.response_body
+        if (
+            self.server.truncate_method == self.path.rsplit("/", 1)[-1]
+            and self.server.truncate_remaining > 0
+        ):
+            self.server.truncate_remaining -= 1
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body) + 32))
+            self.end_headers()
+            self.wfile.write(body)
+            self.wfile.flush()
+            self.close_connection = True
+            return
+
         self.send_response(self.server.status_code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -41,6 +69,13 @@ def mock_api():
     server.response_body = b'{"status":"OK","data":{"accepted":true}}'
     server.status_code = 200
     server.last_request = None
+    server.request_counts = {}
+    server.retry_method = None
+    server.retry_status = 503
+    server.retry_after = "0"
+    server.failures_remaining = 0
+    server.truncate_method = None
+    server.truncate_remaining = 0
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
 
@@ -213,3 +248,170 @@ def test_api_client_does_not_forward_payload_to_cross_origin_redirect():
         capture_server.shutdown()
         capture_thread.join(timeout=2)
         capture_server.server_close()
+
+
+def test_safe_read_method_retries_transient_server_error(mock_api):
+    base_url, server = mock_api
+    server.retry_method = "getChat"
+    server.retry_status = 503
+    server.failures_remaining = 1
+    bot = Webot("local-token", base_url=base_url)
+
+    result = asyncio.run(bot.api_call("getChat", chat_id="chat-1"))
+
+    assert result == {"status": "OK", "data": {"accepted": True}}
+    assert server.request_counts["/v3/local-token/getChat"] == 2
+
+
+def test_safe_read_method_honors_retry_after_seconds(mock_api):
+    base_url, server = mock_api
+    server.retry_method = "getMe"
+    server.retry_status = 429
+    server.retry_after = "1"
+    server.failures_remaining = 1
+    bot = Webot("local-token", base_url=base_url)
+
+    started = time.monotonic()
+    result = asyncio.run(bot.api_call("getMe"))
+    elapsed = time.monotonic() - started
+
+    assert result["status"] == "OK"
+    assert elapsed >= 0.95
+    assert server.request_counts["/v3/local-token/getMe"] == 2
+
+
+def test_side_effecting_method_is_not_retried_on_server_error(mock_api):
+    base_url, server = mock_api
+    server.retry_method = "sendMessage"
+    server.retry_status = 503
+    server.failures_remaining = 5
+    bot = Webot("local-token", base_url=base_url)
+
+    with pytest.raises(RuntimeError, match=r"HTTP error: 503"):
+        asyncio.run(bot.api_call("sendMessage", chat_id="chat-1", text="hello"))
+
+    assert server.request_counts["/v3/local-token/sendMessage"] == 1
+
+
+def test_safe_read_method_stops_after_three_retries(mock_api):
+    base_url, server = mock_api
+    server.retry_method = "getChat"
+    server.retry_status = 503
+    server.failures_remaining = 10
+    bot = Webot("local-token", base_url=base_url)
+
+    with pytest.raises(RuntimeError, match=r"HTTP error: 503"):
+        asyncio.run(bot.api_call("getChat", chat_id="chat-1"))
+
+    assert server.request_counts["/v3/local-token/getChat"] == 4
+
+
+def test_safe_read_method_does_not_retry_permanent_client_error(mock_api):
+    base_url, server = mock_api
+    server.retry_method = "getChat"
+    server.retry_status = 400
+    server.failures_remaining = 10
+    bot = Webot("local-token", base_url=base_url)
+
+    with pytest.raises(RuntimeError, match=r"HTTP error: 400"):
+        asyncio.run(bot.api_call("getChat", chat_id="chat-1"))
+
+    assert server.request_counts["/v3/local-token/getChat"] == 1
+
+
+def test_safe_read_method_retries_interrupted_response_body(mock_api):
+    base_url, server = mock_api
+    server.truncate_method = "getChat"
+    server.truncate_remaining = 1
+    bot = Webot("local-token", base_url=base_url)
+
+    result = asyncio.run(bot.api_call("getChat", chat_id="chat-1"))
+
+    assert result == {"status": "OK", "data": {"accepted": True}}
+    assert server.request_counts["/v3/local-token/getChat"] == 2
+
+
+def test_safe_read_method_honors_http_date_retry_after(mock_api):
+    base_url, server = mock_api
+    server.retry_method = "getMe"
+    server.retry_status = 429
+    server.retry_after = formatdate(time.time() + 2, usegmt=True)
+    server.failures_remaining = 1
+    bot = Webot("local-token", base_url=base_url)
+
+    started = time.monotonic()
+    result = asyncio.run(bot.api_call("getMe"))
+    elapsed = time.monotonic() - started
+
+    assert result["status"] == "OK"
+    assert elapsed >= 1.0
+    assert server.request_counts["/v3/local-token/getMe"] == 2
+
+
+def test_retry_after_above_configured_limit_is_not_retried_early(mock_api):
+    base_url, server = mock_api
+    server.retry_method = "getMe"
+    server.retry_status = 429
+    server.retry_after = "60"
+    server.failures_remaining = 5
+    bot = Webot(
+        "local-token",
+        base_url=base_url,
+        api_max_retries=3,
+        api_retry_max_after=0.1,
+    )
+
+    started = time.monotonic()
+    with pytest.raises(RuntimeError, match=r"HTTP error: 429"):
+        asyncio.run(bot.api_call("getMe"))
+    elapsed = time.monotonic() - started
+
+    assert server.request_counts["/v3/local-token/getMe"] == 1
+    assert elapsed < 0.5
+
+
+def test_api_retry_configuration_limits_attempts(mock_api):
+    base_url, server = mock_api
+    server.retry_method = "getChat"
+    server.retry_status = 503
+    server.failures_remaining = 5
+    bot = Webot(
+        "local-token",
+        base_url=base_url,
+        api_max_retries=1,
+        api_retry_initial_delay=0.05,
+        api_retry_max_delay=0.05,
+    )
+
+    with pytest.raises(RuntimeError, match=r"HTTP error: 503"):
+        asyncio.run(bot.api_call("getChat", chat_id="chat-1"))
+
+    assert server.request_counts["/v3/local-token/getChat"] == 2
+
+
+def test_api_retry_can_be_disabled(mock_api):
+    base_url, server = mock_api
+    server.retry_method = "getChat"
+    server.retry_status = 503
+    server.failures_remaining = 5
+    bot = Webot("local-token", base_url=base_url, api_max_retries=0)
+
+    with pytest.raises(RuntimeError, match=r"HTTP error: 503"):
+        asyncio.run(bot.api_call("getChat", chat_id="chat-1"))
+
+    assert server.request_counts["/v3/local-token/getChat"] == 1
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"api_max_retries": -1},
+        {"api_max_retries": 11},
+        {"api_retry_initial_delay": 0},
+        {"api_retry_max_delay": 0.1, "api_retry_initial_delay": 0.5},
+        {"api_retry_max_after": 301},
+    ],
+)
+def test_invalid_api_retry_configuration_is_rejected(kwargs):
+    with pytest.raises((TypeError, ValueError)):
+        Webot("local-token", **kwargs)

@@ -7,6 +7,7 @@ while HTTP, concurrency control and serialization belong to the Rust core.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import inspect
 import json
 import logging
@@ -15,8 +16,9 @@ import mimetypes
 import sys
 import time
 import uuid
-from urllib.parse import urlsplit
+from collections import OrderedDict
 from typing import Any, Iterable
+from urllib.parse import urlsplit
 
 _DEFAULT_PARSE_MODE = object()
 
@@ -105,6 +107,10 @@ class Webot:
         max_response_bytes: int = 4 * 1024 * 1024,
         max_upload_bytes: int = 50 * 1024 * 1024,
         max_concurrent_transfers: int = 4,
+        api_max_retries: int = 3,
+        api_retry_initial_delay: float = 0.5,
+        api_retry_max_delay: float = 8.0,
+        api_retry_max_after: float = 30.0,
         max_concurrent_handlers: int = 32,
         max_background_tasks: int = 1000,
         max_message_sessions: int = 10000,
@@ -137,6 +143,17 @@ class Webot:
             raise ValueError("max_upload_bytes must not exceed 1 GiB")
         if max_concurrent_transfers > 1024:
             raise ValueError("max_concurrent_transfers must not exceed 1024")
+        if isinstance(api_max_retries, bool) or not isinstance(api_max_retries, int) or not 0 <= api_max_retries <= 10:
+            raise ValueError("api_max_retries must be an integer between 0 and 10")
+        api_retry_initial_delay = _finite_number(api_retry_initial_delay, "api_retry_initial_delay")
+        api_retry_max_delay = _finite_number(api_retry_max_delay, "api_retry_max_delay")
+        api_retry_max_after = _finite_number(api_retry_max_after, "api_retry_max_after")
+        if not 0 < api_retry_initial_delay <= 60:
+            raise ValueError("api_retry_initial_delay must be between 0 and 60 seconds")
+        if not api_retry_initial_delay <= api_retry_max_delay <= 300:
+            raise ValueError("api_retry_max_delay must be at least api_retry_initial_delay and at most 300 seconds")
+        if not 0 <= api_retry_max_after <= 300:
+            raise ValueError("api_retry_max_after must be between 0 and 300 seconds")
         max_requests_per_second = _finite_number(
             max_requests_per_second, "max_requests_per_second"
         )
@@ -198,6 +215,14 @@ class Webot:
             if state_store is not None
             else (SQLiteStateStore(state_db) if state_db else MemoryStateStore())
         )
+        # Polling deduplication is keyed only by provider-supplied stable update_id.
+        # The local cache is bounded; SQLite additionally persists successful
+        # dispatch markers so a replay after cursor persistence can be suppressed.
+        self._polling_dedup_ttl = 86_400.0
+        self._polling_seen_updates: OrderedDict[str, float] = OrderedDict()
+        self._polling_inflight_updates: dict[str, asyncio.Event] = {}
+        self._polling_dedup_lock = asyncio.Lock()
+        self._polling_dedup_namespace = "webuka.polling.dedup"
         for required_method in ("get", "set", "delete", "clear", "ttl"):
             if not callable(getattr(self.state, required_method, None)):
                 raise TypeError(f"state_store must implement {required_method}()")
@@ -213,6 +238,9 @@ class Webot:
             raise ValueError("offset_key must be a non-empty string")
         self.persist_offset = persist_offset
         self.offset_key = offset_key.strip()
+        self._polling_dedup_identity = hashlib.sha256(
+            (base_url.rstrip("/") + "\0" + token + "\0" + self.offset_key).encode("utf-8")
+        ).hexdigest()[:24]
         if polling_lease_ttl is not None:
             polling_lease_ttl = _finite_number(
                 polling_lease_ttl, "polling_lease_ttl"
@@ -245,6 +273,10 @@ class Webot:
             max_response_bytes=max_response_bytes,
             max_upload_bytes=max_upload_bytes,
             max_concurrent_transfers=max_concurrent_transfers,
+            api_max_retries=api_max_retries,
+            api_retry_initial_delay=api_retry_initial_delay,
+            api_retry_max_delay=api_retry_max_delay,
+            api_retry_max_after=api_retry_max_after,
         )
 
     def _get_message_session(self, chat_id: str) -> dict[str, Any]:
@@ -2202,6 +2234,73 @@ class Webot:
         for router in tuple(self._routers):
             await router.dispatch(self, update)
 
+    async def _dispatch_polling_update(self, update: dict[str, Any]) -> None:
+        """Dispatch once per stable provider update_id, with bounded local and optional durable dedup."""
+        raw_update_id = update.get("update_id")
+        if raw_update_id is None or isinstance(raw_update_id, bool) or not isinstance(raw_update_id, (str, int)):
+            await self._dispatch_update(update)
+            return
+        update_id = str(raw_update_id)
+        if not update_id:
+            await self._dispatch_update(update)
+            return
+
+        digest = hashlib.sha256(update_id.encode("utf-8")).hexdigest()
+        state_key = f"{self._polling_dedup_identity}:{digest}"
+        while True:
+            now = time.monotonic()
+            async with self._polling_dedup_lock:
+                seen_at = self._polling_seen_updates.get(state_key)
+                if seen_at is not None:
+                    if now - seen_at < self._polling_dedup_ttl:
+                        self._polling_seen_updates.move_to_end(state_key)
+                        return
+                    # LRU order is not chronological after hits; check this
+                    # update's timestamp rather than expiring a prefix.
+                    self._polling_seen_updates.pop(state_key, None)
+                event = self._polling_inflight_updates.get(state_key)
+                if event is None:
+                    event = asyncio.Event()
+                    self._polling_inflight_updates[state_key] = event
+                    leader = True
+                else:
+                    leader = False
+
+            if not leader:
+                # A failed/cancelled leader leaves no success marker. Loop and
+                # compete to retry without recursive calls or stack growth.
+                await event.wait()
+                continue
+
+            try:
+                if isinstance(self.state, SQLiteStateStore):
+                    if await self.state.get(
+                        state_key, namespace=self._polling_dedup_namespace, default=False
+                    ):
+                        async with self._polling_dedup_lock:
+                            self._polling_seen_updates[state_key] = time.monotonic()
+                            self._polling_seen_updates.move_to_end(state_key)
+                            while len(self._polling_seen_updates) > 10_000:
+                                self._polling_seen_updates.popitem(last=False)
+                        return
+
+                await self._dispatch_update(update)
+                if isinstance(self.state, SQLiteStateStore):
+                    await self.state.set(
+                        state_key, True, namespace=self._polling_dedup_namespace,
+                        ttl=self._polling_dedup_ttl,
+                    )
+                async with self._polling_dedup_lock:
+                    self._polling_seen_updates[state_key] = time.monotonic()
+                    self._polling_seen_updates.move_to_end(state_key)
+                    while len(self._polling_seen_updates) > 10_000:
+                        self._polling_seen_updates.popitem(last=False)
+                return
+            finally:
+                async with self._polling_dedup_lock:
+                    self._polling_inflight_updates.pop(state_key, None)
+                    event.set()
+
     async def get_state(self, key: str, *, namespace: str = "default", default: Any = None):
         return await self.state.get(key, namespace=namespace, default=default)
 
@@ -2522,9 +2621,13 @@ class Webot:
                 await asyncio.gather(stop_task, return_exceptions=True)
                 try:
                     response = request_task.result()
-                except (TransportError, HTTPError) as exc:
+                except (TransportError, HTTPError, APIError) as exc:
+                    # getUpdates is read-only. Retry API-level failures only when
+                    # the structured error taxonomy explicitly marks them transient.
+                    if isinstance(exc, APIError) and not exc.retryable:
+                        raise
                     retry_delay = poll_scheduler.on_failure(
-                        isinstance(exc, TransportError),
+                        isinstance(exc, (TransportError, APIError)),
                         exc.status_code if isinstance(exc, HTTPError) else None,
                     )
                     if retry_delay is None:
@@ -2555,7 +2658,7 @@ class Webot:
                 async def dispatch_group(group):
                     for update in group:
                         async with semaphore:
-                            await self._dispatch_update(update)
+                            await self._dispatch_polling_update(update)
 
                 if groups:
                     dispatch_tasks = [

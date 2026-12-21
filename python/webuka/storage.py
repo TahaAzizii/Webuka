@@ -142,6 +142,10 @@ class SQLiteStateStore:
                 "value_json TEXT NOT NULL, expires_at REAL NULL, "
                 "PRIMARY KEY(namespace, state_key))"
             )
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_webuka_state_expiry "
+                "ON webuka_state(namespace, expires_at)"
+            )
             connection.commit()
         finally:
             connection.close()
@@ -176,6 +180,14 @@ class SQLiteStateStore:
             raise ValueError("ttl is too large to represent an expiration time")
         def operation():
             with self._connection() as connection:
+                if namespace == "webuka.polling.dedup":
+                    # Expire old delivery markers as new ones are written; the
+                    # namespace/expiry index keeps this bounded cleanup selective.
+                    connection.execute(
+                        "DELETE FROM webuka_state WHERE namespace=? "
+                        "AND expires_at IS NOT NULL AND expires_at<=?",
+                        (namespace, time.time()),
+                    )
                 connection.execute(
                     "INSERT INTO webuka_state(namespace,state_key,value_json,expires_at) "
                     "VALUES(?,?,?,?) ON CONFLICT(namespace,state_key) DO UPDATE SET "

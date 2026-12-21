@@ -692,3 +692,30 @@ def test_memory_state_store_json_payload_is_normalized_before_native_storage():
         }
 
     asyncio.run(run())
+
+
+def test_sqlite_polling_dedup_writes_prune_expired_markers(tmp_path):
+    store = SQLiteStateStore(str(tmp_path / "dedup-prune.sqlite3"))
+
+    async def run():
+        await store.set(
+            "old-update", True, namespace="webuka.polling.dedup", ttl=0.01
+        )
+        await asyncio.sleep(0.03)
+        await store.set(
+            "new-update", True, namespace="webuka.polling.dedup", ttl=60
+        )
+
+        connection = store._connect()
+        try:
+            rows = connection.execute(
+                "SELECT state_key FROM webuka_state "
+                "WHERE namespace='webuka.polling.dedup' ORDER BY state_key"
+            ).fetchall()
+        finally:
+            connection.close()
+
+        assert rows == [("new-update",)]
+
+    asyncio.run(run())
+

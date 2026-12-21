@@ -3,6 +3,291 @@ import asyncio
 from webuka import Webot
 
 
+def test_polling_deduplicates_stable_update_ids_across_sqlite_restart(tmp_path):
+    database = str(tmp_path / "polling-dedup.sqlite3")
+    calls = []
+
+    async def run():
+        first = Webot(
+            "test-token", state_db=database, persist_offset=True,
+            offset_key="dedup-restart",
+        )
+
+        async def record_first(update):
+            calls.append(("first", update["update_id"]))
+
+        first._dispatch_update = record_first
+        update = {"type": "NewMessage", "update_id": "provider-100"}
+        await first._dispatch_polling_update(update)
+
+        restarted = Webot(
+            "test-token", state_db=database, persist_offset=True,
+            offset_key="dedup-restart",
+        )
+
+        async def record_restarted(update):
+            calls.append(("restarted", update["update_id"]))
+
+        restarted._dispatch_update = record_restarted
+        await restarted._dispatch_polling_update(update)
+
+    asyncio.run(run())
+    assert calls == [("first", "provider-100")]
+
+
+def test_polling_dedup_identity_uses_normalized_offset_key():
+    plain = Webot("test-token", offset_key="polling")
+    padded = Webot("test-token", offset_key=" polling ")
+    assert plain.offset_key == padded.offset_key == "polling"
+    assert plain._polling_dedup_identity == padded._polling_dedup_identity
+
+
+def test_polling_dedup_storage_failure_prevents_offset_commit(tmp_path, monkeypatch):
+    from webuka.storage import SQLiteStateStore
+
+    bot = Webot(
+        "test-token", state_db=str(tmp_path / "dedup-no-cursor.sqlite3"),
+        persist_offset=True, offset_key="dedup-no-cursor",
+    )
+    original_set = SQLiteStateStore.set
+    handled = []
+
+    async def failing_dedup_set(self, key, value, *, namespace="default", ttl=None):
+        if namespace == "webuka.polling.dedup":
+            raise OSError("cannot persist delivery marker")
+        return await original_set(self, key, value, namespace=namespace, ttl=ttl)
+
+    monkeypatch.setattr(SQLiteStateStore, "set", failing_dedup_set)
+
+    async def fake_get_updates(**kwargs):
+        return {
+            "data": {
+                "updates": [{
+                    "update_id": "cursor-blocked",
+                    "type": "NewMessage",
+                    "chat_id": "chat-1",
+                    "new_message": {"message_id": "m1", "sender_id": "u1", "text": "hello"},
+                }],
+                "next_offset_id": "must-not-commit",
+            }
+        }
+
+    async def record(update):
+        handled.append(update["update_id"])
+
+    bot.get_updates = fake_get_updates
+    bot._dispatch_update = record
+
+    async def run():
+        try:
+            await bot.start()
+        except OSError as exc:
+            assert str(exc) == "cannot persist delivery marker"
+        else:
+            raise AssertionError("dedup persistence failure must stop polling")
+
+    asyncio.run(run())
+    assert handled == ["cursor-blocked"]
+    assert bot._offset_id is None
+    stored_offset = asyncio.run(
+        bot.state.get("polling", namespace="webuka.runtime", default=None)
+    )
+    assert stored_offset is None
+
+
+def test_polling_dedup_sqlite_read_failure_does_not_dispatch(tmp_path):
+    from webuka.storage import SQLiteStateStore
+
+    bot = Webot("test-token", state_db=str(tmp_path / "dedup-read-failure.sqlite3"))
+    original_get = SQLiteStateStore.get
+    dispatched = []
+
+    async def failing_get(self, key, *, namespace="default", default=None):
+        if namespace == "webuka.polling.dedup":
+            raise OSError("dedup storage read failed")
+        return await original_get(self, key, namespace=namespace, default=default)
+
+    async def record(update):
+        dispatched.append(update["update_id"])
+
+    SQLiteStateStore.get = failing_get
+    bot._dispatch_update = record
+    try:
+        async def run():
+            try:
+                await bot._dispatch_polling_update({"update_id": "read-failure"})
+            except OSError as exc:
+                assert str(exc) == "dedup storage read failed"
+            else:
+                raise AssertionError("dedup read failure must propagate")
+
+        asyncio.run(run())
+    finally:
+        SQLiteStateStore.get = original_get
+
+    assert dispatched == []
+    assert not bot._polling_seen_updates
+
+
+def test_polling_dedup_sqlite_write_failure_is_retryable_and_uncommitted(tmp_path):
+    from webuka.storage import SQLiteStateStore
+
+    bot = Webot("test-token", state_db=str(tmp_path / "dedup-write-failure.sqlite3"))
+    original_set = SQLiteStateStore.set
+    calls = []
+
+    async def failing_set(self, key, value, *, namespace="default", ttl=None):
+        if namespace == "webuka.polling.dedup":
+            raise OSError("dedup storage write failed")
+        return await original_set(self, key, value, namespace=namespace, ttl=ttl)
+
+    async def record(update):
+        calls.append(update["update_id"])
+
+    SQLiteStateStore.set = failing_set
+    bot._dispatch_update = record
+    try:
+        async def first_attempt():
+            try:
+                await bot._dispatch_polling_update({"update_id": "write-failure"})
+            except OSError as exc:
+                assert str(exc) == "dedup storage write failed"
+            else:
+                raise AssertionError("dedup write failure must propagate")
+
+        asyncio.run(first_attempt())
+    finally:
+        SQLiteStateStore.set = original_set
+
+    assert calls == ["write-failure"]
+    assert not bot._polling_seen_updates
+
+    async def retry():
+        await bot._dispatch_polling_update({"update_id": "write-failure"})
+
+    asyncio.run(retry())
+    assert calls == ["write-failure", "write-failure"]
+
+
+def test_polling_does_not_deduplicate_without_stable_update_id():
+    bot = Webot("test-token")
+    calls = []
+
+    async def record(update):
+        calls.append(update)
+
+    bot._dispatch_update = record
+
+    async def run():
+        update = {"type": "NewMessage", "chat_id": "chat"}
+        await bot._dispatch_polling_update(update)
+        await bot._dispatch_polling_update(update)
+
+    asyncio.run(run())
+    assert len(calls) == 2
+
+
+def test_polling_does_not_deduplicate_unstable_update_id_types():
+    bot = Webot("test-token")
+    calls = []
+
+    async def record(update):
+        calls.append(update)
+
+    bot._dispatch_update = record
+
+    async def run():
+        for invalid_id in (True, 1.5, {"id": 1}, ["id"]):
+            update = {"type": "NewMessage", "update_id": invalid_id}
+            await bot._dispatch_polling_update(update)
+            await bot._dispatch_polling_update(update)
+
+    asyncio.run(run())
+    assert len(calls) == 8
+
+
+def test_polling_dedup_expires_each_id_independently_of_lru_order(monkeypatch):
+    import webuka
+
+    now = [100.0]
+    monkeypatch.setattr(webuka.time, "monotonic", lambda: now[0])
+    bot = Webot("test-token")
+    calls = []
+
+    async def record(update):
+        calls.append(update["update_id"])
+
+    bot._dispatch_update = record
+
+    async def run():
+        await bot._dispatch_polling_update({"update_id": "old-a"})
+        await bot._dispatch_polling_update({"update_id": "old-b"})
+        now[0] += bot._polling_dedup_ttl / 2
+        await bot._dispatch_polling_update({"update_id": "fresh-c"})
+        # Move old-a to the LRU tail without refreshing its original expiry.
+        await bot._dispatch_polling_update({"update_id": "old-a"})
+        now[0] += bot._polling_dedup_ttl / 2 + 1
+        await bot._dispatch_polling_update({"update_id": "old-a"})
+
+    asyncio.run(run())
+    assert calls == ["old-a", "old-b", "fresh-c", "old-a"]
+
+
+def test_polling_failed_dispatch_is_not_marked_as_processed(tmp_path):
+    database = str(tmp_path / "polling-dedup-retry.sqlite3")
+    bot = Webot(
+        "test-token", state_db=database, persist_offset=True,
+        offset_key="dedup-retry",
+    )
+    calls = []
+
+    async def flaky_dispatch(update):
+        calls.append(update["update_id"])
+        if len(calls) == 1:
+            raise RuntimeError("temporary handler failure")
+
+    bot._dispatch_update = flaky_dispatch
+
+    async def run():
+        update = {"type": "NewMessage", "update_id": "provider-101"}
+        try:
+            await bot._dispatch_polling_update(update)
+        except RuntimeError as exc:
+            assert "temporary handler failure" in str(exc)
+        else:
+            raise AssertionError("handler failure must propagate")
+        await bot._dispatch_polling_update(update)
+
+    asyncio.run(run())
+    assert calls == ["provider-101", "provider-101"]
+
+
+def test_concurrent_duplicate_polling_updates_dispatch_once():
+    bot = Webot("test-token")
+    calls = []
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    async def record(update):
+        calls.append(update["update_id"])
+        entered.set()
+        await release.wait()
+
+    bot._dispatch_update = record
+
+    async def run():
+        update = {"type": "NewMessage", "update_id": "provider-concurrent"}
+        first = asyncio.create_task(bot._dispatch_polling_update(update))
+        await entered.wait()
+        second = asyncio.create_task(bot._dispatch_polling_update(update))
+        await asyncio.sleep(0)
+        release.set()
+        await asyncio.gather(first, second)
+
+    asyncio.run(run())
+    assert calls == ["provider-concurrent"]
+
+
 def test_start_polls_updates_and_stops_cleanly():
     bot = Webot("test-token")
     calls = []
@@ -65,6 +350,65 @@ def test_polling_retries_transient_transport_failure():
     assert bot._offset_id == "offset-after-retry"
 
 
+def test_polling_retries_only_explicitly_retryable_api_errors():
+    from webuka import APIError
+
+    bot = Webot("test-token")
+    calls = []
+
+    async def fake_get_updates(*, offset_id=None, limit=None):
+        calls.append(offset_id)
+        if len(calls) == 1:
+            raise APIError("temporary API unavailable", retryable=True)
+        return {
+            "data": {
+                "updates": [{
+                    "type": "NewMessage",
+                    "chat_id": "c",
+                    "new_message": {
+                        "message_id": "m", "sender_id": "u", "text": "/stop"
+                    },
+                }],
+                "next_offset_id": "api-retry-offset",
+            }
+        }
+
+    bot.get_updates = fake_get_updates
+
+    @bot.on_message(commands=["stop"])
+    async def stop_handler(instance, message):
+        await instance.stop()
+
+    asyncio.run(bot.start(retry_initial_delay=0.001, retry_max_delay=0.01))
+    assert calls == [None, None]
+    assert bot._offset_id == "api-retry-offset"
+
+
+def test_polling_does_not_retry_non_retryable_api_errors():
+    from webuka import APIError
+
+    bot = Webot("test-token")
+    calls = []
+
+    async def fake_get_updates(**kwargs):
+        calls.append(1)
+        raise APIError("invalid polling request", retryable=False)
+
+    bot.get_updates = fake_get_updates
+
+    async def run():
+        try:
+            await bot.start(retry_initial_delay=0.001, retry_max_delay=0.01)
+        except APIError as exc:
+            assert "invalid polling request" in str(exc)
+        else:
+            raise AssertionError("non-retryable API errors must propagate")
+
+    asyncio.run(run())
+    assert calls == [1]
+    assert not bot.is_running
+
+
 def test_polling_retries_rate_limit_but_not_permanent_http_errors():
     from webuka import HTTPError
 
@@ -107,6 +451,150 @@ def test_polling_retries_rate_limit_but_not_permanent_http_errors():
         assert exc.status_code == 400
     else:
         raise AssertionError("permanent HTTP errors must not be retried")
+
+
+def test_concurrent_polling_duplicate_retries_after_leader_cancellation():
+    bot = Webot("test-token")
+    calls = []
+    first_started = asyncio.Event()
+    release_first = asyncio.Event()
+
+    async def dispatch(update):
+        calls.append(update["update_id"])
+        if len(calls) == 1:
+            first_started.set()
+            await release_first.wait()
+
+    bot._dispatch_update = dispatch
+
+    async def run():
+        update = {"update_id": "cancelled-leader"}
+        leader = asyncio.create_task(bot._dispatch_polling_update(update))
+        await first_started.wait()
+        follower = asyncio.create_task(bot._dispatch_polling_update(update))
+        await asyncio.sleep(0)
+        leader.cancel()
+        try:
+            await leader
+        except asyncio.CancelledError:
+            pass
+        else:
+            raise AssertionError("leader cancellation must propagate")
+        await asyncio.wait_for(follower, timeout=1)
+        assert calls == ["cancelled-leader", "cancelled-leader"]
+        assert not bot._polling_inflight_updates
+
+    asyncio.run(run())
+
+
+def test_cancelling_duplicate_waiter_does_not_cancel_dispatch_leader():
+    bot = Webot("test-token")
+    calls = []
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def dispatch(update):
+        calls.append(update["update_id"])
+        started.set()
+        await release.wait()
+
+    bot._dispatch_update = dispatch
+
+    async def run():
+        update = {"update_id": "cancelled-waiter"}
+        leader = asyncio.create_task(bot._dispatch_polling_update(update))
+        await started.wait()
+        waiter = asyncio.create_task(bot._dispatch_polling_update(update))
+        await asyncio.sleep(0)
+        waiter.cancel()
+        try:
+            await waiter
+        except asyncio.CancelledError:
+            pass
+        else:
+            raise AssertionError("waiter cancellation must propagate")
+        release.set()
+        await leader
+        assert calls == ["cancelled-waiter"]
+        assert not bot._polling_inflight_updates
+
+    asyncio.run(run())
+
+
+def test_concurrent_polling_duplicate_retries_after_leader_failure():
+    bot = Webot("test-token")
+    calls = []
+    first_started = asyncio.Event()
+    release_first = asyncio.Event()
+
+    async def flaky_dispatch(update):
+        calls.append(update["update_id"])
+        if len(calls) == 1:
+            first_started.set()
+            await release_first.wait()
+            raise RuntimeError("first dispatch failed")
+
+    bot._dispatch_update = flaky_dispatch
+
+    async def run():
+        update = {"update_id": "concurrent-failure"}
+        leader = asyncio.create_task(bot._dispatch_polling_update(update))
+        await first_started.wait()
+        follower = asyncio.create_task(bot._dispatch_polling_update(update))
+        await asyncio.sleep(0)
+        release_first.set()
+        results = await asyncio.gather(leader, follower, return_exceptions=True)
+        assert isinstance(results[0], RuntimeError)
+        assert results[1] is None
+
+    asyncio.run(run())
+    assert calls == ["concurrent-failure", "concurrent-failure"]
+    assert not bot._polling_inflight_updates
+
+
+def test_polling_loop_deduplicates_same_and_repeated_batches():
+    bot = Webot("test-token")
+    request_offsets = []
+    handled = []
+
+    update = {
+        "update_id": 7001,
+        "type": "NewMessage",
+        "chat_id": "chat-1",
+        "new_message": {
+            "message_id": "message-1",
+            "sender_id": "user-1",
+            "text": "hello",
+        },
+    }
+
+    async def fake_get_updates(*, offset_id=None, limit=None):
+        request_offsets.append(offset_id)
+        if len(request_offsets) == 1:
+            return {
+                "data": {
+                    "updates": [update, dict(update)],
+                    "next_offset_id": "cursor-1",
+                }
+            }
+        bot.stop()
+        return {
+            "data": {
+                "updates": [dict(update)],
+                "next_offset_id": "cursor-2",
+            }
+        }
+
+    bot.get_updates = fake_get_updates
+
+    @bot.on_message()
+    async def record(instance, message):
+        handled.append(message.message_id)
+
+    asyncio.run(bot.start())
+    assert request_offsets == [None, "cursor-1"]
+    assert handled == ["message-1"]
+    assert bot._offset_id == "cursor-2"
 
 
 def test_polling_preserves_fifo_for_nested_new_and_edited_messages():

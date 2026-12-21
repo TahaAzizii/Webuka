@@ -10,7 +10,7 @@ use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::sync::{Mutex, Semaphore};
 use tokio::time::Instant;
@@ -211,7 +211,19 @@ async fn wait_for_rate_slot(rate_gate: &Arc<Mutex<Instant>>, interval: Option<Du
     }
 }
 
-#[pyclass]
+fn is_safe_read_method(method: &str) -> bool {
+    matches!(
+        method,
+        "getMe"
+            | "getChat"
+            | "getChatMember"
+            | "getChatMembers"
+            | "getChatAdmins"
+            | "getChatMemberCount"
+            | "getFile"
+    )
+}
+
 struct NativeClient {
     base_url: Url,
     token: String,
@@ -223,12 +235,16 @@ struct NativeClient {
     rate_gate: Arc<Mutex<Instant>>,
     max_response_bytes: usize,
     max_upload_bytes: usize,
+    api_max_retries: u8,
+    api_retry_initial_delay: Duration,
+    api_retry_max_delay: Duration,
+    api_retry_max_after: Duration,
 }
 
 #[pymethods]
 impl NativeClient {
     #[new]
-    #[pyo3(signature = (token, base_url = "https://botapi.rubika.ir/v3", timeout_seconds = 30.0, max_concurrent_requests = 16, max_requests_per_second = 0.0, max_response_bytes = 4194304, max_upload_bytes = 52428800, max_concurrent_transfers = 4))]
+    #[pyo3(signature = (token, base_url = "https://botapi.rubika.ir/v3", timeout_seconds = 30.0, max_concurrent_requests = 16, max_requests_per_second = 0.0, max_response_bytes = 4194304, max_upload_bytes = 52428800, max_concurrent_transfers = 4, api_max_retries = 3, api_retry_initial_delay = 0.5, api_retry_max_delay = 8.0, api_retry_max_after = 30.0))]
     fn new(
         token: String,
         base_url: &str,
@@ -238,6 +254,10 @@ impl NativeClient {
         max_response_bytes: usize,
         max_upload_bytes: usize,
         max_concurrent_transfers: usize,
+        api_max_retries: u8,
+        api_retry_initial_delay: f64,
+        api_retry_max_delay: f64,
+        api_retry_max_after: f64,
     ) -> PyResult<Self> {
         if token.trim().is_empty() {
             return Err(PyValueError::new_err("token must not be empty"));
@@ -280,6 +300,33 @@ impl NativeClient {
         if max_response_bytes == 0 {
             return Err(PyValueError::new_err(
                 "max_response_bytes must be greater than zero",
+            ));
+        }
+        if api_max_retries > 10 {
+            return Err(PyValueError::new_err("api_max_retries must be between 0 and 10"));
+        }
+        if !api_retry_initial_delay.is_finite()
+            || api_retry_initial_delay <= 0.0
+            || api_retry_initial_delay > 60.0
+        {
+            return Err(PyValueError::new_err(
+                "api_retry_initial_delay must be finite and between 0 and 60 seconds",
+            ));
+        }
+        if !api_retry_max_delay.is_finite()
+            || api_retry_max_delay < api_retry_initial_delay
+            || api_retry_max_delay > 300.0
+        {
+            return Err(PyValueError::new_err(
+                "api_retry_max_delay must be finite, at least the initial delay, and at most 300 seconds",
+            ));
+        }
+        if !api_retry_max_after.is_finite()
+            || api_retry_max_after < 0.0
+            || api_retry_max_after > 300.0
+        {
+            return Err(PyValueError::new_err(
+                "api_retry_max_after must be finite and between 0 and 300 seconds",
             ));
         }
 
@@ -329,6 +376,10 @@ impl NativeClient {
             rate_gate: Arc::new(Mutex::new(Instant::now())),
             max_response_bytes,
             max_upload_bytes,
+            api_max_retries,
+            api_retry_initial_delay: Duration::from_secs_f64(api_retry_initial_delay),
+            api_retry_max_delay: Duration::from_secs_f64(api_retry_max_delay),
+            api_retry_max_after: Duration::from_secs_f64(api_retry_max_after),
         })
     }
 
@@ -369,50 +420,118 @@ impl NativeClient {
         let rate_gate = Arc::clone(&self.rate_gate);
         let rate_limit_interval = self.rate_limit_interval;
         let max_response_bytes = self.max_response_bytes;
+        let api_max_retries = self.api_max_retries;
+        let api_retry_initial_delay = self.api_retry_initial_delay;
+        let api_retry_max_delay = self.api_retry_max_delay;
+        let api_retry_max_after = self.api_retry_max_after;
 
         pyo3_async_runtimes::tokio::future_into_py(py, async move {
             let _permit = permit;
 
-            wait_for_rate_slot(&rate_gate, rate_limit_interval).await;
+            let retry_safe = is_safe_read_method(&method);
+            let mut attempts = 0_u8;
+            let mut backoff = api_retry_initial_delay;
+            let (response_body, status) = loop {
+                wait_for_rate_slot(&rate_gate, rate_limit_interval).await;
 
-            let response = client.post(url).json(&body).send().await.map_err(|err| {
-                PyRuntimeError::new_err(format!(
-                    "Rubika API transport error: {}",
-                    err.without_url()
-                ))
-            })?;
+                let response = match client.post(url.clone()).json(&body).send().await {
+                    Ok(response) => response,
+                    Err(err) => {
+                        let transient_transport = err.is_timeout() || err.is_connect();
+                        if retry_safe && transient_transport && attempts < api_max_retries {
+                            tokio::time::sleep(backoff).await;
+                            attempts += 1;
+                            backoff = (backoff * 2).min(api_retry_max_delay);
+                            continue;
+                        }
+                        return Err(PyRuntimeError::new_err(format!(
+                            "Rubika API transport error: {}",
+                            err.without_url()
+                        )));
+                    }
+                };
 
-            let status = response.status();
-            if !status.is_success() {
-                return Err(PyRuntimeError::new_err(format!(
-                    "Rubika API HTTP error: {status}"
-                )));
-            }
-            if response
-                .content_length()
-                .is_some_and(|length| length > max_response_bytes as u64)
-            {
-                return Err(PyRuntimeError::new_err(format!(
-                    "Rubika API response exceeded configured limit of {max_response_bytes} bytes"
-                )));
-            }
+                let status = response.status();
+                if !status.is_success() {
+                    let retryable_status = matches!(status.as_u16(), 408 | 425 | 429)
+                        || status.is_server_error();
 
-            let mut stream = response.bytes_stream();
-            let mut response_body = Vec::with_capacity(16 * 1024);
-            while let Some(chunk) = stream.next().await {
-                let chunk = chunk.map_err(|err| {
-                    PyRuntimeError::new_err(format!(
-                        "Rubika API response stream failed: {}",
-                        err.without_url()
-                    ))
-                })?;
-                if response_body.len().saturating_add(chunk.len()) > max_response_bytes {
+                    if retry_safe && retryable_status && attempts < api_max_retries {
+                        let retry_after_header = response
+                            .headers()
+                            .get(reqwest::header::RETRY_AFTER)
+                            .and_then(|value| value.to_str().ok())
+                            .map(str::trim);
+                        let retry_delay = retry_after_header.and_then(|value| {
+                            value.parse::<u64>().ok().map(Duration::from_secs).or_else(|| {
+                                httpdate::parse_http_date(value)
+                                    .ok()
+                                    .and_then(|deadline| deadline.duration_since(SystemTime::now()).ok())
+                            })
+                        });
+                        // Never retry earlier than a valid server-provided Retry-After.
+                        // If it exceeds our configured wait budget, return the HTTP error.
+                        if retry_delay.is_some_and(|delay| delay > api_retry_max_after) {
+                            return Err(PyRuntimeError::new_err(format!(
+                                "Rubika API HTTP error: {status}"
+                            )));
+                        }
+                        drop(response);
+                        tokio::time::sleep(retry_delay.unwrap_or(backoff)).await;
+                        attempts += 1;
+                        backoff = (backoff * 2).min(api_retry_max_delay);
+                        continue;
+                    }
+
+                    return Err(PyRuntimeError::new_err(format!(
+                        "Rubika API HTTP error: {status}"
+                    )));
+                }
+
+                if response
+                    .content_length()
+                    .is_some_and(|length| length > max_response_bytes as u64)
+                {
                     return Err(PyRuntimeError::new_err(format!(
                         "Rubika API response exceeded configured limit of {max_response_bytes} bytes"
                     )));
                 }
-                response_body.extend_from_slice(&chunk);
-            }
+
+                let mut stream = response.bytes_stream();
+                let mut response_body = Vec::with_capacity(16 * 1024);
+                let mut stream_failed = None;
+                while let Some(chunk) = stream.next().await {
+                    match chunk {
+                        Ok(chunk) => {
+                            if response_body.len().saturating_add(chunk.len()) > max_response_bytes {
+                                return Err(PyRuntimeError::new_err(format!(
+                                    "Rubika API response exceeded configured limit of {max_response_bytes} bytes"
+                                )));
+                            }
+                            response_body.extend_from_slice(&chunk);
+                        }
+                        Err(err) => {
+                            stream_failed = Some(err);
+                            break;
+                        }
+                    }
+                }
+
+                if let Some(err) = stream_failed {
+                    if retry_safe && attempts < api_max_retries {
+                        tokio::time::sleep(backoff).await;
+                        attempts += 1;
+                        backoff = (backoff * 2).min(api_retry_max_delay);
+                        continue;
+                    }
+                    return Err(PyRuntimeError::new_err(format!(
+                        "Rubika API response stream failed: {}",
+                        err.without_url()
+                    )));
+                }
+
+                break (response_body, status);
+            };
 
             let value: Value = serde_json::from_slice(&response_body).map_err(|err| {
                 PyRuntimeError::new_err(format!(
@@ -2169,6 +2288,40 @@ mod redirect_policy_tests {
 
     fn parse(value: &str) -> Url {
         Url::parse(value).expect("test URL must parse")
+    }
+
+    #[test]
+    fn polling_retry_policy_uses_capped_exponential_backoff_and_resets() {
+        let mut policy = NativeRetryPolicy::new(0.5, 2.0).unwrap();
+        assert_eq!(policy.next_delay(), 0.5);
+        assert_eq!(policy.next_delay(), 1.0);
+        assert_eq!(policy.next_delay(), 2.0);
+        assert_eq!(policy.next_delay(), 2.0);
+        policy.reset();
+        assert_eq!(policy.current_delay(), 0.5);
+    }
+
+    #[test]
+    fn polling_retry_policy_retries_only_transient_transport_and_http_failures() {
+        let policy = NativeRetryPolicy::new(0.5, 8.0).unwrap();
+        assert!(policy.should_retry(true, None));
+        for status in [408, 425, 429, 500, 502, 503, 599] {
+            assert!(policy.should_retry(false, Some(status)), "status {status}");
+        }
+        for status in [200, 301, 400, 401, 403, 404] {
+            assert!(!policy.should_retry(false, Some(status)), "status {status}");
+        }
+        assert!(!policy.should_retry(false, None));
+    }
+
+    #[test]
+    fn polling_scheduler_waits_after_empty_batches_and_resets_after_updates() {
+        let mut scheduler = NativePollScheduler::new(1.0, 0.5, 4.0).unwrap();
+        assert_eq!(scheduler.on_failure(true, None), Some(0.5));
+        assert_eq!(scheduler.on_failure(false, Some(503)), Some(1.0));
+        assert_eq!(scheduler.on_success(0), Some(1.0));
+        assert_eq!(scheduler.current_retry_delay(), 0.5);
+        assert_eq!(scheduler.on_success(3), None);
     }
 
     #[test]

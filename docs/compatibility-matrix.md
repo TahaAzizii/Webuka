@@ -32,9 +32,9 @@ A method name alone is not proof of compatibility. Before marking a feature comp
 - [~] Offset persistence is durable only when the supplied backend is durable (for example SQLite)
 - [~] Framework-independent ASGI webhook receiver with secret header, body cap, bounded concurrency and duplicate suppression
 - [~] `updateBotEndpoints` wrapper accepts all five Rubika endpoint types (`ReceiveUpdate`, `ReceiveInlineMessage`, `ReceiveQuery`, `GetSelectionItem`, `SearchSelectionItems`) with HTTPS URL validation; selection endpoint request/response processing and full webhook lifecycle remain unverified
-- [x] Polling retry for transport failures and transient HTTP statuses (408, 425, 429, 5xx), with capped exponential backoff
+- [x] Polling retry for transport failures, transient HTTP statuses (408, 425, 429, 5xx), and explicitly retryable API errors, with capped exponential backoff; permanent API errors propagate
 - [~] Reconnect policy is polling-only; webhook delivery retry remains the ASGI server/platform responsibility
-- [ ] Persistent delivery checkpoints with crash/replay guarantees
+- [~] Durable 24-hour deduplication for successful polling deliveries with provider `update_id` when SQLite is configured; marker read/write failures fail closed and prevent cursor commit, at-least-once crash/side-effect window remains, events without stable IDs are not deduplicated, and multi-process safety requires the polling lease
 - [~] Typed immutable message payload models and Update envelope added for messages, inline queries and pass-through unknown events; event-specific schemas remain
 - [x] `on_typed_update` delivers a typed `Update` for every update family, including generic events, messages and inline queries; common fields and event-specific `event_data` keys are available as attributes. `on_update` and `on_event` retain their legacy raw-dictionary behavior
 
@@ -115,8 +115,8 @@ Webuka exposes additional group/member helpers (for example member/admin listing
 - [x] Bulk send/edit/delete with bounded concurrency
 - [x] Async scheduled send, delayed edit/delete and Sync scheduled task handle
 - [x] Typed API/HTTP/transport/capacity/protocol/transfer errors with status-specific subclasses, structured `to_dict()` metadata, retryability hints and readable terminal formatting
-- [~] Structured error taxonomy and secret-safe messages added; native request retries, Retry-After header propagation, structured logging and trace context remain
-- [x] Retry classification for idempotent `getUpdates` polling only
+- [~] Structured error taxonomy plus native bounded retries for allowlisted read-only API calls (connect/timeout, interrupted response streams and 408/425/429/5xx, capped exponential backoff, integer and HTTP-date Retry-After, configurable retry count/delays); upload/download retries, structured logging and trace context remain
+- [x] Retry classification for idempotent `getUpdates` polling, including explicitly retryable API-level failures
 - [ ] Idempotency keys and safe retries for side-effecting API calls
 - [ ] Metrics/tracing hooks and performance benchmark suite
 - [~] Rust-native bounded update queue, chat grouping and handler matching; Python still orchestrates callback execution
