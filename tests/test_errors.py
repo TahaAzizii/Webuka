@@ -1,14 +1,10 @@
 import pytest
 
 from webuka.errors import (
-    APIError,
-    CapacityError,
-    HTTPError,
-    ProtocolError,
-    TransferError,
-    TransferLimitError,
-    TransportError,
-    translate_native_error,
+    APIError, AuthenticationError, CapacityError, ClientHTTPError,
+    HTTPError, NetworkConnectionError, NetworkTimeoutError, PermissionDeniedError,
+    ProtocolError, RateLimitError, RequestTimeoutError, ServerError,
+    TransferError, TransferLimitError, TransportError, translate_native_error,
 )
 
 
@@ -35,3 +31,53 @@ def test_http_error_translation_preserves_status_code():
     error = translate_native_error(RuntimeError("Upload server HTTP error: 413"))
     assert isinstance(error, HTTPError)
     assert error.status_code == 413
+
+
+@pytest.mark.parametrize(
+    ("status", "expected", "retryable"),
+    [
+        (401, AuthenticationError, False),
+        (403, PermissionDeniedError, False),
+        (408, RequestTimeoutError, True),
+        (425, RequestTimeoutError, True),
+        (429, RateLimitError, True),
+        (500, ServerError, True),
+        (502, ServerError, True),
+        (503, ServerError, True),
+        (504, ServerError, True),
+        (599, ServerError, True),
+        (400, ClientHTTPError, False),
+        (404, ClientHTTPError, False),
+    ],
+)
+def test_http_status_maps_to_actionable_error_subclass(status, expected, retryable):
+    error = translate_native_error(RuntimeError(f"Rubika API HTTP error: {status}"))
+    assert isinstance(error, expected)
+    assert error.status_code == status
+    assert error.retryable is retryable
+    assert error.to_dict()["status_code"] == status
+
+
+def test_transport_errors_distinguish_timeout_from_connection_failure():
+    timeout = translate_native_error(RuntimeError("request timed out"))
+    connection = translate_native_error(RuntimeError("Rubika API transport error: connection reset"))
+    assert isinstance(timeout, NetworkTimeoutError)
+    assert isinstance(connection, NetworkConnectionError)
+    assert timeout.retryable and connection.retryable
+
+
+def test_api_error_does_not_assume_unknown_status_is_retryable():
+    error = translate_native_error(RuntimeError("Rubika API error (INVALID_INPUT): bad argument"))
+    assert error.retryable is False
+
+
+def test_error_format_is_structured_readable_and_does_not_require_color():
+    error = translate_native_error(RuntimeError("Rubika API HTTP error: 502 Bad Gateway"))
+    rendered = str(error)
+    assert "[REMOTE_SERVER_ERROR]" in rendered
+    assert "HTTP status: 502" in rendered
+    assert "Hint:" in rendered
+    assert "Retry may succeed" in rendered
+    payload = error.to_dict()
+    assert payload["type"] == "ServerError"
+    assert payload["retryable"] is True
