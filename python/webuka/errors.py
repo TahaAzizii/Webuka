@@ -1,110 +1,257 @@
-"""Clear, categorized errors for Webuka's public Python API."""
+"""Clear, structured and safely formatted errors for Webuka."""
 from __future__ import annotations
 
 import os
 import re
 import sys
+from typing import Any
 
 
 class WebukaError(RuntimeError):
-    """Base class for all expected Webuka runtime failures."""
+    """Base class for expected Webuka runtime failures."""
 
     code = "WEBUKA_ERROR"
-    color = "\033[31m"
+    color = "\\033[31m"
 
-    def __init__(self, message: str, *, hint: str | None = None) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        hint: str | None = None,
+        retryable: bool = False,
+        method: str | None = None,
+        attempt: int = 1,
+        max_attempts: int = 1,
+        request_id: str | None = None,
+        details: dict[str, Any] | None = None,
+        retry_after: float | None = None,
+    ) -> None:
         super().__init__(message)
         self.message = message
         self.hint = hint
+        self.retryable = bool(retryable)
+        self.method = method
+        self.attempt = attempt
+        self.max_attempts = max_attempts
+        self.request_id = request_id
+        self.details = dict(details) if details is not None else None
+        self.retry_after = retry_after
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return safe, structured error metadata without request secrets."""
+        return {
+            "type": type(self).__name__,
+            "code": self.code,
+            "message": self.message,
+            "hint": self.hint,
+            "retryable": self.retryable,
+            "method": self.method,
+            "attempt": self.attempt,
+            "max_attempts": self.max_attempts,
+            "request_id": self.request_id,
+            "details": self.details,
+            "retry_after": self.retry_after,
+            "status_code": getattr(self, "status_code", None),
+        }
 
     def __str__(self) -> str:
-        text = f"[{self.code}] {self.message}"
+        lines = [f"[{self.code}] {self.message}"]
+        if self.method:
+            lines.append(f"Method: {self.method}")
+        status_code = getattr(self, "status_code", None)
+        if status_code is not None:
+            lines.append(f"HTTP status: {status_code}")
+        if self.attempt > 1 or self.max_attempts > 1:
+            lines.append(f"Attempts: {self.attempt}/{self.max_attempts}")
+        if self.request_id:
+            lines.append(f"Request ID: {self.request_id}")
         if self.hint:
-            text += f"\nHint: {self.hint}"
+            lines.append(f"Hint: {self.hint}")
+        if self.retryable:
+            advice = "Retry may succeed; use bounded retry with backoff."
+            if self.retry_after is not None:
+                advice = f"Retry may succeed after {self.retry_after:g} seconds."
+            lines.append(advice)
+        rendered = "\\n".join(lines)
         if (
             getattr(sys.stderr, "isatty", lambda: False)()
             and "NO_COLOR" not in os.environ
             and os.environ.get("TERM") != "dumb"
         ):
-            return f"{self.color}{text}\033[0m"
-        return text
+            return f"{self.color}{rendered}\\033[0m"
+        return rendered
 
 
 class APIError(WebukaError):
-    """Rubika rejected a validly delivered API request."""
-    code = "RUBIKA_API_ERROR"
-    color = "\033[31m"
+    """The Bot API rejected a delivered request."""
+    code = "API_ERROR"
 
 
 class HTTPError(WebukaError):
     """The HTTP server returned a non-success status."""
-
     code = "HTTP_ERROR"
-    color = "\033[31m"
 
-    def __init__(self, message: str, *, status_code: int | None = None, hint: str | None = None) -> None:
-        super().__init__(message, hint=hint)
+    def __init__(
+        self, message: str, *, status_code: int | None = None,
+        hint: str | None = None, retryable: bool = False, **metadata: Any,
+    ) -> None:
+        super().__init__(message, hint=hint, retryable=retryable, **metadata)
         self.status_code = status_code
+
+
+class AuthenticationError(HTTPError):
+    code = "AUTHENTICATION_ERROR"
+
+
+class PermissionDeniedError(HTTPError):
+    code = "PERMISSION_DENIED"
+
+
+class RequestTimeoutError(HTTPError):
+    code = "REQUEST_TIMEOUT"
+
+
+class RateLimitError(HTTPError):
+    code = "RATE_LIMITED"
+
+
+class ServerError(HTTPError):
+    code = "REMOTE_SERVER_ERROR"
+
+
+class ClientHTTPError(HTTPError):
+    code = "HTTP_CLIENT_ERROR"
 
 
 class TransportError(WebukaError):
     """A network connection or response stream failed."""
     code = "TRANSPORT_ERROR"
-    color = "\033[33m"
+    color = "\\033[33m"
+
+
+class NetworkTimeoutError(TransportError):
+    code = "NETWORK_TIMEOUT"
+
+
+class NetworkConnectionError(TransportError):
+    code = "NETWORK_CONNECTION_ERROR"
 
 
 class CapacityError(WebukaError):
     """The configured in-flight request limit has been reached."""
     code = "CAPACITY_LIMIT"
-    color = "\033[33m"
+    color = "\\033[33m"
 
 
 class ResponseLimitError(WebukaError):
     """A response exceeded the configured memory boundary."""
     code = "RESPONSE_TOO_LARGE"
-    color = "\033[33m"
+    color = "\\033[33m"
 
 
 class TransferError(WebukaError):
     """A local or remote file transfer failed."""
     code = "FILE_TRANSFER_ERROR"
-    color = "\033[33m"
+    color = "\\033[33m"
 
 
 class TransferLimitError(WebukaError):
     """A file exceeded the configured transfer-size boundary."""
     code = "TRANSFER_TOO_LARGE"
-    color = "\033[33m"
+    color = "\\033[33m"
 
 
 class ProtocolError(WebukaError):
-    """Rubika returned data that Webuka could not decode or normalize."""
+    """The remote service returned data Webuka could not decode."""
     code = "PROTOCOL_ERROR"
-    color = "\033[35m"
+    color = "\\033[35m"
 
 
 def translate_native_error(exc: RuntimeError) -> WebukaError:
     message = str(exc)
+    lowered = message.lower()
+
     if message.startswith("Webuka request capacity reached"):
-        return CapacityError(message, hint="Increase max_concurrent_requests or wait for an active request to finish.")
-    if message.startswith("Rubika API error"):
-        return APIError(message, hint="Check the method name, parameters, bot permissions, and Rubika API response.")
-    if "HTTP error:" in message:
-        match = re.search(r"HTTP error:\s*(\d{3})", message)
-        status_code = int(match.group(1)) if match else None
-        return HTTPError(
+        return CapacityError(
             message,
-            status_code=status_code,
-            hint="Check the endpoint, request parameters, and the remote service status.",
+            hint="Wait for an active request to finish or adjust max_concurrent_requests.",
         )
-    if "response exceeded configured limit" in message:
-        return ResponseLimitError(message, hint="Raise max_response_bytes only if the larger response is expected.")
-    if "configured maximum" in message or "configured limit of" in message:
-        return TransferLimitError(message, hint="Increase max_upload_bytes or pass a smaller file when appropriate.")
-    if "invalid JSON" in message or "Could not convert API response" in message:
-        return ProtocolError(message, hint="The response did not match the expected JSON protocol.")
-    if "transport error" in message or "response stream failed" in message:
-        return TransportError(message, hint="Check network connectivity, DNS, TLS, and the configured timeout.")
-    if "upload" in message.lower() or "download" in message.lower():
-        return TransferError(message, hint="Check the file path, permissions, upload URL, and network connection.")
+
+    if "HTTP error:" in message:
+        match = re.search(r"HTTP error:\\s*(\\d{3})", message)
+        status_code = int(match.group(1)) if match else None
+        metadata = {"status_code": status_code}
+        if status_code in (401,):
+            return AuthenticationError(
+                message, **metadata,
+                hint="Check that the bot token is valid and has not been revoked.",
+            )
+        if status_code in (403,):
+            return PermissionDeniedError(
+                message, **metadata,
+                hint="Check the bot's permissions and access to the target chat.",
+            )
+        if status_code in (408, 425):
+            return RequestTimeoutError(
+                message, **metadata, retryable=True,
+                hint="The server did not complete the request in time.",
+            )
+        if status_code == 429:
+            return RateLimitError(
+                message, **metadata, retryable=True,
+                hint="The service rate limit was reached; respect Retry-After when supplied.",
+            )
+        if status_code is not None and 500 <= status_code <= 599:
+            return ServerError(
+                message, **metadata, retryable=True,
+                hint="The remote service failed temporarily; retry only if the operation is safe.",
+            )
+        if status_code is not None and 400 <= status_code <= 499:
+            return ClientHTTPError(
+                message, **metadata,
+                hint="Check the endpoint, request parameters, and API contract.",
+            )
+        return HTTPError(
+            message, **metadata,
+            hint="Check the endpoint and remote service status.",
+        )
+
+    if message.startswith("Rubika API error"):
+        api_code = re.search(r"Rubika API error \\(([^)]+)\\)", message)
+        code = api_code.group(1).upper() if api_code else ""
+        retryable = any(word in code for word in ("RATE", "TEMPORARY", "UNAVAILABLE"))
+        return APIError(
+            message,
+            retryable=retryable,
+            hint="Check the API status and bot permissions; retry only when the error is transient and the operation is safe.",
+        )
+
+    if "timeout" in lowered or "timed out" in lowered:
+        return NetworkTimeoutError(
+            message, retryable=True,
+            hint="Check connectivity and timeout settings; retry only safe operations.",
+        )
+
+    if "transport error" in lowered or "response stream failed" in lowered:
+        return NetworkConnectionError(
+            message, retryable=True,
+            hint="Check network connectivity, DNS, TLS and proxy settings.",
+        )
+
+    if "response exceeded configured limit" in lowered:
+        return ResponseLimitError(
+            message, hint="Raise max_response_bytes only when the larger response is expected."
+        )
+    if "configured maximum" in lowered or "configured limit of" in lowered:
+        return TransferLimitError(
+            message, hint="Increase max_upload_bytes or pass a smaller file when appropriate."
+        )
+    if "invalid json" in lowered or "could not convert api response" in lowered:
+        return ProtocolError(
+            message, hint="The response did not match the expected JSON protocol."
+        )
+    if "upload" in lowered or "download" in lowered:
+        return TransferError(
+            message, hint="Check the file path, permissions, upload URL and network connection."
+        )
     return WebukaError(message)
