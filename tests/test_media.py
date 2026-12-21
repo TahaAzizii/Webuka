@@ -603,3 +603,40 @@ def test_native_download_never_replaces_existing_destination(tmp_path):
         server.shutdown()
         thread.join(timeout=2)
         server.server_close()
+
+
+
+def test_native_download_rejects_truncated_content_length_response(tmp_path):
+    class TruncatedHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Length", "100")
+            self.end_headers()
+            self.wfile.write(b"short")
+            self.wfile.flush()
+            self.close_connection = True
+
+        def log_message(self, format, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), TruncatedHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address
+    bot = Webot("test-token", base_url=f"http://{host}:{port}/v3")
+    destination = tmp_path / "truncated.bin"
+
+    try:
+        async def download():
+            await bot._client.download_file(
+                f"http://{host}:{port}/download", str(destination), None
+            )
+
+        with pytest.raises(RuntimeError, match="stream|transport|response"):
+            asyncio.run(download())
+        assert not destination.exists()
+        assert not list(tmp_path.glob(".truncated.bin.webuka-*.part"))
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
