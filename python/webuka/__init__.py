@@ -421,10 +421,12 @@ class Webot:
         self, text: str, *, parse_mode: str | None = None,
         meta_data: dict[str, Any] | None = None,
     ) -> tuple[str, dict[str, Any] | None]:
-        if meta_data is not None:
+        if meta_data:
             if not isinstance(meta_data, dict):
                 raise TypeError("meta_data must be a dictionary or None")
             return text, meta_data
+        if meta_data is not None and not isinstance(meta_data, dict):
+            raise TypeError("meta_data must be a dictionary or None")
         mode = parse_mode
         if mode is None:
             return text, None
