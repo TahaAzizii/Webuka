@@ -89,6 +89,7 @@ Webuka exposes additional group/member helpers (for example member/admin listing
 - [~] Typed convenience wrappers for chat info/type, member/admin lists and counts; API schema integration tests remain
 - [~] Membership, admin and owner checks at bot and message-context level; permission response variations remain
 - [x] Membership/admin/creator checks and multi-chat JoinResult
+- [x] send_bulk_message preserves Rubka's {chat_id: result_or_None} result shape and per-recipient error isolation, while retaining bounded concurrency and recipient limits
 - [~] Add/restrict/promote/demote and bulk ban/unban wrappers; permissions and response schemas need integration tests
 - [~] Chat title/description/photo management wrappers; photo upload contract remains
 - [~] Pin/unpin messages and invite-link export/revoke wrappers; server API behavior remains to verify
