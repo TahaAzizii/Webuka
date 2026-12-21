@@ -756,6 +756,28 @@ def test_safe_read_method_honors_http_date_retry_after(mock_api):
     assert server.request_counts["/v3/local-token/getMe"] == 2
 
 
+def test_http_date_retry_after_above_configured_limit_is_not_retried_early(mock_api):
+    base_url, server = mock_api
+    server.retry_method = "getMe"
+    server.retry_status = 429
+    server.retry_after = formatdate(time.time() + 60, usegmt=True)
+    server.failures_remaining = 2
+    bot = Webot(
+        "local-token",
+        base_url=base_url,
+        api_max_retries=3,
+        api_retry_max_after=0.1,
+    )
+
+    started = time.monotonic()
+    with pytest.raises(RuntimeError, match=r"HTTP error: 429"):
+        asyncio.run(bot.api_call("getMe"))
+    elapsed = time.monotonic() - started
+
+    assert server.request_counts["/v3/local-token/getMe"] == 1
+    assert elapsed < 0.5
+
+
 def test_retry_after_above_configured_limit_is_not_retried_early(mock_api):
     base_url, server = mock_api
     server.retry_method = "getMe"
