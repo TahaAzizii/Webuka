@@ -409,9 +409,9 @@ impl NativeClient {
                                 .headers()
                                 .get(reqwest::header::RETRY_AFTER)
                                 .and_then(|value| value.to_str().ok())
-                                .and_then(|value| value.trim().parse::<f64>().ok())
-                                .filter(|seconds| seconds.is_finite() && *seconds >= 0.0 && *seconds <= 30.0)
-                                .map(Duration::from_secs_f64);
+                                .and_then(|value| value.trim().parse::<u64>().ok())
+                                .filter(|seconds| *seconds <= 30)
+                                .map(Duration::from_secs);
                             drop(response);
                             tokio::time::sleep(retry_after.unwrap_or(backoff)).await;
                             attempts += 1;
