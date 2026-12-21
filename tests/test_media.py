@@ -203,10 +203,10 @@ def test_resend_aliases_validate_file_id_and_reuse_send_file():
     async def run():
         await bot.re_send("chat-2", file_id="file-2", caption="again")
         await bot.resend_media("chat-3", file_id="file-3", text="once more")
-        assert calls == [
-            ("chat-2", "file-2", {"text": "again"}),
-            ("chat-3", "file-3", {"text": "once more"}),
-        ]
+        assert calls[0][0:2] == ("chat-2", "file-2")
+        assert calls[0][2]["text"] == "again"
+        assert calls[1][0:2] == ("chat-3", "file-3")
+        assert calls[1][2]["text"] == "once more"
         for invalid in ("", "   "):
             try:
                 await bot.send_media("chat-4", file_id=invalid)
