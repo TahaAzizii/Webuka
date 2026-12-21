@@ -250,7 +250,7 @@ def test_safe_read_method_honors_retry_after_seconds(mock_api):
     base_url, server = mock_api
     server.retry_method = "getMe"
     server.retry_status = 429
-    server.retry_after = "0.05"
+    server.retry_after = "1"
     server.failures_remaining = 1
     bot = Webot("local-token", base_url=base_url)
 
@@ -259,7 +259,7 @@ def test_safe_read_method_honors_retry_after_seconds(mock_api):
     elapsed = time.monotonic() - started
 
     assert result["status"] == "OK"
-    assert elapsed >= 0.045
+    assert elapsed >= 0.95
     assert server.request_counts["/v3/local-token/getMe"] == 2
 
 
@@ -274,3 +274,29 @@ def test_side_effecting_method_is_not_retried_on_server_error(mock_api):
         asyncio.run(bot.api_call("sendMessage", chat_id="chat-1", text="hello"))
 
     assert server.request_counts["/v3/local-token/sendMessage"] == 1
+
+
+def test_safe_read_method_stops_after_three_retries(mock_api):
+    base_url, server = mock_api
+    server.retry_method = "getChat"
+    server.retry_status = 503
+    server.failures_remaining = 10
+    bot = Webot("local-token", base_url=base_url)
+
+    with pytest.raises(RuntimeError, match=r"HTTP error: 503"):
+        asyncio.run(bot.api_call("getChat", chat_id="chat-1"))
+
+    assert server.request_counts["/v3/local-token/getChat"] == 4
+
+
+def test_safe_read_method_does_not_retry_permanent_client_error(mock_api):
+    base_url, server = mock_api
+    server.retry_method = "getChat"
+    server.retry_status = 400
+    server.failures_remaining = 10
+    bot = Webot("local-token", base_url=base_url)
+
+    with pytest.raises(RuntimeError, match=r"HTTP error: 400"):
+        asyncio.run(bot.api_call("getChat", chat_id="chat-1"))
+
+    assert server.request_counts["/v3/local-token/getChat"] == 1
