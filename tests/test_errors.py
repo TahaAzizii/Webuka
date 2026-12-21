@@ -3,7 +3,7 @@ import pytest
 from webuka.errors import (
     APIError, AuthenticationError, CallbackError, CapacityError, ClientHTTPError,
     HTTPError, LocalFileError, NetworkConnectionError, NetworkTimeoutError, PermissionDeniedError,
-    ProtocolError, RateLimitError, RequestTimeoutError, ServerError,
+    NetworkDNSError, NetworkTLSError, ProtocolError, RateLimitError, RequestTimeoutError, ServerError,
     TransferError, TransferHTTPError, TransferLimitError, TransferTimeoutError, TransportError, translate_native_error,
 )
 
@@ -167,3 +167,22 @@ def test_transfer_http_errors_never_mark_uploads_for_automatic_retry(
     assert error.status_code == int(message.split("HTTP error: ")[1][:3])
     assert error.to_dict()["status_code"] == error.status_code
     assert error.hint
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Could not create download directory: permission denied",
+        "Could not inspect download destination: access denied",
+        "Could not create temporary download file: disk is full",
+        "Could not write download file: disk is full",
+        "Could not flush download file: I/O error",
+        "Could not sync download file: I/O error",
+        "Could not finalize download without replacing an existing file: operation unsupported",
+    ],
+)
+def test_download_local_filesystem_failures_are_local_file_errors(message):
+    error = translate_native_error(RuntimeError(message))
+    assert isinstance(error, LocalFileError)
+    assert error.retryable is False
+    assert error.code == "LOCAL_FILE_ERROR"
