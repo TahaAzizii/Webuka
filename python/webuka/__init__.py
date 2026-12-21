@@ -43,10 +43,18 @@ from .validation import (
 )
 from .errors import (
     APIError,
+    AuthenticationError,
     CapacityError,
+    ClientHTTPError,
     HTTPError,
+    NetworkConnectionError,
+    NetworkTimeoutError,
+    PermissionDeniedError,
     ProtocolError,
+    RateLimitError,
+    RequestTimeoutError,
     ResponseLimitError,
+    ServerError,
     TransportError,
     TransferError,
     TransferLimitError,
@@ -2695,7 +2703,7 @@ from .sync import Bot, SyncInlineMessage, SyncScheduledTask
 Robot = Webot
 
 __all__ = [
-    "APIError", "Bot", "Robot", "SyncInlineMessage", "SyncScheduledTask", "ChatKeypadBuilder", "create_simple_keyboard", "CapacityError", "HTTPError", "NativeClient",
+    "APIError", "AuthenticationError", "Bot", "Robot", "SyncInlineMessage", "SyncScheduledTask", "ChatKeypadBuilder", "create_simple_keyboard", "CapacityError", "ClientHTTPError", "HTTPError", "NetworkConnectionError", "NetworkTimeoutError", "PermissionDeniedError", "RateLimitError", "RequestTimeoutError", "ServerError", "NativeClient",
     "ProtocolError", "ResponseLimitError", "TransportError", "TransferError", "TransferLimitError",
     "HTML", "Markdown", "GlyphWeaver", "parse_text_metadata", "InlineBuilder", "InlineMessage", "JoinResult", "Message", "AuxDataInfo", "ContactInfo", "FileInfo", "ForwardedFromInfo", "LiveLocationInfo", "LocationInfo", "PollInfo", "PollStatusInfo", "StickerInfo", "Update", "Webot", "WebukaError", "Router", "MiddlewareManager", "MiddlewarePriority", "MiddlewareExecutionError", "Conversation", "ConversationManager", "WebhookApp", "PluginManager", "MemoryStateStore", "SQLiteStateStore", "StateCapacityError", "__version__", "filters", "version",
 ]
