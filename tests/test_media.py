@@ -526,3 +526,48 @@ def test_send_gif_and_music_use_rubka_filename_rules():
         assert captured[2][1]["file_name"] == "music.flac"
 
     asyncio.run(run())
+
+
+
+def test_download_options_are_validated_before_get_file_request(tmp_path):
+    bot = Webot("test-token")
+    calls = []
+
+    async def api_call(method, **params):
+        calls.append((method, params))
+        return {"data": {"download_url": "https://cdn.example.test/file.bin"}}
+
+    bot.api_call = api_call
+
+    async def run():
+        for invalid_limit in (0, -1, True, 1.5, "1024"):
+            with pytest.raises(ValueError, match="max_bytes"):
+                await bot.download("file-id", tmp_path / "file.bin", max_bytes=invalid_limit)
+
+        for invalid_path in ("", "   ", None):
+            with pytest.raises(ValueError, match="save_as"):
+                await bot.download("file-id", invalid_path)
+
+    asyncio.run(run())
+    assert calls == []
+
+
+def test_download_options_reject_async_progress_callback_before_request(tmp_path):
+    bot = Webot("test-token")
+    calls = []
+
+    async def api_call(method, **params):
+        calls.append((method, params))
+        return {"data": {"download_url": "https://cdn.example.test/file.bin"}}
+
+    async def callback(received, total):
+        return None
+
+    bot.api_call = api_call
+
+    async def run():
+        with pytest.raises(TypeError, match="synchronous callable"):
+            await bot.download("file-id", tmp_path / "file.bin", progress_callback=callback)
+
+    asyncio.run(run())
+    assert calls == []
