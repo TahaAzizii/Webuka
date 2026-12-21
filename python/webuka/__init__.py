@@ -943,6 +943,11 @@ class Webot:
         )
 
     async def delete_message(self, chat_id: str, message_id: str) -> dict[str, Any]:
+        """Delete one message after validating its required identifiers."""
+        if not isinstance(chat_id, str) or not chat_id.strip():
+            raise ValueError("chat_id must be a non-empty string")
+        if not isinstance(message_id, str) or not message_id.strip():
+            raise ValueError("message_id must be a non-empty string")
         return await self.api_call(
             "deleteMessage", chat_id=chat_id, message_id=message_id
         )
