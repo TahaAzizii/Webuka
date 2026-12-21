@@ -673,6 +673,42 @@ def test_download_options_reject_async_progress_callback_before_request(tmp_path
 
 
 
+
+def test_download_preflight_failure_does_not_consume_rate_slot(tmp_path):
+    server = ThreadingHTTPServer(("127.0.0.1", 0), TransferHandler)
+    server.download_body = b"unused-download"
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address
+    bot = Webot(
+        "test-token",
+        base_url=f"http://{host}:{port}/v3",
+        max_requests_per_second=1,
+    )
+    destination = tmp_path / "already-there.bin"
+    destination.write_bytes(b"preserve-me")
+
+    try:
+        async def run():
+            await bot.api_call("echo")
+            started = time.monotonic()
+            with pytest.raises(RuntimeError, match="already exists"):
+                await bot._client.download_file(
+                    f"http://{host}:{port}/download", str(destination), None
+                )
+            elapsed = time.monotonic() - started
+            assert elapsed < 0.3, (
+                "local destination validation should happen before waiting "
+                f"for a network rate slot (elapsed {elapsed:.3f}s)"
+            )
+            assert destination.read_bytes() == b"preserve-me"
+
+        asyncio.run(run())
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+
 def test_native_download_never_replaces_existing_destination(tmp_path):
     server = ThreadingHTTPServer(("127.0.0.1", 0), TransferHandler)
     server.download_body = b"replacement-content"
