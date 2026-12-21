@@ -116,7 +116,7 @@ Webuka exposes additional group/member helpers (for example member/admin listing
 - [x] Async scheduled send, delayed edit/delete and Sync scheduled task handle
 - [x] Typed API/HTTP/transport/capacity/protocol/transfer errors with status-specific subclasses, structured `to_dict()` metadata, retryability hints and readable terminal formatting
 - [~] Structured error taxonomy plus native bounded retries for allowlisted read-only API calls (connect/timeout, interrupted response streams and 408/425/429/5xx, capped exponential backoff, integer and HTTP-date Retry-After, configurable retry count/delays); upload/download retries, structured logging and trace context remain
-- [x] Retry classification for idempotent `getUpdates` polling only
+- [x] Retry classification for idempotent `getUpdates` polling, including explicitly retryable API-level failures
 - [ ] Idempotency keys and safe retries for side-effecting API calls
 - [ ] Metrics/tracing hooks and performance benchmark suite
 - [~] Rust-native bounded update queue, chat grouping and handler matching; Python still orchestrates callback execution
