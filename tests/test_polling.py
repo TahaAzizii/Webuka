@@ -362,7 +362,7 @@ def test_polling_loop_deduplicates_same_and_repeated_batches():
     bot.get_updates = fake_get_updates
 
     @bot.on_message()
-    async def record(message):
+    async def record(instance, message):
         handled.append(message.message_id)
 
     asyncio.run(bot.start())
