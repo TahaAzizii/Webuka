@@ -992,6 +992,41 @@ def test_native_download_cleans_partial_file_after_chunked_disconnect(tmp_path):
         server.server_close()
 
 
+def test_download_callback_failure_removes_partial_temp_file(tmp_path):
+    server = ThreadingHTTPServer(("127.0.0.1", 0), TransferHandler)
+    server.download_body = b"callback-abort-payload" * 4096
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address
+    bot = Webot("test-token", base_url=f"http://{host}:{port}/v3")
+    destination = tmp_path / "callback-abort.bin"
+    callback_calls = []
+
+    def fail_after_first_chunk(received, total):
+        callback_calls.append((received, total))
+        raise ValueError("stop after writing a chunk")
+
+    try:
+        async def download():
+            await bot._client.download_file(
+                f"http://{host}:{port}/download",
+                str(destination),
+                None,
+                fail_after_first_chunk,
+            )
+
+        with pytest.raises(RuntimeError, match="progress callback failed"):
+            asyncio.run(download())
+        assert callback_calls
+        assert callback_calls[0][0] > 0
+        assert not destination.exists()
+        assert not list(tmp_path.glob(".callback-abort.bin.webuka-*.part"))
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+
+
 def test_native_download_cancellation_removes_temporary_file(tmp_path):
     started = threading.Event()
 
