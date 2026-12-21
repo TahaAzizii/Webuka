@@ -1161,9 +1161,9 @@ class Webot:
         meta_data: dict[str, Any] | None = None, **options: Any,
     ) -> dict[str, Any]:
         """Send image using Rubka-compatible positional options."""
+        path = options.pop("path", photo)
         if path:
             file_id = None
-        path = options.pop("path", photo)
         media_options = {
             "inline_keypad": inline_keypad,
             "chat_keypad": chat_keypad,
@@ -1332,6 +1332,7 @@ class Webot:
             source_name = str(path).replace("\\", "/").rsplit("/", 1)[-1]
             stem, suffix = (source_name.rsplit(".", 1) if "." in source_name else (source_name, ""))
             file_name = file_name or stem or "gif"
+            file_id = None
             if suffix.lower() != "gif" and not str(file_name).lower().endswith(".gif"):
                 file_name = f"{file_name}.gif"
             elif not str(file_name).lower().endswith(".gif"):
