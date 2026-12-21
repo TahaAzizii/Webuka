@@ -477,3 +477,52 @@ def test_send_gif_uses_rubika_file_media_and_gif_extension():
         ("chat-3", None, {"file_id": "stored-gif", "file_name": "gif.gif", "media_type": "File"}),
     ]
 
+
+
+def test_send_file_and_resend_keep_rubka_positional_contract():
+    bot = Webot("test-token")
+    captured = []
+
+    async def send_media(chat_id, path, **kwargs):
+        captured.append((chat_id, path, kwargs))
+        return {"status": "OK"}
+
+    bot.send_media = send_media
+
+    async def run():
+        await bot.send_file("chat-1", "local.bin", "stored-id", "caption", "name.bin",
+                            {"i": []}, {"c": []}, "reply", True, "New", "HTML", None)
+        await bot.re_send("chat-2", None, "stored-id", "again", "again.bin",
+                          {"i": []}, {"c": []}, "reply-2", False, "None", "Markdown", None)
+        assert captured[0][1] == "local.bin"
+        assert captured[0][2]["file_id"] is None
+        assert captured[0][2]["text"] == "caption"
+        assert captured[0][2]["file_name"] == "name.bin"
+        assert captured[1][1] is None
+        assert captured[1][2]["file_id"] == "stored-id"
+        assert captured[1][2]["text"] == "again"
+
+    asyncio.run(run())
+
+
+def test_send_gif_and_music_use_rubka_filename_rules():
+    bot = Webot("test-token")
+    captured = []
+
+    async def send_media(chat_id, path, **kwargs):
+        captured.append((path, kwargs))
+        return {"status": "OK"}
+
+    bot.send_media = send_media
+
+    async def run():
+        await bot.send_gif("chat-1", "animations/clip.gif", "existing", "caption")
+        await bot.send_music("chat-2", "audio/song.opus", "existing", "caption")
+        await bot.send_music("chat-3", file_id="music-id")
+        assert captured[0][1]["file_name"] == "clip.gif"
+        assert captured[0][1]["file_id"] is None
+        assert captured[1][1]["file_name"] == "song.opus"
+        assert captured[1][1]["file_id"] is None
+        assert captured[2][1]["file_name"] == "music.flac"
+
+    asyncio.run(run())
