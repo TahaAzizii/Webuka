@@ -539,7 +539,7 @@ impl NativeClient {
 
                 if let Some(err) = stream_failed {
                     if retry_safe && attempts < api_max_retries {
-                        tokio::time::sleep(backoff).await;
+                        tokio::time::sleep(jittered_retry_delay(backoff)).await;
                         attempts += 1;
                         backoff = (backoff * 2).min(api_retry_max_delay);
                         continue;
