@@ -1418,17 +1418,31 @@ class Webot:
             raise ProtocolError("getFile response did not contain a download_url")
         return url
 
-    async def _download_url(
-        self, download_url: str, save_as: str, *, max_bytes: int | None = None,
-        progress_callback: Any = None,
+    @staticmethod
+    def _validate_download_options(
+        save_as: Any, max_bytes: int | None, progress_callback: Any,
     ) -> str:
+        destination = str(save_as) if save_as is not None else ""
+        if not destination.strip():
+            raise ValueError("save_as must be a non-empty path")
+        if max_bytes is not None and (
+            isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or max_bytes <= 0
+        ):
+            raise ValueError("max_bytes must be a positive integer")
         if progress_callback is not None and (
             not callable(progress_callback) or inspect.iscoroutinefunction(progress_callback)
         ):
             raise TypeError("progress_callback must be a synchronous callable")
+        return destination
+
+    async def _download_url(
+        self, download_url: str, save_as: str, *, max_bytes: int | None = None,
+        progress_callback: Any = None,
+    ) -> str:
+        destination = self._validate_download_options(save_as, max_bytes, progress_callback)
         try:
             return await self._client.download_file(
-                download_url, str(save_as), max_bytes, progress_callback
+                download_url, destination, max_bytes, progress_callback
             )
         except RuntimeError as exc:
             raise translate_native_error(exc) from exc
@@ -1437,6 +1451,7 @@ class Webot:
         self, file_id: str, save_as: str, *, max_bytes: int | None = None,
         progress_callback: Any = None,
     ) -> str:
+        self._validate_download_options(save_as, max_bytes, progress_callback)
         download_url = self._extract_download_url(await self.get_file(file_id))
         return await self._download_url(
             download_url, save_as, max_bytes=max_bytes,
