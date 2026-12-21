@@ -44,8 +44,8 @@ class MockRubikaHandler(BaseHTTPRequestHandler):
             self.end_headers()
             return
 
-        if self.path.endswith("/slow"):
-            time.sleep(0.25)
+        if self.path.endswith("/slow") or self.server.delay_method == self.path.rsplit("/", 1)[-1]:
+            time.sleep(self.server.delay_seconds if self.server.delay_method else 0.25)
         if self.path.endswith("/redirect"):
             self.send_response(307)
             self.send_header("Location", self.path.rsplit("/", 1)[0] + "/echo")
@@ -94,6 +94,8 @@ def mock_api():
     server.drop_remaining = 0
     server.truncate_method = None
     server.truncate_remaining = 0
+    server.delay_method = None
+    server.delay_seconds = 0.0
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
 
@@ -470,6 +472,22 @@ def test_api_client_does_not_forward_payload_to_cross_origin_redirect():
         capture_thread.join(timeout=2)
         capture_server.server_close()
 
+
+def test_safe_read_method_retries_request_timeout(mock_api):
+    base_url, server = mock_api
+    server.delay_method = "getMe"
+    server.delay_seconds = 0.25
+    bot = Webot(
+        "local-token",
+        base_url=base_url,
+        timeout_seconds=0.1,
+        api_max_retries=1,
+    )
+
+    result = asyncio.run(bot.api_call("getMe"))
+
+    assert result == {"status": "OK", "data": {"accepted": True}}
+    assert server.request_counts["/v3/local-token/getMe"] == 2
 
 def test_safe_read_method_retries_transient_server_error(mock_api):
     base_url, server = mock_api
