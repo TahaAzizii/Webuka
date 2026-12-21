@@ -2360,6 +2360,14 @@ class Webot:
         """Request a graceful stop and interrupt an idle/in-flight poll."""
         self._request_stop()
 
+    async def close(self) -> None:
+        """Rubka-compatible graceful close for the Rust-backed client."""
+        await self.stop()
+
+    async def geteToken(self) -> dict[str, Any]:
+        """Compatibility spelling for checking the configured bot token."""
+        return await self.get_me()
+
     def run(
         self, *, poll_interval: float = 1.0, update_limit: int = 100,
         retry_initial_delay: float = 0.5, retry_max_delay: float = 30.0,
