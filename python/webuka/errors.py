@@ -328,6 +328,24 @@ def translate_native_error(exc: RuntimeError) -> WebukaError:
             hint="Check that the path exists and the process has permission and sufficient disk space.",
         )
 
+    if any(term in lowered for term in (
+        "certificate verify failed", "invalid certificate", "certificate has expired",
+        "tls handshake", "tls error", "ssl error",
+    )):
+        return NetworkTLSError(
+            message,
+            hint="Check the server certificate, system clock, trusted CA bundle and TLS configuration.",
+        )
+
+    if any(term in lowered for term in (
+        "dns error", "failed to lookup address", "name or service not known",
+        "temporary failure in name resolution", "no such host",
+    )):
+        return NetworkDNSError(
+            message,
+            hint="Check the hostname, DNS resolver and network configuration before retrying.",
+        )
+
     if is_transfer and ("transport error" in lowered or "response stream failed" in lowered):
         return NetworkConnectionError(
             message,
@@ -345,24 +363,6 @@ def translate_native_error(exc: RuntimeError) -> WebukaError:
         return NetworkTimeoutError(
             message, retryable=False,
             hint="The request outcome may be unknown; repeat only when the operation is known to be safe.",
-        )
-
-    if any(term in lowered for term in (
-        "certificate verify failed", "invalid certificate", "certificate has expired",
-        "tls handshake", "tls error", "ssl error",
-    )):
-        return NetworkTLSError(
-            message,
-            hint="Check the server certificate, system clock, trusted CA bundle and TLS configuration.",
-        )
-
-    if any(term in lowered for term in (
-        "dns error", "failed to lookup address", "name or service not known",
-        "temporary failure in name resolution", "no such host",
-    )):
-        return NetworkDNSError(
-            message,
-            hint="Check the hostname, DNS resolver and network configuration before retrying.",
         )
 
     if "transport error" in lowered or "response stream failed" in lowered:
