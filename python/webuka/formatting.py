@@ -205,7 +205,7 @@ def parse_text_metadata(text: str, parse_mode: str = "Markdown") -> dict[str, An
             (r"<(?:i|em)>(.*?)</(?:i|em)>", r"__\1__"),
             (r"<u>(.*?)</u>", r"--\1--"),
             (r"<(?:s|strike|del)>(.*?)</(?:s|strike|del)>", r"~~\1~~"),
-            (r"<code>(.*?)</code>", r"\`\1\`"),
+            (r"<code>(.*?)</code>", "`\\1`"),
             (r"<blockquote>(.*?)</blockquote>", r"$\1$"),
             (r'<a\s+href=["\'](.*?)["\']>(.*?)</a>', r"[\2](\1)"),
             (r"<br\s*/?>", "\n"),
