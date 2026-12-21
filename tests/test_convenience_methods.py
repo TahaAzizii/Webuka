@@ -501,6 +501,51 @@ def test_get_name_and_username_match_rubka_chat_response_helpers():
     asyncio.run(run())
 
 
+def test_send_bulk_message_matches_rubka_result_mapping_and_error_isolation():
+    bot = Webot("test-token")
+    calls = []
+
+    async def send_message(chat_id, text, **options):
+        calls.append((chat_id, text, options))
+        if chat_id == "bad":
+            raise RuntimeError("delivery failed")
+        return {"chat_id": chat_id, "text": text}
+
+    bot.send_message = send_message
+
+    async def run():
+        result = await bot.send_bulk_message(
+            ["one", "bad", "two"], "hello", 2, 0, False, disable_notification=True
+        )
+        assert result == {
+            "one": {"chat_id": "one", "text": "hello"},
+            "bad": None,
+            "two": {"chat_id": "two", "text": "hello"},
+        }
+        assert await bot.send_bulk_message([], "hello") == {}
+
+    asyncio.run(run())
+    assert calls == [
+        ("one", "hello", {"disable_notification": True}),
+        ("bad", "hello", {"disable_notification": True}),
+        ("two", "hello", {"disable_notification": True}),
+    ]
+
+
+def test_send_bulk_message_rejects_non_boolean_log_errors():
+    bot = Webot("test-token")
+
+    async def run():
+        try:
+            await bot.send_bulk_message(["chat-1"], "hello", log_errors=1)
+        except TypeError as exc:
+            assert "log_errors" in str(exc)
+        else:
+            raise AssertionError("log_errors must be a boolean")
+
+    asyncio.run(run())
+
+
 def test_get_name_preserves_rubka_fallback_when_get_chat_fails():
     bot = Webot("test-token")
 
