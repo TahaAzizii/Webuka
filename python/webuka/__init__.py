@@ -1072,8 +1072,9 @@ class Webot:
         allowed = {"File", "Image", "Voice", "Music", "Gif", "Video"}
         if media_type not in allowed:
             raise ValueError(f"media_type must be one of: {', '.join(sorted(allowed))}")
-        if (path is None) == (file_id is None):
-            raise ValueError("provide exactly one of path or file_id")
+        if path is None and file_id is None:
+            raise ValueError("provide a local path or an existing file_id")
+        # Rubka prefers file_id when both an original path and reusable ID are supplied.
         if file_id is not None:
             if not isinstance(file_id, str) or not file_id.strip():
                 raise ValueError("file_id must be a non-empty string")
