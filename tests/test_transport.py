@@ -307,6 +307,40 @@ def test_concurrent_api_calls_respect_global_rate_spacing(mock_api):
     gaps = [later - earlier for earlier, later in zip(timestamps, timestamps[1:])]
     assert all(gap >= 0.15 for gap in gaps), f"rate-limit spacing was violated: {gaps}"
 
+
+def test_failed_request_slot_acquisition_releases_transfer_capacity(mock_api, tmp_path):
+    base_url, server = mock_api
+    bot = Webot(
+        "local-token",
+        base_url=base_url,
+        max_concurrent_requests=1,
+        max_concurrent_transfers=1,
+    )
+    source = tmp_path / "small-upload.bin"
+    source.write_bytes(b"upload-after-capacity-recovery")
+
+    async def run():
+        active_request = asyncio.create_task(bot.api_call("slow"))
+        deadline = time.monotonic() + 2
+        while server.request_counts.get("/v3/local-token/slow", 0) == 0:
+            if time.monotonic() >= deadline:
+                raise AssertionError("slow API request did not reach the server")
+            await asyncio.sleep(0.005)
+
+        with pytest.raises(RuntimeError, match="request capacity reached"):
+            await bot._client.upload_file(
+                f"{base_url}/upload", str(source), None, "application/octet-stream"
+            )
+
+        await active_request
+        result = await bot._client.upload_file(
+            f"{base_url}/upload", str(source), None, "application/octet-stream"
+        )
+        assert result["status"] == "OK"
+        assert server.request_counts["/upload"] == 1
+
+    asyncio.run(run())
+
 def test_request_capacity_rejects_overload_without_queueing(mock_api):
     base_url, server = mock_api
     bot = Webot("local-token", base_url=base_url, max_concurrent_requests=1)
