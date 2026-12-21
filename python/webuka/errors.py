@@ -67,11 +67,12 @@ class WebukaError(RuntimeError):
             lines.append(f"Request ID: {self.request_id}")
         if self.hint:
             lines.append(f"Hint: {self.hint}")
-        if self.retryable:
-            advice = "Retry may succeed; use bounded retry with backoff."
-            if self.retry_after is not None:
-                advice = f"Retry may succeed after {self.retry_after:g} seconds."
-            lines.append(advice)
+        if self.retry_after is not None:
+            lines.append(
+                f"Server suggested waiting {self.retry_after:g} seconds before another attempt; repeat only if the operation is safe."
+            )
+        elif self.retryable:
+            lines.append("Retry may succeed; use bounded retry with backoff.")
         rendered = "\n".join(lines)
         if (
             getattr(sys.stderr, "isatty", lambda: False)()
