@@ -284,3 +284,48 @@ def test_send_message_empty_explicit_metadata_uses_default_parser_like_rubka():
     asyncio.run(bot.send_message("chat-1", "**hello**", meta_data={}))
     assert calls[0]["text"] == "hello"
     assert calls[0]["metadata"]["meta_data_parts"][0]["type"] == "Bold"
+
+
+def test_send_sticker_accepts_rubka_positional_options():
+    bot = Webot("test-token")
+    calls = []
+
+    async def api_call(method, **params):
+        calls.append((method, params))
+        return {"ok": True}
+
+    bot.api_call = api_call
+    asyncio.run(bot.send_sticker(
+        "chat-1", "sticker-1", {"rows": []}, True,
+        {"buttons": []}, "reply-1", "New",
+    ))
+    assert calls == [("sendSticker", {
+        "chat_id": "chat-1",
+        "sticker_id": "sticker-1",
+        "chat_keypad": {"rows": []},
+        "disable_notification": True,
+        "inline_keypad": {"buttons": []},
+        "reply_to_message_id": "reply-1",
+        "chat_keypad_type": "New",
+    })]
+
+
+def test_send_sticker_preserves_rubka_optional_none_fields():
+    bot = Webot("test-token")
+    calls = []
+
+    async def api_call(method, **params):
+        calls.append(params)
+        return {"ok": True}
+
+    bot.api_call = api_call
+    asyncio.run(bot.send_sticker("chat-1", "sticker-1"))
+    assert calls[0] == {
+        "chat_id": "chat-1",
+        "sticker_id": "sticker-1",
+        "chat_keypad": None,
+        "disable_notification": False,
+        "inline_keypad": None,
+        "reply_to_message_id": None,
+        "chat_keypad_type": None,
+    }
