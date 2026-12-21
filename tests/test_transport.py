@@ -509,6 +509,34 @@ def test_rate_limiter_applies_between_429_retry_attempts(mock_api):
         f"observed only {gap:.3f}s between attempts"
     )
 
+def test_concurrent_429_retries_respect_global_rate_spacing(mock_api):
+    base_url, server = mock_api
+    server.retry_method = "getMe"
+    server.retry_status = 429
+    server.retry_after = "0"
+    server.failures_remaining = 5
+    bot = Webot(
+        "local-token",
+        base_url=base_url,
+        max_requests_per_second=5,
+        max_concurrent_requests=10,
+        api_max_retries=1,
+    )
+
+    async def run_all():
+        return await asyncio.gather(*(bot.api_call("getMe") for _ in range(5)))
+
+    results = asyncio.run(run_all())
+
+    assert all(result["status"] == "OK" for result in results)
+    timestamps = sorted(server.request_times)
+    assert len(timestamps) == 10
+    gaps = [right - left for left, right in zip(timestamps, timestamps[1:])]
+    assert min(gaps) >= 0.15, (
+        "concurrent initial attempts and retries must share one global rate gate; "
+        f"smallest observed gap was {min(gaps):.3f}s"
+    )
+
 def test_safe_read_method_honors_retry_after_seconds(mock_api):
     base_url, server = mock_api
     server.retry_method = "getMe"
