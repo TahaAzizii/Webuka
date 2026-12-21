@@ -481,17 +481,20 @@ class Webot:
 
         latitude_value = coordinate(latitude, "latitude", -90.0, 90.0)
         longitude_value = coordinate(longitude, "longitude", -180.0, 180.0)
-        return await self.api_call(
-            "sendLocation",
-            chat_id=chat_id,
-            latitude=latitude_value,
-            longitude=longitude_value,
-            disable_notification=disable_notification,
-            inline_keypad=inline_keypad,
-            reply_to_message_id=reply_to_message_id,
-            chat_keypad_type=chat_keypad_type,
-            **params,
-        )
+        payload: dict[str, Any] = {
+            "chat_id": chat_id,
+            "latitude": latitude_value,
+            "longitude": longitude_value,
+            "disable_notification": disable_notification,
+        }
+        if inline_keypad:
+            payload["inline_keypad"] = inline_keypad
+        if reply_to_message_id:
+            payload["reply_to_message_id"] = reply_to_message_id
+        if chat_keypad_type:
+            payload["chat_keypad_type"] = chat_keypad_type
+        payload.update(params)
+        return await self.api_call("sendLocation", **payload)
 
     async def send_contact(
         self, chat_id: str, first_name: str, last_name: str, phone_number: str,
