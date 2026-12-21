@@ -2924,31 +2924,35 @@ mod redirect_policy_tests {
             .expect("temporary payload must be written");
         drop(file);
 
-        let (started_tx, started_rx) = std::sync::mpsc::sync_channel(0);
-        let (release_tx, release_rx) = std::sync::mpsc::sync_channel(0);
-        let (completed_tx, completed_rx) = std::sync::mpsc::sync_channel(0);
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+        let (completed_tx, completed_rx) = tokio::sync::oneshot::channel();
         let task = runtime.spawn(publish_download_file_with(
             temporary.clone(),
             destination.clone(),
             guard,
             move |temporary, destination| {
                 started_tx.send(()).expect("test must still be waiting");
-                release_rx.recv().expect("test must release publication");
+                release_rx
+                    .blocking_recv()
+                    .expect("test must release publication");
                 publish_download_file_sync(temporary, destination)
             },
             Some(completed_tx),
         ));
 
-        started_rx
-            .recv()
-            .expect("blocking publication worker must start");
-        task.abort();
-        release_tx
-            .send(())
-            .expect("blocking publication worker must be released");
-        completed_rx
-            .recv()
-            .expect("worker must drop its guard before reporting completion");
+        runtime.block_on(async {
+            started_rx
+                .await
+                .expect("blocking publication worker must start");
+            task.abort();
+            release_tx
+                .send(())
+                .expect("blocking publication worker must be released");
+            completed_rx
+                .await
+                .expect("worker must drop its guard before reporting completion");
+        });
 
         assert!(
             !temporary.exists(),
