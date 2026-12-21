@@ -1161,6 +1161,8 @@ class Webot:
         meta_data: dict[str, Any] | None = None, **options: Any,
     ) -> dict[str, Any]:
         """Send image using Rubka-compatible positional options."""
+        if path:
+            file_id = None
         path = options.pop("path", photo)
         media_options = {
             "inline_keypad": inline_keypad,
@@ -1190,6 +1192,8 @@ class Webot:
         meta_data: dict[str, Any] | None = None, **options: Any,
     ) -> dict[str, Any]:
         """Send video using Rubka-compatible positional options."""
+        if path:
+            file_id = None
         
         media_options = {
             "inline_keypad": inline_keypad,
@@ -1219,6 +1223,8 @@ class Webot:
         meta_data: dict[str, Any] | None = None, **options: Any,
     ) -> dict[str, Any]:
         """Send file using Rubka-compatible positional options."""
+        if path:
+            file_id = None
         
         media_options = {
             "inline_keypad": inline_keypad,
@@ -1248,6 +1254,8 @@ class Webot:
         meta_data: dict[str, Any] | None = None, **options: Any,
     ) -> dict[str, Any]:
         """Send music using Rubka-compatible file naming and positional options."""
+        if path:
+            file_id = None
         valid_extensions = {"ogg", "oga", "opus", "flac"}
         extension = "flac"
         if path:
@@ -1289,6 +1297,8 @@ class Webot:
         meta_data: dict[str, Any] | None = None, **options: Any,
     ) -> dict[str, Any]:
         """Send voice using Rubka-compatible positional options."""
+        if path:
+            file_id = None
         
         media_options = {
             "inline_keypad": inline_keypad,
@@ -1318,7 +1328,6 @@ class Webot:
         meta_data: dict[str, Any] | None = None, **options: Any,
     ) -> dict[str, Any]:
         """Send a GIF with Rubka-compatible positional options."""
-        from pathlib import PurePath
         if path:
             source_name = str(path).replace("\\", "/").rsplit("/", 1)[-1]
             stem, suffix = (source_name.rsplit(".", 1) if "." in source_name else (source_name, ""))
