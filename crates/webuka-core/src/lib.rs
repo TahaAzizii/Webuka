@@ -2966,6 +2966,48 @@ mod redirect_policy_tests {
     }
 
     #[test]
+    fn publication_worker_panic_drops_owned_temporary_file() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("Tokio test runtime must build");
+        let nonce = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let stem = format!("webuka-publish-panic-{}-{nonce}", std::process::id());
+        let temporary = std::env::temp_dir().join(format!("{stem}.part"));
+        let destination = std::env::temp_dir().join(format!("{stem}.bin"));
+        let mut guard = TemporaryDownloadFile::new(temporary.clone());
+        let mut file = guard.create_new().expect("temporary file must be created");
+        std::io::Write::write_all(&mut file, b"must-be-cleaned")
+            .expect("temporary payload must be written");
+        drop(file);
+
+        let result = runtime.block_on(publish_download_file_with(
+            temporary.clone(),
+            destination.clone(),
+            guard,
+            |_, _| -> std::io::Result<()> {
+                panic!("injected publication worker panic");
+            },
+            None,
+        ));
+
+        assert!(
+            result.is_err(),
+            "worker panic must be surfaced as a publication error"
+        );
+        assert!(
+            !temporary.exists(),
+            "unwinding the blocking worker must drop its cleanup guard"
+        );
+        assert!(
+            !destination.exists(),
+            "a panicking publication worker must not create a destination"
+        );
+    }
+
+    #[test]
     fn download_publication_collision_preserves_destination_and_cleans_temp() {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
