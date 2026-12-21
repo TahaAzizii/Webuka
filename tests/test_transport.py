@@ -134,6 +134,49 @@ def test_response_body_limit_is_enforced(mock_api):
         asyncio.run(bot.api_call("echo"))
 
 
+def test_cancelled_api_retry_wait_releases_capacity_and_stops_retrying(mock_api):
+    base_url, server = mock_api
+    server.retry_method = "getMe"
+    server.retry_status = 503
+    server.retry_after = "1"
+    server.failures_remaining = 1
+    bot = Webot(
+        "local-token",
+        base_url=base_url,
+        max_concurrent_requests=1,
+        api_max_retries=2,
+    )
+
+    async def run():
+        first = asyncio.create_task(bot.api_call("getMe"))
+        try:
+            # The first response is a retryable 503 with a one-second Retry-After.
+            for _ in range(50):
+                if server.request_counts.get("/v3/local-token/getMe", 0):
+                    break
+                await asyncio.sleep(0.01)
+            assert server.request_counts.get("/v3/local-token/getMe", 0) == 1
+            await asyncio.sleep(0.05)
+            first.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await first
+
+            # Cancellation must drop the retry sleep and release the request slot.
+            result = await bot.api_call("echo")
+            assert result == {"status": "OK", "data": {"accepted": True}}
+            await asyncio.sleep(1.05)
+            assert server.request_counts["/v3/local-token/getMe"] == 1
+        finally:
+            if not first.done():
+                first.cancel()
+                try:
+                    await first
+                except asyncio.CancelledError:
+                    pass
+
+    asyncio.run(run())
+
+
 def test_request_capacity_rejects_overload_without_queueing(mock_api):
     base_url, server = mock_api
     bot = Webot("local-token", base_url=base_url, max_concurrent_requests=1)
