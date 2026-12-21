@@ -585,31 +585,27 @@ class Webot:
         return await self.api.get_admin_permissions(**params)
 
     async def get_name(self, chat_id: str) -> str:
-        """Return a chat's display name, matching Rubka's convenience helper."""
-        if not isinstance(chat_id, str) or not chat_id.strip():
-            raise ValueError("chat_id must be a non-empty string")
-        response = await self.get_chat(chat_id)
-        chat = response.get("data", {}).get("chat", {})
-        if not isinstance(chat, dict):
+        """Return a display name; preserve Rubka's 'null' fallback on errors."""
+        try:
+            chat = await self.get_chat(chat_id)
+            chat_info = chat.get("data", {}).get("chat", {})
+            chat_type = chat_info.get("chat_type", "").lower()
+            if chat_type == "user":
+                first_name = chat_info.get("first_name", "")
+                last_name = chat_info.get("last_name", "")
+                full_name = f"{first_name} {last_name}".strip()
+                return full_name if full_name else "null"
+            if chat_type in {"group", "channel"}:
+                title = chat_info.get("title", "")
+                return title if title else "null"
             return "null"
-        chat_type = str(chat.get("chat_type", "")).lower()
-        if chat_type == "user":
-            first_name = chat.get("first_name") or ""
-            last_name = chat.get("last_name") or ""
-            return f"{first_name} {last_name}".strip() or "null"
-        if chat_type in {"group", "channel"}:
-            return chat.get("title") or "null"
-        return "null"
+        except Exception:
+            return "null"
 
-    async def get_username(self, chat_id: str) -> str:
-        """Return a chat username, or the legacy 'None' fallback."""
-        if not isinstance(chat_id, str) or not chat_id.strip():
-            raise ValueError("chat_id must be a non-empty string")
-        response = await self.get_chat(chat_id)
-        chat = response.get("data", {}).get("chat", {})
-        if not isinstance(chat, dict):
-            return "None"
-        return chat.get("username") or "None"
+    async def get_username(self, chat_id: str) -> str | None:
+        """Return the username, preserving Rubka's missing-key fallback."""
+        chat_info = await self.get_chat(chat_id)
+        return chat_info.get("data", {}).get("chat", {}).get("username", "None")
 
     async def set_chat_title(self, **params: Any) -> dict[str, Any]:
         return await self.api.set_chat_title(**params)
