@@ -1,7 +1,8 @@
 import asyncio
 import json
-from email.utils import formatdate
+import socket
 import threading
+from email.utils import formatdate
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -16,6 +17,19 @@ class MockRubikaHandler(BaseHTTPRequestHandler):
         payload = self.rfile.read(length)
         self.server.last_request = (self.path, json.loads(payload or b"{}"))
         self.server.request_counts[self.path] = self.server.request_counts.get(self.path, 0) + 1
+
+        if (
+            self.server.drop_method == self.path.rsplit("/", 1)[-1]
+            and self.server.drop_remaining > 0
+        ):
+            self.server.drop_remaining -= 1
+            self.close_connection = True
+            try:
+                self.connection.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            self.connection.close()
+            return
 
         if (
             self.server.retry_method == self.path.rsplit("/", 1)[-1]
@@ -74,6 +88,8 @@ def mock_api():
     server.retry_status = 503
     server.retry_after = "0"
     server.failures_remaining = 0
+    server.drop_method = None
+    server.drop_remaining = 0
     server.truncate_method = None
     server.truncate_remaining = 0
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -117,6 +133,128 @@ def test_response_body_limit_is_enforced(mock_api):
     with pytest.raises(RuntimeError, match="exceeded configured limit"):
         asyncio.run(bot.api_call("echo"))
 
+
+def test_cancelled_api_retry_wait_releases_capacity_and_stops_retrying(mock_api):
+    base_url, server = mock_api
+    server.retry_method = "getMe"
+    server.retry_status = 503
+    server.retry_after = "1"
+    server.failures_remaining = 1
+    bot = Webot(
+        "local-token",
+        base_url=base_url,
+        max_concurrent_requests=1,
+        api_max_retries=2,
+    )
+
+    async def run():
+        first = asyncio.create_task(bot.api_call("getMe"))
+        try:
+            # The first response is a retryable 503 with a one-second Retry-After.
+            for _ in range(50):
+                if server.request_counts.get("/v3/local-token/getMe", 0):
+                    break
+                await asyncio.sleep(0.01)
+            assert server.request_counts.get("/v3/local-token/getMe", 0) == 1
+            await asyncio.sleep(0.05)
+            first.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await first
+
+            # Cancellation must drop the retry sleep and release the request slot.
+            result = await bot.api_call("echo")
+            assert result == {"status": "OK", "data": {"accepted": True}}
+            await asyncio.sleep(1.05)
+            assert server.request_counts["/v3/local-token/getMe"] == 1
+        finally:
+            if not first.done():
+                first.cancel()
+                try:
+                    await first
+                except asyncio.CancelledError:
+                    pass
+
+    asyncio.run(run())
+
+
+
+def test_cancelled_api_response_stream_releases_capacity_and_stops_reading():
+    chunk_sent = threading.Event()
+    release = threading.Event()
+
+    class StreamingHandler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            self.rfile.read(length)
+            self.server.request_counts[self.path] = self.server.request_counts.get(self.path, 0) + 1
+            if self.path.endswith("/getMe"):
+                body = b'{"status":"OK","data":{"accepted":true}}'
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body[:10])
+                self.wfile.flush()
+                chunk_sent.set()
+                release.wait(timeout=5)
+                try:
+                    self.wfile.write(body[10:])
+                    self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+                return
+
+            body = b'{"status":"OK","data":{"accepted":true}}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), StreamingHandler)
+    server.request_counts = {}
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address
+    bot = Webot(
+        "local-token",
+        base_url=f"http://{host}:{port}/v3",
+        max_concurrent_requests=1,
+        api_max_retries=2,
+    )
+
+    async def run():
+        first = asyncio.create_task(bot.api_call("getMe"))
+        try:
+            assert await asyncio.to_thread(chunk_sent.wait, 3)
+            first.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await first
+
+            # The response stream is still incomplete, but cancellation must
+            # close its future and release the only request slot immediately.
+            result = await bot.api_call("echo")
+            assert result == {"status": "OK", "data": {"accepted": True}}
+            assert server.request_counts.get("/v3/local-token/getMe", 0) == 1
+        finally:
+            release.set()
+            if not first.done():
+                first.cancel()
+                try:
+                    await first
+                except asyncio.CancelledError:
+                    pass
+
+    try:
+        asyncio.run(run())
+    finally:
+        release.set()
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
 
 def test_request_capacity_rejects_overload_without_queueing(mock_api):
     base_url, server = mock_api
@@ -186,17 +324,15 @@ def test_http_error_status_wins_over_response_body_size_limit(mock_api):
 
 
 
-def test_api_client_follows_same_origin_redirects(mock_api):
+def test_api_client_does_not_replay_request_on_same_origin_redirect(mock_api):
     base_url, server = mock_api
     bot = Webot("local-token", base_url=base_url)
 
-    result = asyncio.run(bot.api_call("redirect", value="safe"))
+    with pytest.raises(RuntimeError, match=r"HTTP error: 307"):
+        asyncio.run(bot.api_call("redirect", value="side-effect"))
 
-    assert result == {"status": "OK", "data": {"accepted": True}}
-    assert server.last_request == (
-        "/v3/local-token/echo",
-        {"value": "safe"},
-    )
+    assert server.request_counts["/v3/local-token/redirect"] == 1
+    assert server.request_counts.get("/v3/local-token/echo", 0) == 0
 
 
 def test_api_client_does_not_forward_payload_to_cross_origin_redirect():
@@ -278,6 +414,32 @@ def test_safe_read_method_honors_retry_after_seconds(mock_api):
     assert result["status"] == "OK"
     assert elapsed >= 0.95
     assert server.request_counts["/v3/local-token/getMe"] == 2
+
+
+def test_side_effecting_method_is_not_retried_after_connection_drops(mock_api):
+    base_url, server = mock_api
+    server.drop_method = "sendMessage"
+    server.drop_remaining = 1
+    bot = Webot("local-token", base_url=base_url)
+
+    with pytest.raises(RuntimeError, match="transport error"):
+        asyncio.run(bot.api_call("sendMessage", chat_id="chat-1", text="hello"))
+
+    # The server received the side-effecting request before the connection was
+    # dropped. Replaying it automatically could duplicate the operation.
+    assert server.request_counts["/v3/local-token/sendMessage"] == 1
+
+
+def test_safe_read_method_retries_after_connection_drops(mock_api):
+    base_url, server = mock_api
+    server.drop_method = "getChat"
+    server.drop_remaining = 1
+    bot = Webot("local-token", base_url=base_url)
+
+    result = asyncio.run(bot.api_call("getChat", chat_id="chat-1"))
+
+    assert result == {"status": "OK", "data": {"accepted": True}}
+    assert server.request_counts["/v3/local-token/getChat"] == 2
 
 
 def test_side_effecting_method_is_not_retried_on_server_error(mock_api):

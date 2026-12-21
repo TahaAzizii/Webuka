@@ -16,13 +16,37 @@ use tokio::sync::{Mutex, Semaphore};
 use tokio::time::Instant;
 use tokio_util::io::ReaderStream;
 
-struct TemporaryDownloadFile(PathBuf);
+struct TemporaryDownloadFile {
+    path: PathBuf,
+    owns_file: bool,
+}
+
+impl TemporaryDownloadFile {
+    fn new(path: PathBuf) -> Self {
+        Self {
+            path,
+            owns_file: false,
+        }
+    }
+
+    fn create_new(&mut self) -> std::io::Result<std::fs::File> {
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&self.path)?;
+        // Keep creation and ownership registration in one synchronous operation.
+        self.owns_file = true;
+        Ok(file)
+    }
+}
 
 impl Drop for TemporaryDownloadFile {
     fn drop(&mut self) {
-        // This runs even when the enclosing Tokio future is cancelled/dropped.
-        // The temporary path is unique and never points at the published destination.
-        let _ = std::fs::remove_file(&self.0);
+        // Never remove a path unless create_new succeeded and this transfer owns it.
+        // Drop still runs when the enclosing Tokio future is cancelled.
+        if self.owns_file {
+            let _ = std::fs::remove_file(&self.path);
+        }
     }
 }
 
@@ -178,16 +202,8 @@ fn redirect_is_allowed(previous: &[Url], next: &Url) -> bool {
     next.scheme() == "http" && initial_local_http && is_loopback_host(next)
 }
 
-fn same_origin_redirect_is_allowed(previous: &[Url], next: &Url) -> bool {
-    if !next.username().is_empty() || next.password().is_some() {
-        return false;
-    }
-    previous.last().is_some_and(|current| {
-        current.scheme() == next.scheme()
-            && current.host_str() == next.host_str()
-            && current.port_or_known_default() == next.port_or_known_default()
-    })
-}
+const TRANSFER_TOTAL_TIMEOUT_SECONDS: f64 = 300.0;
+const TRANSFER_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 
 fn build_http_client(
     timeout_seconds: f64,
@@ -199,11 +215,11 @@ fn build_http_client(
             if attempt.previous().len() >= 10 {
                 return attempt.stop();
             }
-            let allowed = if allow_cross_origin_https {
-                redirect_is_allowed(attempt.previous(), attempt.url())
-            } else {
-                same_origin_redirect_is_allowed(attempt.previous(), attempt.url())
-            };
+            // API calls and uploads are never redirected: even a same-origin
+            // 307/308 can replay a side-effecting request after ambiguous delivery.
+            // Only downloads may follow the explicitly constrained HTTPS CDN policy.
+            let allowed = allow_cross_origin_https
+                && redirect_is_allowed(attempt.previous(), attempt.url());
             if allowed {
                 attempt.follow()
             } else {
@@ -258,6 +274,7 @@ struct NativeClient {
     base_url: Url,
     token: String,
     client: Client,
+    upload_client: Client,
     download_client: Client,
     request_slots: Arc<Semaphore>,
     transfer_slots: Arc<Semaphore>,
@@ -383,11 +400,20 @@ impl NativeClient {
             base.set_path(&path);
         }
 
-        // API and upload requests can carry credentials or private payloads.
-        // They may redirect only within the same origin.
+        // API calls keep the caller's timeout. File transfers get a longer total
+        // budget so large files on slow connections are not cut off by API timing.
         let client = build_http_client(timeout_seconds, max_concurrent_requests, false)?;
+        let upload_client = build_http_client(
+            TRANSFER_TOTAL_TIMEOUT_SECONDS,
+            max_concurrent_requests,
+            false,
+        )?;
         // Downloads carry no API payload and may legitimately redirect to a CDN.
-        let download_client = build_http_client(timeout_seconds, max_concurrent_requests, true)?;
+        let download_client = build_http_client(
+            TRANSFER_TOTAL_TIMEOUT_SECONDS,
+            max_concurrent_requests,
+            true,
+        )?;
 
         let rate_limit_interval = if max_requests_per_second == 0.0 {
             None
@@ -399,6 +425,7 @@ impl NativeClient {
             base_url: base,
             token,
             client,
+            upload_client,
             download_client,
             request_slots: Arc::new(Semaphore::new(max_concurrent_requests)),
             transfer_slots: Arc::new(Semaphore::new(max_concurrent_transfers)),
@@ -485,25 +512,28 @@ impl NativeClient {
                 if !status.is_success() {
                     let retryable_status = matches!(status.as_u16(), 408 | 425 | 429)
                         || status.is_server_error();
+                    let retry_after_header = response
+                        .headers()
+                        .get(reqwest::header::RETRY_AFTER)
+                        .and_then(|value| value.to_str().ok())
+                        .map(str::trim);
+                    let retry_delay = retry_after_header.and_then(|value| {
+                        value.parse::<u64>().ok().map(Duration::from_secs).or_else(|| {
+                            httpdate::parse_http_date(value)
+                                .ok()
+                                .and_then(|deadline| deadline.duration_since(SystemTime::now()).ok())
+                        })
+                    });
+                    let retry_after_metadata = retry_delay.map(|delay| {
+                        format!("; Retry-After-Seconds: {:.3}", delay.as_secs_f64())
+                    }).unwrap_or_default();
 
                     if retry_safe && retryable_status && attempts < api_max_retries {
-                        let retry_after_header = response
-                            .headers()
-                            .get(reqwest::header::RETRY_AFTER)
-                            .and_then(|value| value.to_str().ok())
-                            .map(str::trim);
-                        let retry_delay = retry_after_header.and_then(|value| {
-                            value.parse::<u64>().ok().map(Duration::from_secs).or_else(|| {
-                                httpdate::parse_http_date(value)
-                                    .ok()
-                                    .and_then(|deadline| deadline.duration_since(SystemTime::now()).ok())
-                            })
-                        });
                         // Never retry earlier than a valid server-provided Retry-After.
                         // If it exceeds our configured wait budget, return the HTTP error.
                         if retry_delay.is_some_and(|delay| delay > api_retry_max_after) {
                             return Err(PyRuntimeError::new_err(format!(
-                                "Rubika API HTTP error: {status}"
+                                "Rubika API HTTP error: {status}{retry_after_metadata}"
                             )));
                         }
                         drop(response);
@@ -514,7 +544,7 @@ impl NativeClient {
                     }
 
                     return Err(PyRuntimeError::new_err(format!(
-                        "Rubika API HTTP error: {status}"
+                        "Rubika API HTTP error: {status}{retry_after_metadata}"
                     )));
                 }
 
@@ -646,7 +676,7 @@ impl NativeClient {
                     "Webuka request capacity reached; retry after an active request completes",
                 )
             })?;
-        let client = self.client.clone();
+        let client = self.upload_client.clone();
         let rate_gate = Arc::clone(&self.rate_gate);
         let rate_limit_interval = self.rate_limit_interval;
         let limit = self.max_upload_bytes;
@@ -677,6 +707,8 @@ impl NativeClient {
             let detected_content_type = infer_upload_content_type(&path, &header[..header_len]);
             let content_type = content_type.unwrap_or_else(|| detected_content_type.to_owned());
             let mut uploaded = 0_u64;
+            let callback_failure = Arc::new(std::sync::Mutex::new(None::<String>));
+            let stream_callback_failure = Arc::clone(&callback_failure);
             let progress_stream = ReaderStream::new(file.take(size)).map(move |chunk| {
                 match chunk {
                     Ok(bytes) => {
@@ -686,8 +718,12 @@ impl NativeClient {
                                 callback.call1(py, (uploaded, size)).map(|_| ())
                             });
                             if let Err(err) = callback_result {
+                                let message = err.to_string();
+                                if let Ok(mut failure) = stream_callback_failure.lock() {
+                                    *failure = Some(message.clone());
+                                }
                                 return Err(std::io::Error::other(format!(
-                                    "Upload progress callback failed: {err}"
+                                    "Upload progress callback failed: {message}"
                                 )));
                             }
                         }
@@ -710,10 +746,20 @@ impl NativeClient {
                 .send()
                 .await
                 .map_err(|err| {
-                    PyRuntimeError::new_err(format!(
-                        "Rubika upload transport error: {}",
-                        err.without_url()
-                    ))
+                    let callback_message = callback_failure
+                        .lock()
+                        .ok()
+                        .and_then(|failure| failure.clone());
+                    if let Some(message) = callback_message {
+                        PyRuntimeError::new_err(format!(
+                            "Upload progress callback failed: {message}"
+                        ))
+                    } else {
+                        PyRuntimeError::new_err(format!(
+                            "Rubika upload transport error: {}",
+                            err.without_url()
+                        ))
+                    }
                 })?;
             let status = response.status();
             if response
@@ -726,7 +772,15 @@ impl NativeClient {
             }
             let mut stream = response.bytes_stream();
             let mut bytes = Vec::with_capacity(4096);
-            while let Some(chunk) = stream.next().await {
+            loop {
+                let next_chunk = tokio::time::timeout(TRANSFER_IDLE_TIMEOUT, stream.next())
+                    .await
+                    .map_err(|_| {
+                        PyRuntimeError::new_err(
+                            "Upload response stream timed out while waiting for the next chunk",
+                        )
+                    })?;
+                let Some(chunk) = next_chunk else { break };
                 let chunk = chunk.map_err(|err| {
                     PyRuntimeError::new_err(format!(
                         "Upload response stream failed: {}",
@@ -838,7 +892,7 @@ impl NativeClient {
 
             // RAII cleanup is required because cancellation drops this future before
             // the normal async error-cleanup path can run.
-            let _temporary_guard = TemporaryDownloadFile(temporary.clone());
+            let mut temporary_guard = TemporaryDownloadFile::new(temporary.clone());
             let result: PyResult<String> = async {
                 let response = client.get(url).send().await.map_err(|err| {
                     PyRuntimeError::new_err(format!(
@@ -860,20 +914,28 @@ impl NativeClient {
                         "Download exceeds configured limit of {limit} bytes"
                     )));
                 }
-                let mut file = tokio::fs::OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(&temporary)
-                    .await
-                    .map_err(|err| {
-                        PyRuntimeError::new_err(format!(
-                            "Could not create temporary download file: {err}"
-                        ))
-                    })?;
+                // Create the path synchronously so ownership is recorded in the
+                // same poll that creates it. Cancelling an async open future after
+                // the OS creates the file but before it returns could otherwise
+                // leave an unowned temporary file behind.
+                let std_file = temporary_guard.create_new().map_err(|err| {
+                    PyRuntimeError::new_err(format!(
+                        "Could not create temporary download file: {err}"
+                    ))
+                })?;
+                let mut file = tokio::fs::File::from_std(std_file);
                 let total = response.content_length().unwrap_or(0);
                 let mut stream = response.bytes_stream();
                 let mut written: usize = 0;
-                while let Some(chunk) = stream.next().await {
+                loop {
+                    let next_chunk = tokio::time::timeout(TRANSFER_IDLE_TIMEOUT, stream.next())
+                        .await
+                        .map_err(|_| {
+                            PyRuntimeError::new_err(
+                                "Download response stream timed out while waiting for the next chunk",
+                            )
+                        })?;
+                    let Some(chunk) = next_chunk else { break };
                     let chunk = chunk.map_err(|err| {
                         PyRuntimeError::new_err(format!(
                             "Download response stream failed: {}",
@@ -902,6 +964,9 @@ impl NativeClient {
                 file.flush().await.map_err(|err| {
                     PyRuntimeError::new_err(format!("Could not flush download file: {err}"))
                 })?;
+                file.sync_all().await.map_err(|err| {
+                    PyRuntimeError::new_err(format!("Could not sync download file: {err}"))
+                })?;
                 drop(file);
                 // Hard-link creation is atomic and fails if another process created
                 // the destination while the transfer was in progress. Unlike rename,
@@ -917,9 +982,6 @@ impl NativeClient {
                 Ok(destination.to_string_lossy().to_string())
             }
             .await;
-            if result.is_err() {
-                let _ = tokio::fs::remove_file(&temporary).await;
-            }
             result
         })
     }
@@ -2377,6 +2439,40 @@ mod redirect_policy_tests {
     }
 
     #[test]
+    fn api_retry_allowlist_is_fail_closed_for_side_effecting_methods() {
+        for method in [
+            "getMe",
+            "getChat",
+            "getChatMember",
+            "getChatMembers",
+            "getChatAdmins",
+            "getChatMemberCount",
+            "getFile",
+        ] {
+            assert!(is_safe_read_method(method), "expected read-only method: {method}");
+        }
+
+        for method in [
+            "sendMessage",
+            "sendFile",
+            "editMessage",
+            "deleteMessage",
+            "banChatMember",
+            "unbanChatMember",
+            "createGroup",
+            "setWebhook",
+            "getUpdates",
+            "",
+            "GETME",
+        ] {
+            assert!(
+                !is_safe_read_method(method),
+                "method must not be retried automatically: {method}"
+            );
+        }
+    }
+
+    #[test]
     fn upload_mime_inference_handles_common_extensions_and_unknown_files() {
         assert_eq!(infer_content_type(Path::new("photo.JPG")), "image/jpeg");
         assert_eq!(infer_content_type(Path::new("archive.tar.gz")), "application/gzip");
@@ -2432,39 +2528,8 @@ mod redirect_policy_tests {
         ));
     }
 
-    #[test]
-    fn api_and_upload_redirects_are_limited_to_the_same_origin() {
-        let previous = [parse("https://botapi.rubika.ir/v3/start")];
-        assert!(same_origin_redirect_is_allowed(
-            &previous,
-            &parse("https://botapi.rubika.ir/v3/next")
-        ));
-        assert!(!same_origin_redirect_is_allowed(
-            &previous,
-            &parse("https://attacker.example/collect")
-        ));
-        assert!(!same_origin_redirect_is_allowed(
-            &previous,
-            &parse("http://botapi.rubika.ir/v3/next")
-        ));
-        assert!(!same_origin_redirect_is_allowed(
-            &previous,
-            &parse("https://user:pass@botapi.rubika.ir/v3/next")
-        ));
-    }
-
-    #[test]
-    fn localhost_api_redirects_must_keep_the_same_origin() {
-        let previous = [parse("http://127.0.0.1:8080/start")];
-        assert!(same_origin_redirect_is_allowed(
-            &previous,
-            &parse("http://127.0.0.1:8080/next")
-        ));
-        assert!(!same_origin_redirect_is_allowed(
-            &previous,
-            &parse("http://localhost:8080/next")
-        ));
-    }
+    // API and upload clients use Policy::none: unlike downloads, their
+    // requests may have side effects and must never be replayed by redirects.
 
     #[test]
     fn https_redirects_cannot_downgrade_to_http() {
@@ -2491,4 +2556,37 @@ mod redirect_policy_tests {
             &parse("http://example.com/next")
         ));
     }
+
+    #[test]
+    fn temporary_download_guard_only_removes_files_it_created() {
+        let nonce = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "webuka-download-guard-{}-{nonce}.part",
+            std::process::id()
+        ));
+        std::fs::write(&path, b"pre-existing").unwrap();
+
+        drop(TemporaryDownloadFile::new(path.clone()));
+        assert_eq!(std::fs::read(&path).unwrap(), b"pre-existing");
+
+        let mut collision_guard = TemporaryDownloadFile::new(path.clone());
+        assert_eq!(
+            collision_guard.create_new().unwrap_err().kind(),
+            std::io::ErrorKind::AlreadyExists
+        );
+        drop(collision_guard);
+        assert_eq!(std::fs::read(&path).unwrap(), b"pre-existing");
+
+        std::fs::remove_file(&path).unwrap();
+        let mut owned_guard = TemporaryDownloadFile::new(path.clone());
+        let file = owned_guard.create_new().unwrap();
+        drop(file);
+        assert!(path.exists());
+        drop(owned_guard);
+        assert!(!path.exists());
+    }
+
 }
