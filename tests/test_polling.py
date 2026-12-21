@@ -42,6 +42,80 @@ def test_polling_dedup_identity_uses_normalized_offset_key():
     assert plain._polling_dedup_identity == padded._polling_dedup_identity
 
 
+def test_polling_dedup_sqlite_read_failure_does_not_dispatch(tmp_path):
+    from webuka.storage import SQLiteStateStore
+
+    bot = Webot("test-token", state_db=str(tmp_path / "dedup-read-failure.sqlite3"))
+    original_get = SQLiteStateStore.get
+    dispatched = []
+
+    async def failing_get(self, key, *, namespace="default", default=None):
+        if namespace == "webuka.polling.dedup":
+            raise OSError("dedup storage read failed")
+        return await original_get(self, key, namespace=namespace, default=default)
+
+    async def record(update):
+        dispatched.append(update["update_id"])
+
+    SQLiteStateStore.get = failing_get
+    bot._dispatch_update = record
+    try:
+        async def run():
+            try:
+                await bot._dispatch_polling_update({"update_id": "read-failure"})
+            except OSError as exc:
+                assert str(exc) == "dedup storage read failed"
+            else:
+                raise AssertionError("dedup read failure must propagate")
+
+        asyncio.run(run())
+    finally:
+        SQLiteStateStore.get = original_get
+
+    assert dispatched == []
+    assert not bot._polling_seen_updates
+
+
+def test_polling_dedup_sqlite_write_failure_is_retryable_and_uncommitted(tmp_path):
+    from webuka.storage import SQLiteStateStore
+
+    bot = Webot("test-token", state_db=str(tmp_path / "dedup-write-failure.sqlite3"))
+    original_set = SQLiteStateStore.set
+    calls = []
+
+    async def failing_set(self, key, value, *, namespace="default", ttl=None):
+        if namespace == "webuka.polling.dedup":
+            raise OSError("dedup storage write failed")
+        return await original_set(self, key, value, namespace=namespace, ttl=ttl)
+
+    async def record(update):
+        calls.append(update["update_id"])
+
+    SQLiteStateStore.set = failing_set
+    bot._dispatch_update = record
+    try:
+        async def first_attempt():
+            try:
+                await bot._dispatch_polling_update({"update_id": "write-failure"})
+            except OSError as exc:
+                assert str(exc) == "dedup storage write failed"
+            else:
+                raise AssertionError("dedup write failure must propagate")
+
+        asyncio.run(first_attempt())
+    finally:
+        SQLiteStateStore.set = original_set
+
+    assert calls == ["write-failure"]
+    assert not bot._polling_seen_updates
+
+    async def retry():
+        await bot._dispatch_polling_update({"update_id": "write-failure"})
+
+    asyncio.run(retry())
+    assert calls == ["write-failure", "write-failure"]
+
+
 def test_polling_does_not_deduplicate_without_stable_update_id():
     bot = Webot("test-token")
     calls = []
