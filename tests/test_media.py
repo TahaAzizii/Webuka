@@ -700,3 +700,67 @@ def test_native_download_cancellation_removes_temporary_file(tmp_path):
         server.shutdown()
         thread.join(timeout=2)
         server.server_close()
+
+
+
+def test_native_upload_cancellation_preserves_source_file(tmp_path):
+    received = threading.Event()
+    release = threading.Event()
+    disconnected = threading.Event()
+
+    class SlowUploadHandler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            received.set()
+            try:
+                self.rfile.read(1)
+                release.wait(timeout=2)
+                while self.rfile.read(64 * 1024):
+                    pass
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                disconnected.set()
+            finally:
+                self.close_connection = True
+
+        def log_message(self, format, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), SlowUploadHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address
+    bot = Webot("test-token", base_url=f"http://{host}:{port}/v3")
+    source = tmp_path / "source.bin"
+    original = b"upload-source-data-" * (512 * 1024)
+    source.write_bytes(original)
+
+    async def run():
+        task = asyncio.create_task(
+            bot.upload_media_file(
+                f"http://{host}:{port}/upload",
+                str(source),
+                content_type="application/octet-stream",
+            )
+        )
+        try:
+            assert await asyncio.to_thread(received.wait, 2)
+            await asyncio.sleep(0.05)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert source.read_bytes() == original
+        finally:
+            release.set()
+            if not task.done():
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+
+    try:
+        asyncio.run(run())
+    finally:
+        release.set()
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
