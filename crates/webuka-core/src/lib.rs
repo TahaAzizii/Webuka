@@ -3103,4 +3103,64 @@ mod redirect_policy_tests {
         std::fs::remove_file(&destination).unwrap();
     }
 
+
+    #[cfg(unix)]
+    #[test]
+    fn download_publication_symlink_collision_preserves_link_and_target() {
+        use std::os::unix::fs::symlink;
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("Tokio test runtime must build");
+        let nonce = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let stem = format!("webuka-publish-symlink-{}-{nonce}", std::process::id());
+        let temporary = std::env::temp_dir().join(format!("{stem}.part"));
+        let destination = std::env::temp_dir().join(format!("{stem}.link"));
+        let target = std::env::temp_dir().join(format!("{stem}.target"));
+        std::fs::write(&target, b"original-target")
+            .expect("symlink target fixture must be created");
+        symlink(&target, &destination).expect("destination symlink must be created");
+
+        let mut guard = TemporaryDownloadFile::new(temporary.clone());
+        let mut file = guard.create_new().expect("temporary file must be created");
+        std::io::Write::write_all(&mut file, b"new-download")
+            .expect("temporary payload must be written");
+        drop(file);
+
+        let error = runtime
+            .block_on(publish_download_file(
+                temporary.clone(),
+                destination.clone(),
+                guard,
+            ))
+            .expect_err("publication must not replace an existing symlink");
+
+        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+        assert!(
+            std::fs::symlink_metadata(&destination)
+                .expect("destination entry must remain")
+                .file_type()
+                .is_symlink(),
+            "publication must preserve the destination symlink itself"
+        );
+        assert_eq!(
+            std::fs::read_link(&destination).expect("symlink target must remain readable"),
+            target
+        );
+        assert_eq!(
+            std::fs::read(&target).expect("original target must remain readable"),
+            b"original-target"
+        );
+        assert!(
+            !temporary.exists(),
+            "owned temporary file must be cleaned after symlink collision"
+        );
+
+        std::fs::remove_file(&destination).expect("symlink fixture must be removed");
+        std::fs::remove_file(&target).expect("target fixture must be removed");
+    }
+
 }
