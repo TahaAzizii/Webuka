@@ -1016,3 +1016,37 @@ def test_edit_bulk_message_rejects_invalid_mapping_entries():
         asyncio.run(bot.edit_bulk_message("chat-1", {"": "text"}))
     with pytest.raises(TypeError):
         asyncio.run(bot.edit_bulk_message("chat-1", {"m1": 123}))
+
+
+
+def test_delete_message_rejects_empty_identifiers_before_api_call():
+    bot = Webot("test-token")
+    calls = []
+
+    async def api_call(method, **params):
+        calls.append((method, params))
+        return {"ok": True}
+
+    bot.api_call = api_call
+
+    async def run():
+        for chat_id, message_id in [
+            ("", "message-1"),
+            ("chat-1", ""),
+            ("   ", "message-1"),
+            ("chat-1", "   "),
+            (None, "message-1"),
+            ("chat-1", None),
+        ]:
+            try:
+                await bot.delete_message(chat_id, message_id)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("invalid identifiers must be rejected")
+
+        result = await bot.delete_message("chat-1", "message-1")
+        assert result == {"ok": True}
+
+    asyncio.run(run())
+    assert calls == [("deleteMessage", {"chat_id": "chat-1", "message_id": "message-1"})]
