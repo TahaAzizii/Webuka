@@ -2788,6 +2788,76 @@ mod redirect_policy_tests {
     }
 
     #[test]
+    fn concurrent_download_publication_has_exactly_one_winner() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("Tokio test runtime must build");
+        let nonce = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let stem = format!("webuka-publish-race-{}-{nonce}", std::process::id());
+        let first_temporary = std::env::temp_dir().join(format!("{stem}-first.part"));
+        let second_temporary = std::env::temp_dir().join(format!("{stem}-second.part"));
+        let destination = std::env::temp_dir().join(format!("{stem}.bin"));
+        let first_payload = b"first-complete-download";
+        let second_payload = b"second-complete-download";
+
+        let mut first_guard = TemporaryDownloadFile::new(first_temporary.clone());
+        let mut first_file = first_guard
+            .create_new()
+            .expect("first temporary file must be created");
+        std::io::Write::write_all(&mut first_file, first_payload)
+            .expect("first payload must be written");
+        drop(first_file);
+
+        let mut second_guard = TemporaryDownloadFile::new(second_temporary.clone());
+        let mut second_file = second_guard
+            .create_new()
+            .expect("second temporary file must be created");
+        std::io::Write::write_all(&mut second_file, second_payload)
+            .expect("second payload must be written");
+        drop(second_file);
+
+        let (first_result, second_result) = runtime.block_on(async {
+            tokio::join!(
+                publish_download_file(&first_temporary, &destination),
+                publish_download_file(&second_temporary, &destination)
+            )
+        });
+
+        assert_ne!(
+            first_result.is_ok(),
+            second_result.is_ok(),
+            "exactly one concurrent publication must win"
+        );
+        for result in [&first_result, &second_result] {
+            if let Err(error) = result {
+                assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+            }
+        }
+
+        let published = std::fs::read(&destination)
+            .expect("the winning publication must create the destination");
+        assert!(
+            published == first_payload || published == second_payload,
+            "destination must contain one complete winner payload"
+        );
+        assert_ne!(
+            first_temporary.exists(),
+            second_temporary.exists(),
+            "only the losing publication's temporary path remains before guard cleanup"
+        );
+
+        drop(first_guard);
+        drop(second_guard);
+        assert!(!first_temporary.exists());
+        assert!(!second_temporary.exists());
+        assert_eq!(std::fs::read(&destination).unwrap(), published);
+        std::fs::remove_file(&destination).expect("published fixture must be removed");
+    }
+
+    #[test]
     fn download_publication_collision_preserves_destination_and_cleans_temp() {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
