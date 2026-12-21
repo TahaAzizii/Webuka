@@ -37,6 +37,10 @@ where
     sync.await
 }
 
+async fn publish_download_file(temporary: &Path, destination: &Path) -> std::io::Result<()> {
+    tokio::fs::hard_link(temporary, destination).await
+}
+
 struct TemporaryDownloadFile {
     path: PathBuf,
     owns_file: bool,
@@ -991,7 +995,7 @@ impl NativeClient {
                 // Hard-link creation is atomic and fails if another process created
                 // the destination while the transfer was in progress. Unlike rename,
                 // it never silently replaces an existing file on Unix or Windows.
-                tokio::fs::hard_link(&temporary, &destination)
+                publish_download_file(&temporary, &destination)
                     .await
                     .map_err(|err| {
                         PyRuntimeError::new_err(format!(
@@ -2739,6 +2743,45 @@ mod redirect_policy_tests {
         assert!(error.to_string().contains("injected sync failure"));
         drop(guard);
         assert!(!path.exists(), "owned temporary file must be removed");
+    }
+
+    #[test]
+    fn download_publication_collision_preserves_destination_and_cleans_temp() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("Tokio test runtime must build");
+        let nonce = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let stem = format!("webuka-publish-collision-{}-{nonce}", std::process::id());
+        let temporary = std::env::temp_dir().join(format!("{stem}.part"));
+        let destination = std::env::temp_dir().join(format!("{stem}.bin"));
+        std::fs::write(&destination, b"existing-destination")
+            .expect("destination fixture must be created");
+        let mut guard = TemporaryDownloadFile::new(temporary.clone());
+        let mut file = guard.create_new().expect("temporary file must be created");
+        std::io::Write::write_all(&mut file, b"new-download")
+            .expect("temporary payload must be written");
+        drop(file);
+
+        let error = runtime
+            .block_on(publish_download_file(&temporary, &destination))
+            .expect_err("publication must not replace an existing destination");
+
+        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(
+            std::fs::read(&destination).unwrap(),
+            b"existing-destination"
+        );
+        assert_eq!(std::fs::read(&temporary).unwrap(), b"new-download");
+        drop(guard);
+        assert!(!temporary.exists(), "temporary file must be cleaned");
+        assert_eq!(
+            std::fs::read(&destination).unwrap(),
+            b"existing-destination"
+        );
+        std::fs::remove_file(&destination).unwrap();
     }
 
 }
