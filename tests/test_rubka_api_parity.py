@@ -236,3 +236,51 @@ def test_rubka_getetoken_compatibility_method_returns_get_me_response():
         "status": "OK", "data": {"user_id": "bot-1"}
     }
     assert calls == [True]
+
+
+
+def test_send_message_accepts_rubka_positional_arguments_and_schedules_delete():
+    bot = Webot("test-token")
+    calls = []
+
+    async def api_call(method, **params):
+        calls.append((method, params))
+        return {"data": {"message_id": "sent-1"}}
+
+    async def delete_after(chat_id, message_id, *, delay):
+        calls.append(("delete_after", (chat_id, message_id, delay)))
+        return {"ok": True}
+
+    bot.api_call = api_call
+    bot.delete_after = delete_after
+    bot.add_task = lambda awaitable: asyncio.create_task(awaitable)
+
+    async def run():
+        await bot.send_message(
+            "chat-1", "**hello**", {"rows": []}, {"buttons": []},
+            True, "reply-1", "New", 5, None, None,
+        )
+        await asyncio.sleep(0)
+
+    asyncio.run(run())
+    assert calls[0] == ("sendMessage", {
+        "chat_id": "chat-1", "text": "hello", "disable_notification": True,
+        "metadata": {"meta_data_parts": [{"type": "Bold", "from_index": 0, "length": 5}]},
+        "chat_keypad": {"rows": []}, "chat_keypad_type": "New",
+        "inline_keypad": {"buttons": []}, "reply_to_message_id": "reply-1",
+    })
+    assert calls[1] == ("delete_after", ("chat-1", "sent-1", 5))
+
+
+def test_send_message_empty_explicit_metadata_uses_default_parser_like_rubka():
+    bot = Webot("test-token")
+    calls = []
+
+    async def api_call(method, **params):
+        calls.append(params)
+        return {"ok": True}
+
+    bot.api_call = api_call
+    asyncio.run(bot.send_message("chat-1", "**hello**", meta_data={}))
+    assert calls[0]["text"] == "hello"
+    assert calls[0]["metadata"]["meta_data_parts"][0]["type"] == "Bold"
