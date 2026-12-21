@@ -40,3 +40,8 @@ class HTML:
     pre = staticmethod(html_pre)
     quote = staticmethod(html_quote)
     link = staticmethod(html_link)
+
+def parse_text_metadata(text: str, parse_mode: str = ...) -> dict[str, Any]: ...
+
+class GlyphWeaver:
+    parse = staticmethod(parse_text_metadata)
