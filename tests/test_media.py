@@ -393,8 +393,15 @@ def test_upload_reports_native_progress_in_monotonic_order(tmp_path):
 def test_upload_callback_failure_is_reported_as_callback_error(tmp_path):
     from webuka.errors import CallbackError, translate_native_error
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), TransferHandler)
+    class CallbackFailureHandler(TransferHandler):
+        def do_POST(self):
+            self.server.expected_upload_length = int(self.headers.get("Content-Length", "0"))
+            self.server.upload_body = self.rfile.read(self.server.expected_upload_length)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), CallbackFailureHandler)
     server.download_body = b""
+    server.expected_upload_length = 0
+    server.upload_body = b""
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     host, port = server.server_address
@@ -417,6 +424,8 @@ def test_upload_callback_failure_is_reported_as_callback_error(tmp_path):
             )
         assert isinstance(translate_native_error(caught.value), CallbackError)
         assert source.read_bytes() == original
+        assert server.expected_upload_length > 0
+        assert len(server.upload_body) < server.expected_upload_length
     finally:
         server.shutdown()
         thread.join(timeout=2)
