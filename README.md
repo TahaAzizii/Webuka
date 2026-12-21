@@ -30,7 +30,7 @@ bot = Webot(
 
 The native transport rejects new calls immediately when all request slots are occupied. This avoids silently accumulating an unbounded queue of pending request futures.
 
-Polling automatically retries only safe, read-only `getUpdates` requests after transient transport failures and HTTP 408, 425, 429 or 5xx responses. Rust owns retry classification, capped exponential-backoff state, and the decision to wait between empty polling batches; Python only performs interruptible async waits so shutdown remains responsive. Retry delay starts at 0.5 seconds and doubles up to 30 seconds by default. You can tune it:
+Polling automatically retries safe, read-only `getUpdates` requests after transient transport failures, HTTP 408, 425, 429 or 5xx responses, and API errors explicitly marked retryable. Permanent HTTP/API errors fail fast. Rust owns retry classification, capped exponential-backoff state, and the decision to wait between empty polling batches; Python only performs interruptible async waits so shutdown remains responsive. Retry delay starts at 0.5 seconds and doubles up to 30 seconds by default. You can tune it:
 
 ```python
 await bot.start(
@@ -62,7 +62,7 @@ A normal bot should work with only its token. Webuka chooses bounded defaults fo
 | Server `Retry-After` | Honors delta-seconds and HTTP-date, but never retries earlier than requested; values beyond the configured wait budget are surfaced instead |
 | Client-side request rate cap | Disabled; bounded concurrency remains enabled |
 
-Updates are normalized automatically: handlers receive the message/event context and its available identifiers without manually extracting `chat_id`, `sender_id` or `message_id`. Nested event payload fields take precedence, with outer Update fields filling missing context.
+Updates are normalized automatically: handlers receive the message/event context and its available identifiers without manually extracting `chat_id`, `sender_id` or `message_id`. Nested event payload fields take precedence, with outer Update fields filling missing context. The polling cursor is committed only after the full batch is dispatched. With durable offset storage, processing is at-least-once rather than exactly-once: a crash between handler completion and cursor commit can redeliver an update, so handlers that trigger external side effects should be idempotent.
 
 The defaults are intentionally not a literal copy of Rubka's constructor values. They are selected for Webuka's bounded Rust runtime and can be overridden when a deployment has different latency, traffic or memory requirements. Side-effecting operations such as sending messages are not retried automatically.
 
