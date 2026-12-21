@@ -116,6 +116,46 @@ def test_upload_and_download_support_unicode_paths(tmp_path):
         server.server_close()
 
 
+def test_download_parent_is_a_file_fails_before_network_request(tmp_path):
+    class CountingHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.server.request_count += 1
+            body = b"unexpected-request"
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), CountingHandler)
+    server.request_count = 0
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address
+    bot = Webot("test-token", base_url=f"http://{host}:{port}/v3")
+    blocking_parent = tmp_path / "not-a-directory"
+    blocking_parent.write_bytes(b"keep-this-file")
+    destination = blocking_parent / "download.bin"
+
+    try:
+        async def run():
+            with pytest.raises(RuntimeError, match="Could not create download directory"):
+                await bot._client.download_file(
+                    f"http://{host}:{port}/download", str(destination), None
+                )
+
+        asyncio.run(run())
+        assert server.request_count == 0
+        assert blocking_parent.read_bytes() == b"keep-this-file"
+        assert not destination.exists()
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+
+
 def test_file_transfers_use_transfer_timeout_not_api_timeout(tmp_path):
     class DelayedTransferHandler(BaseHTTPRequestHandler):
         def do_POST(self):
