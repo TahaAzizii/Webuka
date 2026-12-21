@@ -11,6 +11,10 @@ class NativeClient:
         max_response_bytes: int = ...,
         max_upload_bytes: int = ...,
         max_concurrent_transfers: int = ...,
+        api_max_retries: int = ...,
+        api_retry_initial_delay: float = ...,
+        api_retry_max_delay: float = ...,
+        api_retry_max_after: float = ...,
     ) -> None: ...
     async def call(self, method: str, payload: dict[str, Any]) -> dict[str, Any]: ...
     async def upload_file(self, upload_url: str, file_path: str, file_name: str | None = ..., content_type: str | None = ..., progress_callback: Any = ...) -> dict[str, Any]: ...
