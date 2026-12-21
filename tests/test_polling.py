@@ -453,6 +453,37 @@ def test_polling_retries_rate_limit_but_not_permanent_http_errors():
         raise AssertionError("permanent HTTP errors must not be retried")
 
 
+def test_concurrent_polling_duplicate_retries_after_leader_failure():
+    bot = Webot("test-token")
+    calls = []
+    first_started = asyncio.Event()
+    release_first = asyncio.Event()
+
+    async def flaky_dispatch(update):
+        calls.append(update["update_id"])
+        if len(calls) == 1:
+            first_started.set()
+            await release_first.wait()
+            raise RuntimeError("first dispatch failed")
+
+    bot._dispatch_update = flaky_dispatch
+
+    async def run():
+        update = {"update_id": "concurrent-failure"}
+        leader = asyncio.create_task(bot._dispatch_polling_update(update))
+        await first_started.wait()
+        follower = asyncio.create_task(bot._dispatch_polling_update(update))
+        await asyncio.sleep(0)
+        release_first.set()
+        results = await asyncio.gather(leader, follower, return_exceptions=True)
+        assert isinstance(results[0], RuntimeError)
+        assert results[1] is None
+
+    asyncio.run(run())
+    assert calls == ["concurrent-failure", "concurrent-failure"]
+    assert not bot._polling_inflight_updates
+
+
 def test_polling_loop_deduplicates_same_and_repeated_batches():
     bot = Webot("test-token")
     request_offsets = []
