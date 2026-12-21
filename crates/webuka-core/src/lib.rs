@@ -2543,10 +2543,13 @@ mod redirect_policy_tests {
 
     #[test]
     fn temporary_download_guard_only_removes_files_it_created() {
+        let nonce = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
         let path = std::env::temp_dir().join(format!(
-            "webuka-download-guard-{}-{}.part",
-            std::process::id(),
-            TEMP_FILE_SEQUENCE.fetch_add(1, Ordering::Relaxed)
+            "webuka-download-guard-{}-{nonce}.part",
+            std::process::id()
         ));
         std::fs::write(&path, b"pre-existing").unwrap();
 
