@@ -258,7 +258,7 @@ def test_send_message_accepts_rubka_positional_arguments_and_schedules_delete():
     async def run():
         await bot.send_message(
             "chat-1", "**hello**", {"rows": []}, {"buttons": []},
-            True, "reply-1", "New", 5, None, None,
+            True, "reply-1", "New", 5, "Markdown", None,
         )
         await asyncio.sleep(0)
 
