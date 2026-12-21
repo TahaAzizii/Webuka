@@ -329,3 +329,60 @@ def test_send_sticker_preserves_rubka_optional_none_fields():
         "reply_to_message_id": None,
         "chat_keypad_type": None,
     }
+
+
+@pytest.mark.parametrize("method,media_type", [
+    ("send_video", "Video"),
+    ("send_document", "File"),
+    ("send_music", "Music"),
+    ("send_voice", "Voice"),
+])
+def test_media_shortcuts_accept_rubka_positional_options(method, media_type):
+    bot = Webot("test-token")
+    captured = {}
+
+    async def send_media(chat_id, path, **kwargs):
+        captured.update(chat_id=chat_id, path=path, **kwargs)
+        return {"ok": True}
+
+    bot.send_media = send_media
+    asyncio.run(getattr(bot, method)(
+        "chat-1", "media.bin", "file-1", "caption",
+        "upload.bin", {"inline": []}, {"chat": []},
+        "reply-1", True, "New", "Markdown", None,
+    ))
+    assert captured == {
+        "chat_id": "chat-1",
+        "path": "media.bin",
+        "file_id": "file-1",
+        "media_type": media_type,
+        "text": "caption",
+        "file_name": "upload.bin",
+        "inline_keypad": {"inline": []},
+        "chat_keypad": {"chat": []},
+        "reply_to_message_id": "reply-1",
+        "disable_notification": True,
+        "chat_keypad_type": "New",
+        "parse_mode": "Markdown",
+        "meta_data": None,
+    }
+
+
+def test_send_photo_accepts_rubka_positional_options_and_path_alias():
+    bot = Webot("test-token")
+    captured = {}
+
+    async def send_media(chat_id, path, **kwargs):
+        captured.update(chat_id=chat_id, path=path, **kwargs)
+        return {"ok": True}
+
+    bot.send_media = send_media
+    asyncio.run(bot.send_photo(
+        "chat-1", "photo.jpg", "file-1", "caption",
+        "photo.jpg", {"inline": []}, {"chat": []},
+        "reply-1", True, "New", "HTML", None,
+    ))
+    assert captured["path"] == "photo.jpg"
+    assert captured["media_type"] == "Image"
+    assert captured["text"] == "caption"
+    assert captured["parse_mode"] == "HTML"
