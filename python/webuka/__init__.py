@@ -1072,9 +1072,8 @@ class Webot:
         allowed = {"File", "Image", "Voice", "Music", "Gif", "Video"}
         if media_type not in allowed:
             raise ValueError(f"media_type must be one of: {', '.join(sorted(allowed))}")
-        if path is None and file_id is None:
-            raise ValueError("provide a local path or an existing file_id")
-        # Rubka prefers file_id when both an original path and reusable ID are supplied.
+        if (path is None) == (file_id is None):
+            raise ValueError("provide exactly one of path or file_id")
         if file_id is not None:
             if not isinstance(file_id, str) or not file_id.strip():
                 raise ValueError("file_id must be a non-empty string")
@@ -1107,18 +1106,35 @@ class Webot:
         else:
             options.pop("parse_mode", None)
             options.pop("meta_data", None)
-        return await self.send_file(chat_id, resolved_file_id, **options)
+        return await self._send_uploaded_file(chat_id, resolved_file_id, **options)
 
     async def re_send(
-        self, chat_id: str, path: str | None = None, *,
-        file_id: str | None = None, caption: str | None = None,
-        media_type: str = "File", **options: Any,
+        self, chat_id: str, path: str | None = None, file_id: str | None = None,
+        caption: str | None = None, file_name: str | None = None,
+        inline_keypad: dict[str, Any] | None = None,
+        chat_keypad: dict[str, Any] | None = None,
+        reply_to_message_id: str | None = None,
+        disable_notification: bool = False,
+        chat_keypad_type: str | None = "None",
+        parse_mode: str | None = None,
+        meta_data: dict[str, Any] | None = None, **options: Any,
     ) -> dict[str, Any]:
-        """Rubka-compatible helper accepting a local path or existing file ID."""
-        if caption is not None:
-            options["text"] = caption
+        """Resend a file with Rubka-compatible positional arguments."""
+        media_options = {
+            "inline_keypad": inline_keypad,
+            "chat_keypad": chat_keypad,
+            "reply_to_message_id": reply_to_message_id,
+            "disable_notification": disable_notification,
+            "chat_keypad_type": chat_keypad_type,
+            "parse_mode": parse_mode,
+            "meta_data": meta_data,
+        }
+        media_options.update(options)
+        if path:
+            file_id = None
         return await self.send_media(
-            chat_id, path, file_id=file_id, media_type=media_type, **options
+            chat_id, path, file_id=file_id, text=caption,
+            file_name=file_name, media_type="File", **media_options
         )
 
     async def resend_media(
@@ -1231,8 +1247,20 @@ class Webot:
         parse_mode: str | None = None,
         meta_data: dict[str, Any] | None = None, **options: Any,
     ) -> dict[str, Any]:
-        """Send music using Rubka-compatible positional options."""
-        
+        """Send music using Rubka-compatible file naming and positional options."""
+        valid_extensions = {"ogg", "oga", "opus", "flac"}
+        extension = "flac"
+        if path:
+            source_name = str(path).replace("\\", "/").rsplit("/", 1)[-1]
+            stem, suffix = source_name.rsplit(".", 1) if "." in source_name else (source_name, "")
+            if file_name is None or not file_name.strip():
+                file_name = stem or "music"
+            if suffix.lower() in valid_extensions:
+                extension = suffix.lower()
+            file_id = None
+        elif file_name is None:
+            file_name = "music"
+        file_name = f"{file_name}.{extension}"
         media_options = {
             "inline_keypad": inline_keypad,
             "chat_keypad": chat_keypad,
@@ -1245,7 +1273,7 @@ class Webot:
         media_options.update(options)
         return await self.send_media(
             chat_id, path, file_id=file_id,
-            media_type="Music", text=text, file_name=file_name,
+            media_type="File", text=text, file_name=file_name,
             **media_options,
         )
 
@@ -1278,17 +1306,43 @@ class Webot:
             **media_options,
         )
 
-    async def send_gif(self, chat_id: str, path: str | None = None, **options: Any) -> dict[str, Any]:
-        """Send a GIF using Rubika's file media type and a .gif filename."""
-        file_name = options.get("file_name")
-        if file_name is None:
-            source_name = str(path).replace("\\", "/").rsplit("/", 1)[-1] if path is not None else "gif"
-            stem = source_name.rsplit(".", 1)[0] if "." in source_name else source_name
-            file_name = f"{stem or 'gif'}.gif"
-        elif not str(file_name).lower().endswith(".gif"):
+    async def send_gif(
+        self, chat_id: str, path: str | None = None, file_id: str | None = None,
+        text: str | None = None, file_name: str | None = None,
+        inline_keypad: dict[str, Any] | None = None,
+        chat_keypad: dict[str, Any] | None = None,
+        reply_to_message_id: str | None = None,
+        disable_notification: bool = False,
+        chat_keypad_type: str | None = "None",
+        parse_mode: str | None = None,
+        meta_data: dict[str, Any] | None = None, **options: Any,
+    ) -> dict[str, Any]:
+        """Send a GIF with Rubka-compatible positional options."""
+        from pathlib import PurePath
+        if path:
+            source_name = str(path).replace("\\", "/").rsplit("/", 1)[-1]
+            stem, suffix = (source_name.rsplit(".", 1) if "." in source_name else (source_name, ""))
+            file_name = file_name or stem or "gif"
+            if suffix.lower() != "gif" and not str(file_name).lower().endswith(".gif"):
+                file_name = f"{file_name}.gif"
+            elif not str(file_name).lower().endswith(".gif"):
+                file_name = f"{file_name}.gif"
+            file_id = None
+        else:
+            file_name = file_name or "gif"
             file_name = f"{file_name}.gif"
-        options["file_name"] = file_name
-        return await self.send_media(chat_id, path, media_type="File", **options)
+        media_options = {
+            "inline_keypad": inline_keypad, "chat_keypad": chat_keypad,
+            "reply_to_message_id": reply_to_message_id,
+            "disable_notification": disable_notification,
+            "chat_keypad_type": chat_keypad_type,
+            "parse_mode": parse_mode, "meta_data": meta_data,
+        }
+        media_options.update(options)
+        return await self.send_media(
+            chat_id, path, file_id=file_id, media_type="File",
+            text=text, file_name=file_name, **media_options
+        )
 
     @staticmethod
     def _extract_download_url(result: Any) -> str:
@@ -1342,9 +1396,40 @@ class Webot:
     async def get_file(self, file_id: str) -> dict[str, Any]:
         return await self.api_call("getFile", file_id=file_id)
 
-    async def send_file(self, chat_id: str, file_id: str, **params: Any) -> dict[str, Any]:
+    async def _send_uploaded_file(
+        self, chat_id: str, file_id: str, **params: Any
+    ) -> dict[str, Any]:
         return await self.api_call(
             "sendFile", chat_id=chat_id, file_id=file_id, **params
+        )
+
+    async def send_file(
+        self, chat_id: str, path: str | None = None, file_id: str | None = None,
+        caption: str | None = None, file_name: str | None = None,
+        inline_keypad: dict[str, Any] | None = None,
+        chat_keypad: dict[str, Any] | None = None,
+        reply_to_message_id: str | None = None,
+        disable_notification: bool = False,
+        chat_keypad_type: str | None = "None",
+        parse_mode: str | None = None,
+        meta_data: dict[str, Any] | None = None, **options: Any,
+    ) -> dict[str, Any]:
+        """Upload and send a file using Rubka-compatible arguments."""
+        media_options = {
+            "inline_keypad": inline_keypad,
+            "chat_keypad": chat_keypad,
+            "reply_to_message_id": reply_to_message_id,
+            "disable_notification": disable_notification,
+            "chat_keypad_type": chat_keypad_type,
+            "parse_mode": parse_mode,
+            "meta_data": meta_data,
+        }
+        media_options.update(options)
+        if path:
+            file_id = None
+        return await self.send_media(
+            chat_id, path, file_id=file_id, text=caption,
+            file_name=file_name, media_type="File", **media_options
         )
 
     async def send_sticker(
