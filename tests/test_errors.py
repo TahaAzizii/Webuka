@@ -1,10 +1,28 @@
 import pytest
 
 from webuka.errors import (
-    APIError, AuthenticationError, CallbackError, CapacityError, ClientHTTPError,
-    HTTPError, LocalFileError, NetworkConnectionError, NetworkTimeoutError, PermissionDeniedError,
-    NetworkDNSError, NetworkTLSError, ProtocolError, RateLimitError, RequestTimeoutError, ServerError,
-    TransferError, TransferHTTPError, TransferLimitError, TransferTimeoutError, TransportError, translate_native_error,
+    APIError,
+    AuthenticationError,
+    CallbackError,
+    CapacityError,
+    ClientHTTPError,
+    HTTPError,
+    LocalFileError,
+    NetworkConnectionError,
+    NetworkDNSError,
+    NetworkTimeoutError,
+    NetworkTLSError,
+    PermissionDeniedError,
+    ProtocolError,
+    RateLimitError,
+    RequestTimeoutError,
+    ServerError,
+    TransferError,
+    TransferHTTPError,
+    TransferLimitError,
+    TransferTimeoutError,
+    TransportError,
+    translate_native_error,
 )
 
 
