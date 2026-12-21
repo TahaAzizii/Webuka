@@ -2788,7 +2788,11 @@ mod redirect_policy_tests {
         drop(file);
 
         runtime
-            .block_on(publish_download_file(&temporary, &destination))
+            .block_on(publish_download_file(
+                temporary.clone(),
+                destination.clone(),
+                guard,
+            ))
             .expect("publication must succeed when destination is absent");
 
         assert_eq!(
@@ -2799,7 +2803,6 @@ mod redirect_policy_tests {
             !temporary.exists(),
             "temporary path must be removed after successful publication"
         );
-        drop(guard);
         assert_eq!(
             std::fs::read(&destination).expect("published file must remain readable"),
             payload
