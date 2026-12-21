@@ -456,7 +456,7 @@ impl NativeClient {
                     let retryable_status = matches!(status.as_u16(), 408 | 425 | 429)
                         || status.is_server_error();
 
-                    if retry_safe && retryable_status && attempts < self.api_max_retries {
+                    if retry_safe && retryable_status && attempts < api_max_retries {
                         let retry_after_header = response
                             .headers()
                             .get(reqwest::header::RETRY_AFTER)
@@ -518,10 +518,10 @@ impl NativeClient {
                 }
 
                 if let Some(err) = stream_failed {
-                    if retry_safe && attempts < self.api_max_retries {
+                    if retry_safe && attempts < api_max_retries {
                         tokio::time::sleep(backoff).await;
                         attempts += 1;
-                        backoff = (backoff * 2).min(self.api_retry_max_delay);
+                        backoff = (backoff * 2).min(api_retry_max_delay);
                         continue;
                     }
                     return Err(PyRuntimeError::new_err(format!(
