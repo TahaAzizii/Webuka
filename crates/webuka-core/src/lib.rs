@@ -45,20 +45,43 @@ fn publish_download_file_sync(temporary: &Path, destination: &Path) -> std::io::
     Ok(())
 }
 
+async fn publish_download_file_with<F>(
+    temporary: PathBuf,
+    destination: PathBuf,
+    guard: TemporaryDownloadFile,
+    publish: F,
+    completed: Option<std::sync::mpsc::SyncSender<()>>,
+) -> std::io::Result<()>
+where
+    F: FnOnce(&Path, &Path) -> std::io::Result<()> + Send + 'static,
+{
+    tokio::task::spawn_blocking(move || {
+        let result = publish(&temporary, &destination);
+        // Keep ownership with the blocking operation. If the caller cancels its
+        // JoinHandle, this task still completes and then cleans its own temp file.
+        drop(guard);
+        if let Some(completed) = completed {
+            let _ = completed.send(());
+        }
+        result
+    })
+    .await
+    .map_err(|error| std::io::Error::other(format!("download publication task failed: {error}")))?
+}
+
 async fn publish_download_file(
     temporary: PathBuf,
     destination: PathBuf,
     guard: TemporaryDownloadFile,
 ) -> std::io::Result<()> {
-    tokio::task::spawn_blocking(move || {
-        let result = publish_download_file_sync(&temporary, &destination);
-        // Keep ownership with the blocking operation. If the caller cancels its
-        // JoinHandle, this task still completes and then cleans its own temp file.
-        drop(guard);
-        result
-    })
+    publish_download_file_with(
+        temporary,
+        destination,
+        guard,
+        publish_download_file_sync,
+        None,
+    )
     .await
-    .map_err(|error| std::io::Error::other(format!("download publication task failed: {error}")))?
 }
 
 struct TemporaryDownloadFile {
@@ -2879,6 +2902,62 @@ mod redirect_policy_tests {
         assert!(!first_temporary.exists());
         assert!(!second_temporary.exists());
         assert_eq!(std::fs::read(&destination).unwrap(), published);
+        std::fs::remove_file(&destination).expect("published fixture must be removed");
+    }
+
+    #[test]
+    fn cancelled_download_publication_keeps_worker_cleanup_ownership() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("Tokio test runtime must build");
+        let nonce = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let stem = format!("webuka-publish-cancel-{}-{nonce}", std::process::id());
+        let temporary = std::env::temp_dir().join(format!("{stem}.part"));
+        let destination = std::env::temp_dir().join(format!("{stem}.bin"));
+        let payload = b"complete-after-cancellation";
+        let mut guard = TemporaryDownloadFile::new(temporary.clone());
+        let mut file = guard.create_new().expect("temporary file must be created");
+        std::io::Write::write_all(&mut file, payload)
+            .expect("temporary payload must be written");
+        drop(file);
+
+        let (started_tx, started_rx) = std::sync::mpsc::sync_channel(0);
+        let (release_tx, release_rx) = std::sync::mpsc::sync_channel(0);
+        let (completed_tx, completed_rx) = std::sync::mpsc::sync_channel(0);
+        let task = runtime.spawn(publish_download_file_with(
+            temporary.clone(),
+            destination.clone(),
+            guard,
+            move |temporary, destination| {
+                started_tx.send(()).expect("test must still be waiting");
+                release_rx.recv().expect("test must release publication");
+                publish_download_file_sync(temporary, destination)
+            },
+            Some(completed_tx),
+        ));
+
+        started_rx
+            .recv()
+            .expect("blocking publication worker must start");
+        task.abort();
+        release_tx
+            .send(())
+            .expect("blocking publication worker must be released");
+        completed_rx
+            .recv()
+            .expect("worker must drop its guard before reporting completion");
+
+        assert!(
+            !temporary.exists(),
+            "cancelled caller must not prevent worker-owned temp cleanup"
+        );
+        assert_eq!(
+            std::fs::read(&destination).expect("publication must finish in worker"),
+            payload
+        );
         std::fs::remove_file(&destination).expect("published fixture must be removed");
     }
 
