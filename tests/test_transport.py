@@ -623,12 +623,31 @@ def test_safe_read_method_retries_interrupted_response_body(mock_api):
     base_url, server = mock_api
     server.truncate_method = "getChat"
     server.truncate_remaining = 1
-    bot = Webot("local-token", base_url=base_url)
+    bot = Webot(
+        "local-token",
+        base_url=base_url,
+        max_requests_per_second=5,
+        api_max_retries=1,
+    )
 
     result = asyncio.run(bot.api_call("getChat", chat_id="chat-1"))
 
     assert result == {"status": "OK", "data": {"accepted": True}}
     assert server.request_counts["/v3/local-token/getChat"] == 2
+    assert len(server.request_times) == 2
+    assert server.request_times[1] - server.request_times[0] >= 0.15
+
+
+def test_side_effecting_method_is_not_retried_after_interrupted_response_body(mock_api):
+    base_url, server = mock_api
+    server.truncate_method = "sendMessage"
+    server.truncate_remaining = 1
+    bot = Webot("local-token", base_url=base_url, api_max_retries=3)
+
+    with pytest.raises(RuntimeError, match="response stream failed"):
+        asyncio.run(bot.api_call("sendMessage", chat_id="chat-1", text="hello"))
+
+    assert server.request_counts["/v3/local-token/sendMessage"] == 1
 
 
 def test_safe_read_method_honors_http_date_retry_after(mock_api):
