@@ -96,6 +96,33 @@ def test_http_error_preserves_server_retry_after_seconds(status, expected):
     assert "12.5 seconds" in str(error)
 
 
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        (
+            "Rubika API transport error: error trying to connect: dns error: no such host",
+            NetworkDNSError,
+        ),
+        (
+            "Rubika API transport error: error trying to connect: invalid peer certificate: certificate verify failed",
+            NetworkTLSError,
+        ),
+        (
+            "Rubika API response stream failed: error decoding response body",
+            NetworkConnectionError,
+        ),
+    ],
+)
+def test_api_transport_failures_are_classified_without_assuming_retry_safety(
+    message, expected
+):
+    error = translate_native_error(RuntimeError(message))
+    assert isinstance(error, expected)
+    assert error.retryable is False
+    assert error.to_dict()["type"] == expected.__name__
+    assert error.hint
+
+
 def test_transport_errors_distinguish_timeout_from_connection_failure():
     timeout = translate_native_error(RuntimeError("request timed out"))
     connection = translate_native_error(RuntimeError("Rubika API transport error: connection reset"))
