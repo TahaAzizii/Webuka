@@ -57,14 +57,14 @@ def test_http_error_translation_preserves_status_code():
     [
         (401, AuthenticationError, False),
         (403, PermissionDeniedError, False),
-        (408, RequestTimeoutError, True),
-        (425, RequestTimeoutError, True),
-        (429, RateLimitError, True),
-        (500, ServerError, True),
-        (502, ServerError, True),
-        (503, ServerError, True),
-        (504, ServerError, True),
-        (599, ServerError, True),
+        (408, RequestTimeoutError, False),
+        (425, RequestTimeoutError, False),
+        (429, RateLimitError, False),
+        (500, ServerError, False),
+        (502, ServerError, False),
+        (503, ServerError, False),
+        (504, ServerError, False),
+        (599, ServerError, False),
         (400, ClientHTTPError, False),
         (404, ClientHTTPError, False),
     ],
@@ -113,8 +113,16 @@ def test_transfer_capacity_maps_to_capacity_error():
     assert "max_concurrent_transfers" in error.hint
 
 
-def test_api_error_does_not_assume_unknown_status_is_retryable():
-    error = translate_native_error(RuntimeError("Rubika API error (INVALID_INPUT): bad argument"))
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Rubika API error (INVALID_INPUT): bad argument",
+        "Rubika API error (TEMPORARY_UNAVAILABLE): service busy",
+        "Rubika API error (RATE_LIMITED): slow down",
+    ],
+)
+def test_api_error_does_not_assume_repeating_operation_is_safe(message):
+    error = translate_native_error(RuntimeError(message))
     assert error.retryable is False
 
 
