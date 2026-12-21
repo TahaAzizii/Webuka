@@ -818,9 +818,15 @@ class Webot:
         return await self.api_call("editChatKeypad", **params)
 
     async def edit_inline_keypad(
-        self, chat_id: str, message_id: str, inline_keypad: dict[str, Any]
+        self,
+        chat_id: str,
+        message_id: str,
+        inline_keypad: dict[str, Any],
+        text: str | None = None,
     ) -> dict[str, Any]:
-        """Rubka-compatible alias for editing a message's inline keypad."""
+        """Edit an inline keypad and optionally update its message text first."""
+        if text is not None:
+            await self.edit_message_text(chat_id, message_id, text)
         return await self.edit_message_keypad(chat_id, message_id, inline_keypad)
 
     async def disable_inline_keyboard(
@@ -840,8 +846,12 @@ class Webot:
         delay = _finite_number(delay, "delay")
         if delay < 0:
             raise ValueError("delay must be non-negative")
+        if delay > 0 and text is not None:
+            await self.edit_inline_keypad(chat_id, message_id, {}, text=text)
+            await asyncio.sleep(delay)
+            return await self.edit_inline_keypad(chat_id, message_id, {})
         if text is not None:
-            await self.edit_message_text(chat_id, message_id, text)
+            return await self.edit_inline_keypad(chat_id, message_id, {}, text=text)
         if delay > 0:
             await asyncio.sleep(delay)
         return await self.edit_inline_keypad(chat_id, message_id, {})
