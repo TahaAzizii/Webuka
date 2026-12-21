@@ -932,6 +932,9 @@ impl NativeClient {
                 file.flush().await.map_err(|err| {
                     PyRuntimeError::new_err(format!("Could not flush download file: {err}"))
                 })?;
+                file.sync_all().await.map_err(|err| {
+                    PyRuntimeError::new_err(format!("Could not sync download file: {err}"))
+                })?;
                 drop(file);
                 // Hard-link creation is atomic and fails if another process created
                 // the destination while the transfer was in progress. Unlike rename,
