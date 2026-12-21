@@ -105,6 +105,10 @@ class Webot:
         max_response_bytes: int = 4 * 1024 * 1024,
         max_upload_bytes: int = 50 * 1024 * 1024,
         max_concurrent_transfers: int = 4,
+        api_max_retries: int = 3,
+        api_retry_initial_delay: float = 0.5,
+        api_retry_max_delay: float = 8.0,
+        api_retry_max_after: float = 30.0,
         max_concurrent_handlers: int = 32,
         max_background_tasks: int = 1000,
         max_message_sessions: int = 10000,
@@ -137,6 +141,17 @@ class Webot:
             raise ValueError("max_upload_bytes must not exceed 1 GiB")
         if max_concurrent_transfers > 1024:
             raise ValueError("max_concurrent_transfers must not exceed 1024")
+        if isinstance(api_max_retries, bool) or not isinstance(api_max_retries, int) or not 0 <= api_max_retries <= 10:
+            raise ValueError("api_max_retries must be an integer between 0 and 10")
+        api_retry_initial_delay = _finite_number(api_retry_initial_delay, "api_retry_initial_delay")
+        api_retry_max_delay = _finite_number(api_retry_max_delay, "api_retry_max_delay")
+        api_retry_max_after = _finite_number(api_retry_max_after, "api_retry_max_after")
+        if not 0 < api_retry_initial_delay <= 60:
+            raise ValueError("api_retry_initial_delay must be between 0 and 60 seconds")
+        if not api_retry_initial_delay <= api_retry_max_delay <= 300:
+            raise ValueError("api_retry_max_delay must be at least api_retry_initial_delay and at most 300 seconds")
+        if not 0 <= api_retry_max_after <= 300:
+            raise ValueError("api_retry_max_after must be between 0 and 300 seconds")
         max_requests_per_second = _finite_number(
             max_requests_per_second, "max_requests_per_second"
         )
@@ -245,6 +260,10 @@ class Webot:
             max_response_bytes=max_response_bytes,
             max_upload_bytes=max_upload_bytes,
             max_concurrent_transfers=max_concurrent_transfers,
+            api_max_retries=api_max_retries,
+            api_retry_initial_delay=api_retry_initial_delay,
+            api_retry_max_delay=api_retry_max_delay,
+            api_retry_max_after=api_retry_max_after,
         )
 
     def _get_message_session(self, chat_id: str) -> dict[str, Any]:
