@@ -453,6 +453,74 @@ def test_polling_retries_rate_limit_but_not_permanent_http_errors():
         raise AssertionError("permanent HTTP errors must not be retried")
 
 
+def test_concurrent_polling_duplicate_retries_after_leader_cancellation():
+    bot = Webot("test-token")
+    calls = []
+    first_started = asyncio.Event()
+    release_first = asyncio.Event()
+
+    async def dispatch(update):
+        calls.append(update["update_id"])
+        if len(calls) == 1:
+            first_started.set()
+            await release_first.wait()
+
+    bot._dispatch_update = dispatch
+
+    async def run():
+        update = {"update_id": "cancelled-leader"}
+        leader = asyncio.create_task(bot._dispatch_polling_update(update))
+        await first_started.wait()
+        follower = asyncio.create_task(bot._dispatch_polling_update(update))
+        await asyncio.sleep(0)
+        leader.cancel()
+        try:
+            await leader
+        except asyncio.CancelledError:
+            pass
+        else:
+            raise AssertionError("leader cancellation must propagate")
+        await asyncio.wait_for(follower, timeout=1)
+        assert calls == ["cancelled-leader", "cancelled-leader"]
+        assert not bot._polling_inflight_updates
+
+    asyncio.run(run())
+
+
+def test_cancelling_duplicate_waiter_does_not_cancel_dispatch_leader():
+    bot = Webot("test-token")
+    calls = []
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def dispatch(update):
+        calls.append(update["update_id"])
+        started.set()
+        await release.wait()
+
+    bot._dispatch_update = dispatch
+
+    async def run():
+        update = {"update_id": "cancelled-waiter"}
+        leader = asyncio.create_task(bot._dispatch_polling_update(update))
+        await started.wait()
+        waiter = asyncio.create_task(bot._dispatch_polling_update(update))
+        await asyncio.sleep(0)
+        waiter.cancel()
+        try:
+            await waiter
+        except asyncio.CancelledError:
+            pass
+        else:
+            raise AssertionError("waiter cancellation must propagate")
+        release.set()
+        await leader
+        assert calls == ["cancelled-waiter"]
+        assert not bot._polling_inflight_updates
+
+    asyncio.run(run())
+
+
 def test_concurrent_polling_duplicate_retries_after_leader_failure():
     bot = Webot("test-token")
     calls = []
