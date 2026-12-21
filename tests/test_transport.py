@@ -75,6 +75,9 @@ class MockRubikaHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
+        if self.server.stream_delay_method == self.path.rsplit("/", 1)[-1] and self.server.stream_delay_remaining > 0:
+            self.server.stream_delay_remaining -= 1
+            time.sleep(self.server.stream_delay_seconds)
         self.wfile.write(body)
 
     def log_message(self, format, *args):
@@ -100,6 +103,9 @@ def mock_api():
     server.delay_method = None
     server.delay_seconds = 0.0
     server.delay_remaining = 0
+    server.stream_delay_method = None
+    server.stream_delay_seconds = 0.0
+    server.stream_delay_remaining = 0
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
 
@@ -518,6 +524,41 @@ def test_request_timeout_releases_single_request_capacity(mock_api):
     asyncio.run(run())
     assert server.request_counts["/v3/local-token/getMe"] == 1
     assert server.request_counts["/v3/local-token/echo"] == 1
+
+def test_safe_read_method_retries_timeout_during_response_body(mock_api):
+    base_url, server = mock_api
+    server.stream_delay_method = "getMe"
+    server.stream_delay_seconds = 0.25
+    server.stream_delay_remaining = 1
+    bot = Webot(
+        "local-token",
+        base_url=base_url,
+        timeout_seconds=0.1,
+        api_max_retries=1,
+    )
+
+    result = asyncio.run(bot.api_call("getMe"))
+
+    assert result == {"status": "OK", "data": {"accepted": True}}
+    assert server.request_counts["/v3/local-token/getMe"] == 2
+
+
+def test_side_effecting_method_is_not_retried_after_body_timeout(mock_api):
+    base_url, server = mock_api
+    server.stream_delay_method = "sendMessage"
+    server.stream_delay_seconds = 0.25
+    server.stream_delay_remaining = 1
+    bot = Webot(
+        "local-token",
+        base_url=base_url,
+        timeout_seconds=0.1,
+        api_max_retries=3,
+    )
+
+    with pytest.raises(RuntimeError, match="response stream failed"):
+        asyncio.run(bot.api_call("sendMessage", chat_id="chat-1", text="hello"))
+
+    assert server.request_counts["/v3/local-token/sendMessage"] == 1
 
 def test_safe_read_method_retries_transient_server_error(mock_api):
     base_url, server = mock_api
