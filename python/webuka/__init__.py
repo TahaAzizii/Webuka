@@ -2247,58 +2247,59 @@ class Webot:
 
         digest = hashlib.sha256(update_id.encode("utf-8")).hexdigest()
         state_key = f"{self._polling_dedup_identity}:{digest}"
-        now = time.monotonic()
-        leader = False
-        async with self._polling_dedup_lock:
-            seen_at = self._polling_seen_updates.get(state_key)
-            if seen_at is not None:
-                if now - seen_at < self._polling_dedup_ttl:
-                    self._polling_seen_updates.move_to_end(state_key)
-                    return
-                # Check the requested key's own timestamp. LRU order is not
-                # chronological after hits, so the oldest LRU entry cannot
-                # safely be used as a global TTL-expiration boundary.
-                self._polling_seen_updates.pop(state_key, None)
-            event = self._polling_inflight_updates.get(state_key)
-            if event is None:
-                event = asyncio.Event()
-                self._polling_inflight_updates[state_key] = event
-                leader = True
-
-        if not leader:
-            await event.wait()
-            # If the first dispatch failed, it did not mark the update as seen;
-            # retry this delivery rather than silently dropping it.
-            await self._dispatch_polling_update(update)
-            return
-
-        try:
-            if isinstance(self.state, SQLiteStateStore):
-                if await self.state.get(
-                    state_key, namespace=self._polling_dedup_namespace, default=False
-                ):
-                    async with self._polling_dedup_lock:
-                        self._polling_seen_updates[state_key] = time.monotonic()
+        while True:
+            now = time.monotonic()
+            async with self._polling_dedup_lock:
+                seen_at = self._polling_seen_updates.get(state_key)
+                if seen_at is not None:
+                    if now - seen_at < self._polling_dedup_ttl:
                         self._polling_seen_updates.move_to_end(state_key)
-                        while len(self._polling_seen_updates) > 10_000:
-                            self._polling_seen_updates.popitem(last=False)
-                    return
+                        return
+                    # LRU order is not chronological after hits; check this
+                    # update's timestamp rather than expiring a prefix.
+                    self._polling_seen_updates.pop(state_key, None)
+                event = self._polling_inflight_updates.get(state_key)
+                if event is None:
+                    event = asyncio.Event()
+                    self._polling_inflight_updates[state_key] = event
+                    leader = True
+                else:
+                    leader = False
 
-            await self._dispatch_update(update)
-            if isinstance(self.state, SQLiteStateStore):
-                await self.state.set(
-                    state_key, True, namespace=self._polling_dedup_namespace,
-                    ttl=self._polling_dedup_ttl,
-                )
-            async with self._polling_dedup_lock:
-                self._polling_seen_updates[state_key] = time.monotonic()
-                self._polling_seen_updates.move_to_end(state_key)
-                while len(self._polling_seen_updates) > 10_000:
-                    self._polling_seen_updates.popitem(last=False)
-        finally:
-            async with self._polling_dedup_lock:
-                self._polling_inflight_updates.pop(state_key, None)
-                event.set()
+            if not leader:
+                # A failed/cancelled leader leaves no success marker. Loop and
+                # compete to retry without recursive calls or stack growth.
+                await event.wait()
+                continue
+
+            try:
+                if isinstance(self.state, SQLiteStateStore):
+                    if await self.state.get(
+                        state_key, namespace=self._polling_dedup_namespace, default=False
+                    ):
+                        async with self._polling_dedup_lock:
+                            self._polling_seen_updates[state_key] = time.monotonic()
+                            self._polling_seen_updates.move_to_end(state_key)
+                            while len(self._polling_seen_updates) > 10_000:
+                                self._polling_seen_updates.popitem(last=False)
+                        return
+
+                await self._dispatch_update(update)
+                if isinstance(self.state, SQLiteStateStore):
+                    await self.state.set(
+                        state_key, True, namespace=self._polling_dedup_namespace,
+                        ttl=self._polling_dedup_ttl,
+                    )
+                async with self._polling_dedup_lock:
+                    self._polling_seen_updates[state_key] = time.monotonic()
+                    self._polling_seen_updates.move_to_end(state_key)
+                    while len(self._polling_seen_updates) > 10_000:
+                        self._polling_seen_updates.popitem(last=False)
+                return
+            finally:
+                async with self._polling_dedup_lock:
+                    self._polling_inflight_updates.pop(state_key, None)
+                    event.set()
 
     async def get_state(self, key: str, *, namespace: str = "default", default: Any = None):
         return await self.state.get(key, namespace=namespace, default=default)
