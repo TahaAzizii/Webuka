@@ -2291,6 +2291,40 @@ mod redirect_policy_tests {
     }
 
     #[test]
+    fn polling_retry_policy_uses_capped_exponential_backoff_and_resets() {
+        let mut policy = NativeRetryPolicy::new(0.5, 2.0).unwrap();
+        assert_eq!(policy.next_delay(), 0.5);
+        assert_eq!(policy.next_delay(), 1.0);
+        assert_eq!(policy.next_delay(), 2.0);
+        assert_eq!(policy.next_delay(), 2.0);
+        policy.reset();
+        assert_eq!(policy.current_delay(), 0.5);
+    }
+
+    #[test]
+    fn polling_retry_policy_retries_only_transient_transport_and_http_failures() {
+        let policy = NativeRetryPolicy::new(0.5, 8.0).unwrap();
+        assert!(policy.should_retry(true, None));
+        for status in [408, 425, 429, 500, 502, 503, 599] {
+            assert!(policy.should_retry(false, Some(status)), "status {status}");
+        }
+        for status in [200, 301, 400, 401, 403, 404] {
+            assert!(!policy.should_retry(false, Some(status)), "status {status}");
+        }
+        assert!(!policy.should_retry(false, None));
+    }
+
+    #[test]
+    fn polling_scheduler_waits_after_empty_batches_and_resets_after_updates() {
+        let mut scheduler = NativePollScheduler::new(1.0, 0.5, 4.0).unwrap();
+        assert_eq!(scheduler.on_failure(true, None), Some(0.5));
+        assert_eq!(scheduler.on_failure(false, Some(503)), Some(1.0));
+        assert_eq!(scheduler.on_success(0), Some(1.0));
+        assert_eq!(scheduler.current_retry_delay(), 0.5);
+        assert_eq!(scheduler.on_success(3), None);
+    }
+
+    #[test]
     fn upload_mime_inference_handles_common_extensions_and_unknown_files() {
         assert_eq!(infer_content_type(Path::new("photo.JPG")), "image/jpeg");
         assert_eq!(infer_content_type(Path::new("archive.tar.gz")), "application/gzip");
