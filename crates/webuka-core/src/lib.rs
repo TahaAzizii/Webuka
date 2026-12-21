@@ -189,6 +189,9 @@ fn same_origin_redirect_is_allowed(previous: &[Url], next: &Url) -> bool {
     })
 }
 
+const TRANSFER_TOTAL_TIMEOUT_SECONDS: f64 = 300.0;
+const TRANSFER_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+
 fn build_http_client(
     timeout_seconds: f64,
     max_concurrent_requests: usize,
@@ -258,6 +261,7 @@ struct NativeClient {
     base_url: Url,
     token: String,
     client: Client,
+    upload_client: Client,
     download_client: Client,
     request_slots: Arc<Semaphore>,
     transfer_slots: Arc<Semaphore>,
@@ -383,11 +387,20 @@ impl NativeClient {
             base.set_path(&path);
         }
 
-        // API and upload requests can carry credentials or private payloads.
-        // They may redirect only within the same origin.
+        // API calls keep the caller's timeout. File transfers get a longer total
+        // budget so large files on slow connections are not cut off by API timing.
         let client = build_http_client(timeout_seconds, max_concurrent_requests, false)?;
+        let upload_client = build_http_client(
+            TRANSFER_TOTAL_TIMEOUT_SECONDS,
+            max_concurrent_requests,
+            false,
+        )?;
         // Downloads carry no API payload and may legitimately redirect to a CDN.
-        let download_client = build_http_client(timeout_seconds, max_concurrent_requests, true)?;
+        let download_client = build_http_client(
+            TRANSFER_TOTAL_TIMEOUT_SECONDS,
+            max_concurrent_requests,
+            true,
+        )?;
 
         let rate_limit_interval = if max_requests_per_second == 0.0 {
             None
@@ -399,6 +412,7 @@ impl NativeClient {
             base_url: base,
             token,
             client,
+            upload_client,
             download_client,
             request_slots: Arc::new(Semaphore::new(max_concurrent_requests)),
             transfer_slots: Arc::new(Semaphore::new(max_concurrent_transfers)),
@@ -646,7 +660,7 @@ impl NativeClient {
                     "Webuka request capacity reached; retry after an active request completes",
                 )
             })?;
-        let client = self.client.clone();
+        let client = self.upload_client.clone();
         let rate_gate = Arc::clone(&self.rate_gate);
         let rate_limit_interval = self.rate_limit_interval;
         let limit = self.max_upload_bytes;
@@ -726,7 +740,15 @@ impl NativeClient {
             }
             let mut stream = response.bytes_stream();
             let mut bytes = Vec::with_capacity(4096);
-            while let Some(chunk) = stream.next().await {
+            loop {
+                let next_chunk = tokio::time::timeout(TRANSFER_IDLE_TIMEOUT, stream.next())
+                    .await
+                    .map_err(|_| {
+                        PyRuntimeError::new_err(
+                            "Upload response stream timed out while waiting for the next chunk",
+                        )
+                    })?;
+                let Some(chunk) = next_chunk else { break };
                 let chunk = chunk.map_err(|err| {
                     PyRuntimeError::new_err(format!(
                         "Upload response stream failed: {}",
@@ -873,7 +895,15 @@ impl NativeClient {
                 let total = response.content_length().unwrap_or(0);
                 let mut stream = response.bytes_stream();
                 let mut written: usize = 0;
-                while let Some(chunk) = stream.next().await {
+                loop {
+                    let next_chunk = tokio::time::timeout(TRANSFER_IDLE_TIMEOUT, stream.next())
+                        .await
+                        .map_err(|_| {
+                            PyRuntimeError::new_err(
+                                "Download response stream timed out while waiting for the next chunk",
+                            )
+                        })?;
+                    let Some(chunk) = next_chunk else { break };
                     let chunk = chunk.map_err(|err| {
                         PyRuntimeError::new_err(format!(
                             "Download response stream failed: {}",
