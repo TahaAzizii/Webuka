@@ -145,3 +145,10 @@ Webuka exposes additional group/member helpers (for example member/admin listing
 
 ### Media shortcut positional compatibility
 - `send_photo`, `send_video`, `send_document`, `send_music`, and `send_voice` accept Rubka's positional keypad, reply, notification, parse-mode, and metadata options. Formatting is converted to API metadata before the file-send request.
+
+
+### File, GIF, music and resend compatibility
+- `send_file` and `re_send` match Rubka's positional file-upload contract; when both a path and file ID are supplied, the local path takes precedence.
+- `send_gif` accepts all Rubka positional options and applies GIF filename rules.
+- `send_music` preserves supported audio extensions and defaults to FLAC naming when no extension is available.
+- `send_media` remains the lower-level explicit-source API and requires exactly one of `path` or `file_id`.
