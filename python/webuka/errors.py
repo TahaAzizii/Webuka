@@ -297,6 +297,7 @@ def translate_native_error(exc: RuntimeError) -> WebukaError:
         "could not inspect download destination", "could not create temporary download file",
         "could not write download file", "could not flush download file",
         "could not sync download file", "could not publish download file",
+        "could not finalize download without replacing an existing file",
     )):
         return LocalFileError(
             message,
