@@ -198,6 +198,51 @@ def test_error_format_is_structured_readable_and_does_not_require_color():
         ),
     ],
 )
+@pytest.mark.parametrize(
+    ("message", "expected", "retryable"),
+    [
+        (
+            "Rubika upload transport error: connection reset",
+            NetworkConnectionError,
+            False,
+        ),
+        (
+            "Upload response stream failed: connection reset",
+            NetworkConnectionError,
+            False,
+        ),
+        (
+            "Rubika upload transport error: dns error: no such host",
+            NetworkDNSError,
+            False,
+        ),
+        (
+            "Rubika upload transport error: certificate verify failed",
+            NetworkTLSError,
+            False,
+        ),
+        (
+            "Rubika download transport error: dns error: no such host",
+            NetworkDNSError,
+            False,
+        ),
+        (
+            "Rubika download transport error: certificate verify failed",
+            NetworkTLSError,
+            False,
+        ),
+    ],
+)
+def test_upload_and_download_network_failures_are_classified_without_unsafe_retries(
+    message, expected, retryable
+):
+    error = translate_native_error(RuntimeError(message))
+    assert isinstance(error, expected)
+    assert error.retryable is retryable
+    assert error.to_dict()["type"] == expected.__name__
+    assert error.hint
+
+
 def test_transfer_network_errors_have_specific_retry_policy(message, expected, retryable):
     error = translate_native_error(RuntimeError(message))
     assert isinstance(error, expected)
