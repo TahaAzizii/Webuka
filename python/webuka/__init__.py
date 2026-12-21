@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import logging
 import math
 import mimetypes
 import sys
@@ -1496,11 +1497,23 @@ class Webot:
         return results
 
     async def send_bulk_message(
-        self, chat_ids: Iterable[str], text: str, *,
-        concurrency: int = 5, delay_between: float = 0.0, **options: Any,
-    ) -> list[Any]:
+        self,
+        chat_ids: Iterable[str],
+        text: str,
+        concurrency: int = 5,
+        delay_between: float = 0.0,
+        log_errors: bool = True,
+        **options: Any,
+    ) -> dict[str, Any | None]:
+        """Send to many chats with Rubka-compatible result mapping.
+
+        Requests remain bounded; failed recipients map to None rather than
+        aborting the whole batch. Delay spaces request start times.
+        """
         if isinstance(chat_ids, (str, bytes)):
             raise TypeError("chat_ids must be an iterable of chat ID strings, not a single string")
+        if not isinstance(log_errors, bool):
+            raise TypeError("log_errors must be a boolean")
         delay_between = _finite_number(delay_between, "delay_between")
         if delay_between < 0:
             raise ValueError("delay_between must be a finite non-negative number")
@@ -1511,6 +1524,8 @@ class Webot:
             if len(recipients) >= 1000:
                 raise ValueError("send_bulk_message is limited to 1000 recipients per call")
             recipients.append(chat_id)
+        if not recipients:
+            return {}
         loop = asyncio.get_running_loop()
         next_start = loop.time()
         schedule_lock = asyncio.Lock()
@@ -1518,21 +1533,24 @@ class Webot:
         async def send(chat_id):
             nonlocal next_start
             if delay_between:
-                # Serialize reservation and waiting so timer coalescing on
-                # Windows cannot make multiple sends start in the same tick.
                 async with schedule_lock:
-                    # Some Windows timer configurations can wake an asyncio
-                    # sleep slightly before its requested deadline. Recheck the
-                    # monotonic clock until the reserved start time has arrived.
                     while True:
                         wait = next_start - loop.time()
                         if wait <= 0:
                             break
                         await asyncio.sleep(wait)
                     next_start = loop.time() + delay_between
-            return await self.send_message(chat_id, text, **options)
+            try:
+                return await self.send_message(chat_id, text, **options)
+            except Exception:
+                if log_errors:
+                    logging.getLogger(__name__).exception(
+                        "send_bulk_message failed for chat_id=%s", chat_id
+                    )
+                return None
 
-        return await self._bounded_map(recipients, send, concurrency)
+        values = await self._bounded_map(recipients, send, concurrency)
+        return dict(zip(recipients, values))
 
     async def edit_bulk_message(self, chat_id: str, messages: dict[str, str], *, concurrency: int = 5) -> list[Any]:
         if not isinstance(messages, dict):
