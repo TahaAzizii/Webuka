@@ -110,3 +110,38 @@ def test_transfer_network_errors_have_specific_retry_policy(message, expected, r
     assert error.retryable is retryable
     assert error.to_dict()["type"] == expected.__name__
     assert error.hint
+
+@pytest.mark.parametrize(
+    ("message", "expected", "retryable"),
+    [
+        (
+            "Download response stream timed out while waiting for the next chunk",
+            TransferTimeoutError,
+            True,
+        ),
+        (
+            "Rubika upload transport error: request timed out",
+            TransferTimeoutError,
+            True,
+        ),
+        (
+            "Could not write download file: disk is full",
+            LocalFileError,
+            False,
+        ),
+        (
+            "Upload progress callback failed: callback raised ValueError",
+            CallbackError,
+            False,
+        ),
+    ],
+)
+def test_transfer_deadlines_local_io_and_callback_failures_are_distinct(
+    message, expected, retryable
+):
+    error = translate_native_error(RuntimeError(message))
+    assert isinstance(error, expected)
+    assert error.retryable is retryable
+    assert error.to_dict()["type"] == expected.__name__
+    assert error.to_dict()["code"] == expected.code
+    assert error.hint
