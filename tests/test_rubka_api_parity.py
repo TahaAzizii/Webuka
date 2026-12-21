@@ -461,7 +461,11 @@ def test_edit_message_text_explicit_metadata_takes_precedence():
         return {"status": "OK"}
 
     bot.api_call = api_call
-    metadata = {"meta_data_parts": [{"type": "Italic", "from_index": 0, "length": 5}]}
+    metadata = {
+        "meta_data_parts": [
+            {"type": "Italic", "from_index": 0, "length": 5}
+        ]
+    }
     asyncio.run(
         bot.edit_message_text(
             "chat-1", "message-1", "**hello**", "Markdown", metadata
