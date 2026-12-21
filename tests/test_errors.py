@@ -169,7 +169,7 @@ def test_transfer_network_errors_have_specific_retry_policy(message, expected, r
         (
             "Rubika upload transport error: request timed out",
             TransferTimeoutError,
-            True,
+            False,
         ),
         (
             "Could not write download file: disk is full",
