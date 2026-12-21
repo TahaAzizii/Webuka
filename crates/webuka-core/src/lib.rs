@@ -900,17 +900,21 @@ impl NativeClient {
                         "Download exceeds configured limit of {limit} bytes"
                     )));
                 }
-                let mut file = tokio::fs::OpenOptions::new()
+                // Create the path synchronously so ownership is recorded in the
+                // same poll that creates it. Cancelling an async open future after
+                // the OS creates the file but before it returns could otherwise
+                // leave an unowned temporary file behind.
+                let std_file = std::fs::OpenOptions::new()
                     .write(true)
                     .create_new(true)
                     .open(&temporary)
-                    .await
                     .map_err(|err| {
                         PyRuntimeError::new_err(format!(
                             "Could not create temporary download file: {err}"
                         ))
                     })?;
                 temporary_guard.mark_created();
+                let mut file = tokio::fs::File::from_std(std_file);
                 let total = response.content_length().unwrap_or(0);
                 let mut stream = response.bytes_stream();
                 let mut written: usize = 0;
