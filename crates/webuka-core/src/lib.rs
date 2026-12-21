@@ -30,6 +30,13 @@ where
     writer.flush().await
 }
 
+async fn sync_download_file<F>(sync: F) -> std::io::Result<()>
+where
+    F: std::future::Future<Output = std::io::Result<()>>,
+{
+    sync.await
+}
+
 struct TemporaryDownloadFile {
     path: PathBuf,
     owns_file: bool,
@@ -977,7 +984,7 @@ impl NativeClient {
                 flush_download_file(&mut file).await.map_err(|err| {
                     PyRuntimeError::new_err(format!("Could not flush download file: {err}"))
                 })?;
-                file.sync_all().await.map_err(|err| {
+                sync_download_file(file.sync_all()).await.map_err(|err| {
                     PyRuntimeError::new_err(format!("Could not sync download file: {err}"))
                 })?;
                 drop(file);
@@ -2697,6 +2704,39 @@ mod redirect_policy_tests {
 
         assert_eq!(error.kind(), std::io::ErrorKind::Other);
         assert!(error.to_string().contains("injected flush failure"));
+        drop(guard);
+        assert!(!path.exists(), "owned temporary file must be removed");
+    }
+
+    #[test]
+    fn download_sync_failure_is_propagated_and_owned_temp_file_is_cleaned() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("Tokio test runtime must build");
+        let nonce = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "webuka-sync-failure-{}-{nonce}.part",
+            std::process::id()
+        ));
+        let mut guard = TemporaryDownloadFile::new(path.clone());
+        let file = guard.create_new().expect("temporary file must be created");
+        drop(file);
+        assert!(path.exists());
+
+        let error = runtime
+            .block_on(sync_download_file(async {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::Other,
+                    "injected sync failure",
+                ))
+            }))
+            .expect_err("injected sync failure must be returned");
+
+        assert_eq!(error.kind(), std::io::ErrorKind::Other);
+        assert!(error.to_string().contains("injected sync failure"));
         drop(guard);
         assert!(!path.exists(), "owned temporary file must be removed");
     }
