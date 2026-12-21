@@ -16,9 +16,9 @@ import mimetypes
 import sys
 import time
 import uuid
-from urllib.parse import urlsplit
-from typing import Any, Iterable
 from collections import OrderedDict
+from typing import Any, Iterable
+from urllib.parse import urlsplit
 
 _DEFAULT_PARSE_MODE = object()
 
