@@ -572,3 +572,34 @@ def test_download_options_reject_async_progress_callback_before_request(tmp_path
 
     asyncio.run(run())
     assert calls == []
+
+
+
+def test_native_download_never_replaces_existing_destination(tmp_path):
+    server = ThreadingHTTPServer(("127.0.0.1", 0), TransferHandler)
+    server.download_body = b"replacement-content"
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address
+    bot = Webot("test-token", base_url=f"http://{host}:{port}/v3")
+    destination = tmp_path / "existing.bin"
+    destination.write_bytes(b"keep-this-content")
+
+    try:
+        async def download():
+            await bot._client.download_file(
+                f"http://{host}:{port}/download", str(destination), None
+            )
+
+        try:
+            asyncio.run(download())
+        except RuntimeError as exc:
+            assert "already exists" in str(exc).lower()
+        else:
+            raise AssertionError("download must not replace an existing destination")
+        assert destination.read_bytes() == b"keep-this-content"
+        assert not list(tmp_path.glob(".existing.bin.webuka-*.part"))
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()

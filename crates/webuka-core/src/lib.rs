@@ -783,6 +783,19 @@ impl NativeClient {
             tokio::fs::create_dir_all(parent).await.map_err(|err| {
                 PyRuntimeError::new_err(format!("Could not create download directory: {err}"))
             })?;
+            match tokio::fs::symlink_metadata(&destination).await {
+                Ok(_) => {
+                    return Err(PyRuntimeError::new_err(
+                        "Download destination already exists; choose a new path",
+                    ));
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(err) => {
+                    return Err(PyRuntimeError::new_err(format!(
+                        "Could not inspect download destination: {err}"
+                    )));
+                }
+            }
             let file_name = destination
                 .file_name()
                 .and_then(|part| part.to_str())
@@ -857,11 +870,17 @@ impl NativeClient {
                     PyRuntimeError::new_err(format!("Could not flush download file: {err}"))
                 })?;
                 drop(file);
-                tokio::fs::rename(&temporary, &destination)
+                // Hard-link creation is atomic and fails if another process created
+                // the destination while the transfer was in progress. Unlike rename,
+                // it never silently replaces an existing file on Unix or Windows.
+                tokio::fs::hard_link(&temporary, &destination)
                     .await
                     .map_err(|err| {
-                        PyRuntimeError::new_err(format!("Could not finalize download file: {err}"))
+                        PyRuntimeError::new_err(format!(
+                            "Could not finalize download without replacing an existing file: {err}"
+                        ))
                     })?;
+                let _ = tokio::fs::remove_file(&temporary).await;
                 Ok(destination.to_string_lossy().to_string())
             }
             .await;

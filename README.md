@@ -258,7 +258,7 @@ await bot.download(
 )
 ```
 
-Asynchronous callback functions are intentionally rejected. Callback exceptions abort the transfer; downloads use a temporary file and do not replace an existing destination when the callback fails.
+Asynchronous callback functions are intentionally rejected. Callback exceptions abort the transfer and preserve any existing file. Downloads are written to a temporary file and finalized without overwriting: if the destination already exists (or is created concurrently), the download fails and leaves that file untouched. Choose a new path when you want to keep both files.
 
 ## Bot avatar and GIF helpers
 
