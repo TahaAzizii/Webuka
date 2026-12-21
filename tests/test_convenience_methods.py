@@ -910,3 +910,56 @@ def test_bulk_member_actions_validate_chat_and_user_ids():
                 raise AssertionError("invalid bulk member arguments must fail")
 
     asyncio.run(run())
+
+
+def test_send_message_parses_markdown_by_default_and_sends_metadata():
+    bot = Webot("test-token")
+    calls = []
+
+    async def api_call(method, **params):
+        calls.append((method, params))
+        return {"ok": True}
+
+    bot.api_call = api_call
+    asyncio.run(bot.send_message("chat-1", "**Hello** 😀"))
+    assert calls == [("sendMessage", {
+        "chat_id": "chat-1", "text": "Hello 😀",
+        "metadata": {"meta_data_parts": [
+            {"type": "Bold", "from_index": 0, "length": 5},
+        ]},
+    })]
+
+
+def test_send_message_allows_disabling_parse_mode_and_explicit_metadata():
+    bot = Webot("test-token")
+    calls = []
+
+    async def api_call(method, **params):
+        calls.append((method, params))
+        return {"ok": True}
+
+    bot.api_call = api_call
+    asyncio.run(bot.send_message("chat-1", "**literal**", parse_mode=None))
+    asyncio.run(bot.send_message("chat-1", "plain", meta_data={"meta_data_parts": []}))
+    assert calls == [
+        ("sendMessage", {"chat_id": "chat-1", "text": "**literal**"}),
+        ("sendMessage", {"chat_id": "chat-1", "text": "plain"}),
+    ]
+
+
+def test_edit_message_text_uses_same_markdown_metadata_pipeline():
+    bot = Webot("test-token")
+    calls = []
+
+    async def api_call(method, **params):
+        calls.append((method, params))
+        return {"ok": True}
+
+    bot.api_call = api_call
+    asyncio.run(bot.edit_message_text("chat-1", "msg-1", "__Edited__"))
+    assert calls == [("editMessageText", {
+        "chat_id": "chat-1", "message_id": "msg-1", "text": "Edited",
+        "metadata": {"meta_data_parts": [
+            {"type": "Italic", "from_index": 0, "length": 6},
+        ]},
+    })]
