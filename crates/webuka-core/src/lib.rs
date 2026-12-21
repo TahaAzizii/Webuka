@@ -202,17 +202,6 @@ fn redirect_is_allowed(previous: &[Url], next: &Url) -> bool {
     next.scheme() == "http" && initial_local_http && is_loopback_host(next)
 }
 
-fn same_origin_redirect_is_allowed(previous: &[Url], next: &Url) -> bool {
-    if !next.username().is_empty() || next.password().is_some() {
-        return false;
-    }
-    previous.last().is_some_and(|current| {
-        current.scheme() == next.scheme()
-            && current.host_str() == next.host_str()
-            && current.port_or_known_default() == next.port_or_known_default()
-    })
-}
-
 const TRANSFER_TOTAL_TIMEOUT_SECONDS: f64 = 300.0;
 const TRANSFER_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -226,11 +215,11 @@ fn build_http_client(
             if attempt.previous().len() >= 10 {
                 return attempt.stop();
             }
-            let allowed = if allow_cross_origin_https {
-                redirect_is_allowed(attempt.previous(), attempt.url())
-            } else {
-                same_origin_redirect_is_allowed(attempt.previous(), attempt.url())
-            };
+            // API calls and uploads are never redirected: even a same-origin
+            // 307/308 can replay a side-effecting request after ambiguous delivery.
+            // Only downloads may follow the explicitly constrained HTTPS CDN policy.
+            let allowed = allow_cross_origin_https
+                && redirect_is_allowed(attempt.previous(), attempt.url());
             if allowed {
                 attempt.follow()
             } else {
@@ -2523,39 +2512,8 @@ mod redirect_policy_tests {
         ));
     }
 
-    #[test]
-    fn api_and_upload_redirects_are_limited_to_the_same_origin() {
-        let previous = [parse("https://botapi.rubika.ir/v3/start")];
-        assert!(same_origin_redirect_is_allowed(
-            &previous,
-            &parse("https://botapi.rubika.ir/v3/next")
-        ));
-        assert!(!same_origin_redirect_is_allowed(
-            &previous,
-            &parse("https://attacker.example/collect")
-        ));
-        assert!(!same_origin_redirect_is_allowed(
-            &previous,
-            &parse("http://botapi.rubika.ir/v3/next")
-        ));
-        assert!(!same_origin_redirect_is_allowed(
-            &previous,
-            &parse("https://user:pass@botapi.rubika.ir/v3/next")
-        ));
-    }
-
-    #[test]
-    fn localhost_api_redirects_must_keep_the_same_origin() {
-        let previous = [parse("http://127.0.0.1:8080/start")];
-        assert!(same_origin_redirect_is_allowed(
-            &previous,
-            &parse("http://127.0.0.1:8080/next")
-        ));
-        assert!(!same_origin_redirect_is_allowed(
-            &previous,
-            &parse("http://localhost:8080/next")
-        ));
-    }
+    // API and upload clients use Policy::none: unlike downloads, their
+    // requests may have side effects and must never be replayed by redirects.
 
     #[test]
     fn https_redirects_cannot_downgrade_to_http() {
