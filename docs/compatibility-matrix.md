@@ -133,3 +133,7 @@ Webuka exposes additional group/member helpers (for example member/admin listing
 
 
 - Bulk edit/delete preserve Rubka's gather-style ordered result list and per-item exception values; Webuka adds bounded concurrency and validates batch inputs.
+
+
+- Added `close()` as an async graceful-stop alias for Rubka compatibility. Webuka uses a Rust-owned transport whose resources follow native-client lifetime rather than an aiohttp session.
+- Added the legacy `geteToken()` spelling as a direct `get_me()` compatibility method; unlike Rubka's print-and-swallow behavior, Webuka returns the API result and lets errors propagate.
