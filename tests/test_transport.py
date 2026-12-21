@@ -494,6 +494,31 @@ def test_safe_read_method_retries_request_timeout(mock_api):
     assert result == {"status": "OK", "data": {"accepted": True}}
     assert server.request_counts["/v3/local-token/getMe"] == 2
 
+def test_request_timeout_releases_single_request_capacity(mock_api):
+    base_url, server = mock_api
+    server.delay_method = "getMe"
+    server.delay_seconds = 0.25
+    server.delay_remaining = 1
+    bot = Webot(
+        "local-token",
+        base_url=base_url,
+        timeout_seconds=0.1,
+        max_concurrent_requests=1,
+        api_max_retries=0,
+    )
+
+    async def run():
+        with pytest.raises(RuntimeError, match="transport error"):
+            await bot.api_call("getMe")
+
+        # The timed-out call must release the only request permit.
+        result = await bot.api_call("echo")
+        assert result == {"status": "OK", "data": {"accepted": True}}
+
+    asyncio.run(run())
+    assert server.request_counts["/v3/local-token/getMe"] == 1
+    assert server.request_counts["/v3/local-token/echo"] == 1
+
 def test_safe_read_method_retries_transient_server_error(mock_api):
     base_url, server = mock_api
     server.retry_method = "getChat"
