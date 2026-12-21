@@ -42,6 +42,58 @@ def test_polling_dedup_identity_uses_normalized_offset_key():
     assert plain._polling_dedup_identity == padded._polling_dedup_identity
 
 
+def test_polling_dedup_storage_failure_prevents_offset_commit(tmp_path, monkeypatch):
+    from webuka.storage import SQLiteStateStore
+
+    bot = Webot(
+        "test-token", state_db=str(tmp_path / "dedup-no-cursor.sqlite3"),
+        persist_offset=True, offset_key="dedup-no-cursor",
+    )
+    original_set = SQLiteStateStore.set
+    handled = []
+
+    async def failing_dedup_set(self, key, value, *, namespace="default", ttl=None):
+        if namespace == "webuka.polling.dedup":
+            raise OSError("cannot persist delivery marker")
+        return await original_set(self, key, value, namespace=namespace, ttl=ttl)
+
+    monkeypatch.setattr(SQLiteStateStore, "set", failing_dedup_set)
+
+    async def fake_get_updates(**kwargs):
+        return {
+            "data": {
+                "updates": [{
+                    "update_id": "cursor-blocked",
+                    "type": "NewMessage",
+                    "chat_id": "chat-1",
+                    "new_message": {"message_id": "m1", "sender_id": "u1", "text": "hello"},
+                }],
+                "next_offset_id": "must-not-commit",
+            }
+        }
+
+    async def record(update):
+        handled.append(update["update_id"])
+
+    bot.get_updates = fake_get_updates
+    bot._dispatch_update = record
+
+    async def run():
+        try:
+            await bot.start()
+        except OSError as exc:
+            assert str(exc) == "cannot persist delivery marker"
+        else:
+            raise AssertionError("dedup persistence failure must stop polling")
+
+    asyncio.run(run())
+    assert handled == ["cursor-blocked"]
+    assert bot._offset_id is None
+    assert await bot.state.get(
+        "polling", namespace="webuka.runtime", default=None
+    ) is None
+
+
 def test_polling_dedup_sqlite_read_failure_does_not_dispatch(tmp_path):
     from webuka.storage import SQLiteStateStore
 
