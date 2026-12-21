@@ -236,12 +236,16 @@ struct NativeClient {
     rate_gate: Arc<Mutex<Instant>>,
     max_response_bytes: usize,
     max_upload_bytes: usize,
+    api_max_retries: u8,
+    api_retry_initial_delay: Duration,
+    api_retry_max_delay: Duration,
+    api_retry_max_after: Duration,
 }
 
 #[pymethods]
 impl NativeClient {
     #[new]
-    #[pyo3(signature = (token, base_url = "https://botapi.rubika.ir/v3", timeout_seconds = 30.0, max_concurrent_requests = 16, max_requests_per_second = 0.0, max_response_bytes = 4194304, max_upload_bytes = 52428800, max_concurrent_transfers = 4))]
+    #[pyo3(signature = (token, base_url = "https://botapi.rubika.ir/v3", timeout_seconds = 30.0, max_concurrent_requests = 16, max_requests_per_second = 0.0, max_response_bytes = 4194304, max_upload_bytes = 52428800, max_concurrent_transfers = 4, api_max_retries = 3, api_retry_initial_delay = 0.5, api_retry_max_delay = 8.0, api_retry_max_after = 30.0))]
     fn new(
         token: String,
         base_url: &str,
@@ -251,6 +255,10 @@ impl NativeClient {
         max_response_bytes: usize,
         max_upload_bytes: usize,
         max_concurrent_transfers: usize,
+        api_max_retries: u8,
+        api_retry_initial_delay: f64,
+        api_retry_max_delay: f64,
+        api_retry_max_after: f64,
     ) -> PyResult<Self> {
         if token.trim().is_empty() {
             return Err(PyValueError::new_err("token must not be empty"));
@@ -293,6 +301,33 @@ impl NativeClient {
         if max_response_bytes == 0 {
             return Err(PyValueError::new_err(
                 "max_response_bytes must be greater than zero",
+            ));
+        }
+        if api_max_retries > 10 {
+            return Err(PyValueError::new_err("api_max_retries must be between 0 and 10"));
+        }
+        if !api_retry_initial_delay.is_finite()
+            || api_retry_initial_delay <= 0.0
+            || api_retry_initial_delay > 60.0
+        {
+            return Err(PyValueError::new_err(
+                "api_retry_initial_delay must be finite and between 0 and 60 seconds",
+            ));
+        }
+        if !api_retry_max_delay.is_finite()
+            || api_retry_max_delay < api_retry_initial_delay
+            || api_retry_max_delay > 300.0
+        {
+            return Err(PyValueError::new_err(
+                "api_retry_max_delay must be finite, at least the initial delay, and at most 300 seconds",
+            ));
+        }
+        if !api_retry_max_after.is_finite()
+            || api_retry_max_after < 0.0
+            || api_retry_max_after > 300.0
+        {
+            return Err(PyValueError::new_err(
+                "api_retry_max_after must be finite and between 0 and 300 seconds",
             ));
         }
 
@@ -342,6 +377,10 @@ impl NativeClient {
             rate_gate: Arc::new(Mutex::new(Instant::now())),
             max_response_bytes,
             max_upload_bytes,
+            api_max_retries,
+            api_retry_initial_delay: Duration::from_secs_f64(api_retry_initial_delay),
+            api_retry_max_delay: Duration::from_secs_f64(api_retry_max_delay),
+            api_retry_max_after: Duration::from_secs_f64(api_retry_max_after),
         })
     }
 
@@ -388,7 +427,7 @@ impl NativeClient {
 
             let retry_safe = is_safe_read_method(&method);
             let mut attempts = 0_u8;
-            let mut backoff = Duration::from_millis(500);
+            let mut backoff = self.api_retry_initial_delay;
             let (response_body, status) = loop {
                 wait_for_rate_slot(&rate_gate, rate_limit_interval).await;
 
@@ -396,10 +435,10 @@ impl NativeClient {
                     Ok(response) => response,
                     Err(err) => {
                         let transient_transport = err.is_timeout() || err.is_connect();
-                        if retry_safe && transient_transport && attempts < 3 {
+                        if retry_safe && transient_transport && attempts < self.api_max_retries {
                             tokio::time::sleep(backoff).await;
                             attempts += 1;
-                            backoff = (backoff * 2).min(Duration::from_secs(8));
+                            backoff = (backoff * 2).min(self.api_retry_max_delay);
                             continue;
                         }
                         return Err(PyRuntimeError::new_err(format!(
@@ -414,7 +453,7 @@ impl NativeClient {
                     let retryable_status = matches!(status.as_u16(), 408 | 425 | 429)
                         || status.is_server_error();
 
-                    if retry_safe && retryable_status && attempts < 3 {
+                    if retry_safe && retryable_status && attempts < self.api_max_retries {
                         let retry_after = response
                             .headers()
                             .get(reqwest::header::RETRY_AFTER)
@@ -422,18 +461,18 @@ impl NativeClient {
                             .and_then(|value| {
                                 let value = value.trim();
                                 if let Ok(seconds) = value.parse::<u64>() {
-                                    return (seconds <= 30).then(|| Duration::from_secs(seconds));
+                                    return Some(Duration::from_secs(seconds).min(self.api_retry_max_after));
                                 }
 
                                 httpdate::parse_http_date(value)
                                     .ok()
                                     .and_then(|deadline| deadline.duration_since(SystemTime::now()).ok())
-                                    .map(|delay| delay.min(Duration::from_secs(30)))
+                                    .map(|delay| delay.min(self.api_retry_max_after))
                             });
                         drop(response);
                         tokio::time::sleep(retry_after.unwrap_or(backoff)).await;
                         attempts += 1;
-                        backoff = (backoff * 2).min(Duration::from_secs(8));
+                        backoff = (backoff * 2).min(self.api_retry_max_delay);
                         continue;
                     }
 
@@ -472,10 +511,10 @@ impl NativeClient {
                 }
 
                 if let Some(err) = stream_failed {
-                    if retry_safe && attempts < 3 {
+                    if retry_safe && attempts < self.api_max_retries {
                         tokio::time::sleep(backoff).await;
                         attempts += 1;
-                        backoff = (backoff * 2).min(Duration::from_secs(8));
+                        backoff = (backoff * 2).min(self.api_retry_max_delay);
                         continue;
                     }
                     return Err(PyRuntimeError::new_err(format!(
