@@ -695,8 +695,6 @@ def test_memory_state_store_json_payload_is_normalized_before_native_storage():
 
 
 def test_sqlite_polling_dedup_writes_prune_expired_markers(tmp_path):
-    import time
-
     store = SQLiteStateStore(str(tmp_path / "dedup-prune.sqlite3"))
 
     async def run():
