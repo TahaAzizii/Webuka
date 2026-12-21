@@ -104,6 +104,7 @@ class Webot:
         persist_offset: bool = False,
         offset_key: str = "polling",
         polling_lease_ttl: float | None = None,
+        parse_mode: str | None = "Markdown",
     ) -> None:
         timeout = _finite_number(timeout, "timeout")
         if timeout <= 0 or timeout > 31_536_000:
@@ -149,6 +150,11 @@ class Webot:
         message_session_ttl = _finite_number(message_session_ttl, "message_session_ttl")
         if not 1 <= message_session_ttl <= 2_592_000:
             raise ValueError("message_session_ttl must be between 1 second and 30 days")
+        if parse_mode is not None and parse_mode.upper() not in {"MARKDOWN", "HTML"}:
+            raise ValueError("parse_mode must be None, 'Markdown', or 'HTML'")
+        if parse_mode is not None and not isinstance(parse_mode, str):
+            raise TypeError("parse_mode must be None or a string")
+        self.parse_mode = parse_mode
         self.max_message_sessions = max_message_sessions
         self.message_session_ttl = message_session_ttl
         self._message_sessions: dict[str, tuple[dict[str, Any], float]] = {}
@@ -409,7 +415,29 @@ class Webot:
             params["limit"] = limit
         return await self.api_call("getUpdates", **params)
 
+    async def _format_message_text(
+        self, text: str, *, parse_mode: str | None = None,
+        meta_data: dict[str, Any] | None = None,
+    ) -> tuple[str, dict[str, Any] | None]:
+        if meta_data is not None:
+            if not isinstance(meta_data, dict):
+                raise TypeError("meta_data must be a dictionary or None")
+            return text, meta_data
+        mode = self.parse_mode if parse_mode is None else parse_mode
+        if mode is None:
+            return text, None
+        from .formatting import parse_text_metadata
+        parsed = parse_text_metadata(text, mode)
+        return parsed["text"], parsed.get("metadata")
+
     async def send_message(self, chat_id: str, text: str, **options: Any) -> dict[str, Any]:
+        parse_mode = options.pop("parse_mode", None)
+        meta_data = options.pop("meta_data", None)
+        text, metadata = await self._format_message_text(
+            text, parse_mode=parse_mode, meta_data=meta_data
+        )
+        if metadata:
+            options["metadata"] = metadata
         return await self.api_call("sendMessage", chat_id=chat_id, text=text, **options)
 
     async def send_button_join(
@@ -790,6 +818,13 @@ class Webot:
     async def edit_message_text(
         self, chat_id: str, message_id: str, text: str, **params: Any
     ) -> dict[str, Any]:
+        parse_mode = params.pop("parse_mode", None)
+        meta_data = params.pop("meta_data", None)
+        text, metadata = await self._format_message_text(
+            text, parse_mode=parse_mode, meta_data=meta_data
+        )
+        if metadata:
+            params["metadata"] = metadata
         return await self.api_call(
             "editMessageText",
             chat_id=chat_id,
