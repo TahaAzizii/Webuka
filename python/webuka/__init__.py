@@ -25,7 +25,7 @@ from .models import (
     _is_active_member, _member_payload, _member_status,
 )
 from .keyboards import ChatKeypadBuilder, InlineBuilder, create_simple_keyboard
-from .formatting import HTML, Markdown
+from .formatting import HTML, Markdown, GlyphWeaver, parse_text_metadata
 from .router import Router
 from .middleware import MiddlewareExecutionError, MiddlewareManager, MiddlewarePriority
 from .conversations import Conversation, ConversationManager
