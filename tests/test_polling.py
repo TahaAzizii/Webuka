@@ -35,6 +35,13 @@ def test_polling_deduplicates_stable_update_ids_across_sqlite_restart(tmp_path):
     assert calls == [("first", "provider-100")]
 
 
+def test_polling_dedup_identity_uses_normalized_offset_key():
+    plain = Webot("test-token", offset_key="polling")
+    padded = Webot("test-token", offset_key=" polling ")
+    assert plain.offset_key == padded.offset_key == "polling"
+    assert plain._polling_dedup_identity == padded._polling_dedup_identity
+
+
 def test_polling_does_not_deduplicate_without_stable_update_id():
     bot = Webot("test-token")
     calls = []
