@@ -1337,7 +1337,6 @@ class Webot:
                 file_name = f"{file_name}.gif"
             elif not str(file_name).lower().endswith(".gif"):
                 file_name = f"{file_name}.gif"
-            file_id = None
         else:
             file_name = file_name or "gif"
             file_name = f"{file_name}.gif"
