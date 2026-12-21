@@ -217,7 +217,7 @@ def translate_native_error(exc: RuntimeError) -> WebukaError:
         match = re.search(r"HTTP error:\s*(\d{3})", message)
         status_code = int(match.group(1)) if match else None
         retry_after_match = re.search(
-            r"Retry-After-Seconds:\\s*(\\d+(?:\\.\\d+)?)", message
+            r"Retry-After-Seconds:\s*(\d+(?:\.\d+)?)", message
         )
         metadata = {"status_code": status_code}
         if retry_after_match:
