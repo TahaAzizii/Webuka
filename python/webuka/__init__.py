@@ -50,6 +50,8 @@ from .errors import (
     ClientHTTPError,
     HTTPError,
     NetworkConnectionError,
+    NetworkDNSError,
+    NetworkTLSError,
     NetworkTimeoutError,
     PermissionDeniedError,
     ProtocolError,
