@@ -900,6 +900,97 @@ def test_native_download_cancellation_removes_temporary_file(tmp_path):
 
 
 
+def test_cancelled_download_releases_request_and_transfer_capacity(tmp_path):
+    started = threading.Event()
+    release = threading.Event()
+    request_count = []
+    count_lock = threading.Lock()
+    expected_body = b"second-download-completed"
+
+    class CapacityAfterCancelHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            with count_lock:
+                request_count.append(self.path)
+                number = len(request_count)
+            if number == 1:
+                body = b"x" * 4096
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body[:16])
+                self.wfile.flush()
+                started.set()
+                release.wait(timeout=2)
+                try:
+                    self.wfile.write(body[16:])
+                    self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    pass
+                return
+
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(expected_body)))
+            self.end_headers()
+            self.wfile.write(expected_body)
+
+        def log_message(self, format, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), CapacityAfterCancelHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address
+    bot = Webot(
+        "test-token",
+        base_url=f"http://{host}:{port}/v3",
+        max_concurrent_requests=1,
+        max_concurrent_transfers=1,
+    )
+    cancelled_destination = tmp_path / "cancelled-capacity.bin"
+    completed_destination = tmp_path / "completed-after-cancel.bin"
+
+    async def run():
+        task = asyncio.create_task(
+            bot._client.download_file(
+                f"http://{host}:{port}/first",
+                str(cancelled_destination),
+                None,
+            )
+        )
+        try:
+            assert await asyncio.to_thread(started.wait, 2)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            release.set()
+
+            result = await bot._client.download_file(
+                f"http://{host}:{port}/second",
+                str(completed_destination),
+                None,
+            )
+            assert result == str(completed_destination)
+            assert completed_destination.read_bytes() == expected_body
+            assert not cancelled_destination.exists()
+        finally:
+            release.set()
+            if not task.done():
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+
+    try:
+        asyncio.run(run())
+        assert request_count == ["/first", "/second"]
+    finally:
+        release.set()
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+
+
 def test_native_upload_cancellation_preserves_source_file(tmp_path):
     received = threading.Event()
     release = threading.Event()
