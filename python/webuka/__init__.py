@@ -462,7 +462,9 @@ class Webot:
 
     async def send_location(
         self, chat_id: str, latitude: str | float, longitude: str | float,
-        **params: Any,
+        disable_notification: bool = False, inline_keypad: dict[str, Any] | None = None,
+        reply_to_message_id: str | None = None,
+        chat_keypad_type: str | None = None, **params: Any,
     ) -> dict[str, Any]:
         """Send coordinates using Rubika's string-valued wire fields."""
         def coordinate(value: str | float, name: str, minimum: float, maximum: float) -> str:
@@ -484,11 +486,18 @@ class Webot:
             chat_id=chat_id,
             latitude=latitude_value,
             longitude=longitude_value,
+            disable_notification=disable_notification,
+            inline_keypad=inline_keypad,
+            reply_to_message_id=reply_to_message_id,
+            chat_keypad_type=chat_keypad_type,
             **params,
         )
 
     async def send_contact(
-        self, chat_id: str, first_name: str, last_name: str, phone_number: str, **params: Any
+        self, chat_id: str, first_name: str, last_name: str, phone_number: str,
+        inline_keypad: dict[str, Any] | None = None,
+        chat_keypad: dict[str, Any] | None = None,
+        chat_keypad_type: str | None = None, **params: Any,
     ) -> dict[str, Any]:
         return await self.api_call(
             "sendContact",
@@ -496,6 +505,9 @@ class Webot:
             first_name=first_name,
             last_name=last_name,
             phone_number=phone_number,
+            inline_keypad=inline_keypad,
+            chat_keypad=chat_keypad,
+            chat_keypad_type=chat_keypad_type,
             **params,
         )
 
@@ -760,13 +772,15 @@ class Webot:
         return await self.api_call("leaveChat", chat_id=chat_id)
 
     async def forward_message(
-        self, from_chat_id: str, message_id: str, to_chat_id: str, **params: Any
+        self, from_chat_id: str, message_id: str, to_chat_id: str,
+        disable_notification: bool = False, **params: Any,
     ) -> dict[str, Any]:
         return await self.api_call(
             "forwardMessage",
             from_chat_id=from_chat_id,
             message_id=message_id,
             to_chat_id=to_chat_id,
+            disable_notification=disable_notification,
             **params,
         )
 
