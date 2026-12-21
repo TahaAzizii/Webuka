@@ -346,3 +346,50 @@ def test_safe_read_method_honors_http_date_retry_after(mock_api):
     assert result["status"] == "OK"
     assert elapsed >= 1.0
     assert server.request_counts["/v3/local-token/getMe"] == 2
+
+
+def test_api_retry_configuration_limits_attempts(mock_api):
+    base_url, server = mock_api
+    server.retry_method = "getChat"
+    server.retry_status = 503
+    server.failures_remaining = 5
+    bot = Webot(
+        "local-token",
+        base_url=base_url,
+        api_max_retries=1,
+        api_retry_initial_delay=0.05,
+        api_retry_max_delay=0.05,
+    )
+
+    with pytest.raises(RuntimeError, match=r"HTTP error: 503"):
+        asyncio.run(bot.api_call("getChat", chat_id="chat-1"))
+
+    assert server.request_counts["/v3/local-token/getChat"] == 2
+
+
+def test_api_retry_can_be_disabled(mock_api):
+    base_url, server = mock_api
+    server.retry_method = "getChat"
+    server.retry_status = 503
+    server.failures_remaining = 5
+    bot = Webot("local-token", base_url=base_url, api_max_retries=0)
+
+    with pytest.raises(RuntimeError, match=r"HTTP error: 503"):
+        asyncio.run(bot.api_call("getChat", chat_id="chat-1"))
+
+    assert server.request_counts["/v3/local-token/getChat"] == 1
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"api_max_retries": -1},
+        {"api_max_retries": 11},
+        {"api_retry_initial_delay": 0},
+        {"api_retry_max_delay": 0.1, "api_retry_initial_delay": 0.5},
+        {"api_retry_max_after": 301},
+    ],
+)
+def test_invalid_api_retry_configuration_is_rejected(kwargs):
+    with pytest.raises((TypeError, ValueError)):
+        Webot("local-token", **kwargs)
