@@ -16,13 +16,31 @@ use tokio::sync::{Mutex, Semaphore};
 use tokio::time::Instant;
 use tokio_util::io::ReaderStream;
 
-struct TemporaryDownloadFile(PathBuf);
+struct TemporaryDownloadFile {
+    path: PathBuf,
+    owns_file: bool,
+}
+
+impl TemporaryDownloadFile {
+    fn new(path: PathBuf) -> Self {
+        Self {
+            path,
+            owns_file: false,
+        }
+    }
+
+    fn mark_created(&mut self) {
+        self.owns_file = true;
+    }
+}
 
 impl Drop for TemporaryDownloadFile {
     fn drop(&mut self) {
-        // This runs even when the enclosing Tokio future is cancelled/dropped.
-        // The temporary path is unique and never points at the published destination.
-        let _ = std::fs::remove_file(&self.0);
+        // Never remove a path unless create_new succeeded and this transfer owns it.
+        // Drop still runs when the enclosing Tokio future is cancelled.
+        if self.owns_file {
+            let _ = std::fs::remove_file(&self.path);
+        }
     }
 }
 
@@ -860,7 +878,7 @@ impl NativeClient {
 
             // RAII cleanup is required because cancellation drops this future before
             // the normal async error-cleanup path can run.
-            let _temporary_guard = TemporaryDownloadFile(temporary.clone());
+            let mut temporary_guard = TemporaryDownloadFile::new(temporary.clone());
             let result: PyResult<String> = async {
                 let response = client.get(url).send().await.map_err(|err| {
                     PyRuntimeError::new_err(format!(
@@ -892,6 +910,7 @@ impl NativeClient {
                             "Could not create temporary download file: {err}"
                         ))
                     })?;
+                temporary_guard.mark_created();
                 let total = response.content_length().unwrap_or(0);
                 let mut stream = response.bytes_stream();
                 let mut written: usize = 0;
@@ -950,9 +969,6 @@ impl NativeClient {
                 Ok(destination.to_string_lossy().to_string())
             }
             .await;
-            if result.is_err() {
-                let _ = tokio::fs::remove_file(&temporary).await;
-            }
             result
         })
     }
@@ -2524,4 +2540,25 @@ mod redirect_policy_tests {
             &parse("http://example.com/next")
         ));
     }
+
+    #[test]
+    fn temporary_download_guard_only_removes_files_it_created() {
+        let path = std::env::temp_dir().join(format!(
+            "webuka-download-guard-{}-{}.part",
+            std::process::id(),
+            TEMP_FILE_SEQUENCE.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::write(&path, b"pre-existing").unwrap();
+
+        drop(TemporaryDownloadFile::new(path.clone()));
+        assert_eq!(std::fs::read(&path).unwrap(), b"pre-existing");
+
+        std::fs::remove_file(&path).unwrap();
+        std::fs::write(&path, b"owned").unwrap();
+        let mut guard = TemporaryDownloadFile::new(path.clone());
+        guard.mark_created();
+        drop(guard);
+        assert!(!path.exists());
+    }
+
 }
