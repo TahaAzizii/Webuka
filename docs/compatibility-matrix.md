@@ -134,7 +134,7 @@ Webuka exposes additional group/member helpers (for example member/admin listing
 - Do not claim full Rubka parity until protocol tests, failure-path tests, docs and examples exist.
 
 
-- Bulk edit/delete preserve Rubka's gather-style ordered result list and per-item exception values; Webuka adds bounded concurrency and validates batch inputs.
+- Bulk edit/delete preserve Rubka's gather-style ordered result list and per-item exception values. Regression tests lock down ordering, exception isolation, invalid concurrency handling, and the configured concurrency ceiling; Webuka also validates batch inputs.
 
 
 - Added `close()` as an async graceful-stop alias for Rubka compatibility. Webuka uses a Rust-owned transport whose resources follow native-client lifetime rather than an aiohttp session.
