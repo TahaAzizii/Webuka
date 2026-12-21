@@ -17,6 +17,7 @@ class MockRubikaHandler(BaseHTTPRequestHandler):
         payload = self.rfile.read(length)
         self.server.last_request = (self.path, json.loads(payload or b"{}"))
         self.server.request_counts[self.path] = self.server.request_counts.get(self.path, 0) + 1
+        self.server.request_times.append(time.monotonic())
 
         if (
             self.server.drop_method == self.path.rsplit("/", 1)[-1]
@@ -84,6 +85,7 @@ def mock_api():
     server.status_code = 200
     server.last_request = None
     server.request_counts = {}
+    server.request_times = []
     server.retry_method = None
     server.retry_status = 503
     server.retry_after = "0"
@@ -284,6 +286,26 @@ def test_cancelled_rate_limit_wait_does_not_consume_future_slot(mock_api):
         assert elapsed < 0.75, f"cancelled rate slot caused an extra delay: {elapsed:.3f}s"
 
     asyncio.run(run())
+
+
+def test_concurrent_api_calls_respect_global_rate_spacing(mock_api):
+    base_url, server = mock_api
+    bot = Webot(
+        "local-token",
+        base_url=base_url,
+        max_requests_per_second=5,
+        max_concurrent_requests=8,
+    )
+
+    async def run():
+        results = await asyncio.gather(*(bot.api_call("echo", index=i) for i in range(5)))
+        assert all(result == {"status": "OK", "data": {"accepted": True}} for result in results)
+
+    asyncio.run(run())
+    timestamps = sorted(server.request_times)
+    assert len(timestamps) == 5
+    gaps = [later - earlier for earlier, later in zip(timestamps, timestamps[1:])]
+    assert all(gap >= 0.15 for gap in gaps), f"rate-limit spacing was violated: {gaps}"
 
 def test_request_capacity_rejects_overload_without_queueing(mock_api):
     base_url, server = mock_api
