@@ -211,6 +211,33 @@ def test_chat_member_helpers_match_rubka_positional_signatures_and_endpoints():
     ]
 
 
+def test_chat_member_mutation_helpers_match_rubka_positional_signatures():
+    bot = Webot("test-token")
+    calls = []
+
+    async def api_call(method, **params):
+        calls.append((method, params))
+        return {"method": method, "params": params}
+
+    bot.api_call = api_call
+
+    async def run():
+        await bot.add_member_chat("chat-1", ["user-1", "user-2"])
+        await bot.restrict_chat_member("chat-1", "user-1", 123456)
+        await bot.restrict_chat_member("chat-1", "user-2")
+        await bot.promote_chat_member("chat-1", "user-1", {"change_info": True})
+        await bot.demote_chat_member("chat-1", "user-1")
+
+    asyncio.run(run())
+    assert calls == [
+        ("addChatMembers", {"chat_id": "chat-1", "user_id": ["user-1", "user-2"]}),
+        ("restrictChatMember", {"chat_id": "chat-1", "user_id": "user-1", "until_date": 123456}),
+        ("restrictChatMember", {"chat_id": "chat-1", "user_id": "user-2", "until_date": 0}),
+        ("promoteChatMember", {"chat_id": "chat-1", "user_id": "user-1", "rights": {"change_info": True}}),
+        ("promoteChatMember", {"chat_id": "chat-1", "user_id": "user-1", "rights": {}}),
+    ]
+
+
 def test_bot_membership_and_permission_helpers():
     bot = Webot("test-token")
 
