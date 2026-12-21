@@ -1095,7 +1095,17 @@ class Webot:
             if not isinstance(resolved_file_id, str) or not resolved_file_id:
                 raise ProtocolError("Upload response did not contain file_id")
         if text is not None:
-            options["text"] = text
+            parse_mode = options.pop("parse_mode", self.parse_mode)
+            meta_data = options.pop("meta_data", None)
+            formatted_text, metadata = await self._format_message_text(
+                text, parse_mode=parse_mode, meta_data=meta_data
+            )
+            options["text"] = formatted_text
+            if metadata is not None:
+                options["metadata"] = metadata
+        else:
+            options.pop("parse_mode", None)
+            options.pop("meta_data", None)
         return await self.send_file(chat_id, resolved_file_id, **options)
 
     async def re_send(
@@ -1124,51 +1134,147 @@ class Webot:
 
     async def send_photo(
         self, chat_id: str, photo: str | None = None, file_id: str | None = None,
-        caption: str | None = None, file_name: str | None = None, **options: Any,
+        caption: str | None = None, file_name: str | None = None,
+        inline_keypad: dict[str, Any] | None = None,
+        chat_keypad: dict[str, Any] | None = None,
+        reply_to_message_id: str | None = None,
+        disable_notification: bool = False,
+        chat_keypad_type: str | None = "None",
+        parse_mode: str | None = None,
+        meta_data: dict[str, Any] | None = None, **options: Any,
     ) -> dict[str, Any]:
-        """Rubka-compatible photo API; also accepts Webuka's path= alias."""
+        """Send image using Rubka-compatible positional options."""
         path = options.pop("path", photo)
-        if caption is not None:
-            options.setdefault("text", caption)
+        media_options = {
+            "inline_keypad": inline_keypad,
+            "chat_keypad": chat_keypad,
+            "reply_to_message_id": reply_to_message_id,
+            "disable_notification": disable_notification,
+            "chat_keypad_type": chat_keypad_type,
+            "parse_mode": parse_mode,
+            "meta_data": meta_data,
+        }
+        media_options.update(options)
         return await self.send_media(
-            chat_id, path, file_id=file_id, media_type="Image",
-            file_name=file_name, **options,
+            chat_id, path, file_id=file_id,
+            media_type="Image", text=caption, file_name=file_name,
+            **media_options,
         )
 
     async def send_video(
         self, chat_id: str, path: str | None = None, file_id: str | None = None,
-        text: str | None = None, file_name: str | None = None, **options: Any,
+        text: str | None = None, file_name: str | None = None,
+        inline_keypad: dict[str, Any] | None = None,
+        chat_keypad: dict[str, Any] | None = None,
+        reply_to_message_id: str | None = None,
+        disable_notification: bool = False,
+        chat_keypad_type: str | None = "None",
+        parse_mode: str | None = None,
+        meta_data: dict[str, Any] | None = None, **options: Any,
     ) -> dict[str, Any]:
+        """Send video using Rubka-compatible positional options."""
+        
+        media_options = {
+            "inline_keypad": inline_keypad,
+            "chat_keypad": chat_keypad,
+            "reply_to_message_id": reply_to_message_id,
+            "disable_notification": disable_notification,
+            "chat_keypad_type": chat_keypad_type,
+            "parse_mode": parse_mode,
+            "meta_data": meta_data,
+        }
+        media_options.update(options)
         return await self.send_media(
-            chat_id, path, file_id=file_id, media_type="Video",
-            text=text, file_name=file_name, **options,
+            chat_id, path, file_id=file_id,
+            media_type="Video", text=text, file_name=file_name,
+            **media_options,
         )
 
     async def send_document(
         self, chat_id: str, path: str | None = None, file_id: str | None = None,
-        text: str | None = None, file_name: str | None = None, **options: Any,
+        text: str | None = None, file_name: str | None = None,
+        inline_keypad: dict[str, Any] | None = None,
+        chat_keypad: dict[str, Any] | None = None,
+        reply_to_message_id: str | None = None,
+        disable_notification: bool = False,
+        chat_keypad_type: str | None = "None",
+        parse_mode: str | None = None,
+        meta_data: dict[str, Any] | None = None, **options: Any,
     ) -> dict[str, Any]:
+        """Send file using Rubka-compatible positional options."""
+        
+        media_options = {
+            "inline_keypad": inline_keypad,
+            "chat_keypad": chat_keypad,
+            "reply_to_message_id": reply_to_message_id,
+            "disable_notification": disable_notification,
+            "chat_keypad_type": chat_keypad_type,
+            "parse_mode": parse_mode,
+            "meta_data": meta_data,
+        }
+        media_options.update(options)
         return await self.send_media(
-            chat_id, path, file_id=file_id, media_type="File",
-            text=text, file_name=file_name, **options,
+            chat_id, path, file_id=file_id,
+            media_type="File", text=text, file_name=file_name,
+            **media_options,
         )
 
     async def send_music(
         self, chat_id: str, path: str | None = None, file_id: str | None = None,
-        text: str | None = None, file_name: str | None = None, **options: Any,
+        text: str | None = None, file_name: str | None = None,
+        inline_keypad: dict[str, Any] | None = None,
+        chat_keypad: dict[str, Any] | None = None,
+        reply_to_message_id: str | None = None,
+        disable_notification: bool = False,
+        chat_keypad_type: str | None = "None",
+        parse_mode: str | None = None,
+        meta_data: dict[str, Any] | None = None, **options: Any,
     ) -> dict[str, Any]:
+        """Send music using Rubka-compatible positional options."""
+        
+        media_options = {
+            "inline_keypad": inline_keypad,
+            "chat_keypad": chat_keypad,
+            "reply_to_message_id": reply_to_message_id,
+            "disable_notification": disable_notification,
+            "chat_keypad_type": chat_keypad_type,
+            "parse_mode": parse_mode,
+            "meta_data": meta_data,
+        }
+        media_options.update(options)
         return await self.send_media(
-            chat_id, path, file_id=file_id, media_type="Music",
-            text=text, file_name=file_name, **options,
+            chat_id, path, file_id=file_id,
+            media_type="Music", text=text, file_name=file_name,
+            **media_options,
         )
 
     async def send_voice(
         self, chat_id: str, path: str | None = None, file_id: str | None = None,
-        text: str | None = None, file_name: str | None = None, **options: Any,
+        text: str | None = None, file_name: str | None = None,
+        inline_keypad: dict[str, Any] | None = None,
+        chat_keypad: dict[str, Any] | None = None,
+        reply_to_message_id: str | None = None,
+        disable_notification: bool = False,
+        chat_keypad_type: str | None = "None",
+        parse_mode: str | None = None,
+        meta_data: dict[str, Any] | None = None, **options: Any,
     ) -> dict[str, Any]:
+        """Send voice using Rubka-compatible positional options."""
+        
+        media_options = {
+            "inline_keypad": inline_keypad,
+            "chat_keypad": chat_keypad,
+            "reply_to_message_id": reply_to_message_id,
+            "disable_notification": disable_notification,
+            "chat_keypad_type": chat_keypad_type,
+            "parse_mode": parse_mode,
+            "meta_data": meta_data,
+        }
+        media_options.update(options)
         return await self.send_media(
-            chat_id, path, file_id=file_id, media_type="Voice",
-            text=text, file_name=file_name, **options,
+            chat_id, path, file_id=file_id,
+            media_type="Voice", text=text, file_name=file_name,
+            **media_options,
         )
 
     async def send_gif(self, chat_id: str, path: str | None = None, **options: Any) -> dict[str, Any]:
