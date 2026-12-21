@@ -2841,8 +2841,16 @@ mod redirect_policy_tests {
 
         let (first_result, second_result) = runtime.block_on(async {
             tokio::join!(
-                publish_download_file(&first_temporary, &destination),
-                publish_download_file(&second_temporary, &destination)
+                publish_download_file(
+                    first_temporary.clone(),
+                    destination.clone(),
+                    first_guard
+                ),
+                publish_download_file(
+                    second_temporary.clone(),
+                    destination.clone(),
+                    second_guard
+                )
             )
         });
 
@@ -2863,10 +2871,8 @@ mod redirect_policy_tests {
             published == first_payload || published == second_payload,
             "destination must contain one complete winner payload"
         );
-        // Temporary-path removal inside publication is best-effort. The RAII
-        // guards provide the final cleanup guarantee for both winner and loser.
-        drop(first_guard);
-        drop(second_guard);
+        // The publication worker owns each guard until its blocking operation
+        // completes, including when one publication loses the destination race.
         assert!(!first_temporary.exists());
         assert!(!second_temporary.exists());
         assert_eq!(std::fs::read(&destination).unwrap(), published);
@@ -2894,7 +2900,11 @@ mod redirect_policy_tests {
         drop(file);
 
         let error = runtime
-            .block_on(publish_download_file(&temporary, &destination))
+            .block_on(publish_download_file(
+                temporary.clone(),
+                destination.clone(),
+                guard,
+            ))
             .expect_err("publication must not replace an existing destination");
 
         assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
@@ -2902,9 +2912,10 @@ mod redirect_policy_tests {
             std::fs::read(&destination).unwrap(),
             b"existing-destination"
         );
-        assert_eq!(std::fs::read(&temporary).unwrap(), b"new-download");
-        drop(guard);
-        assert!(!temporary.exists(), "temporary file must be cleaned");
+        assert!(
+            !temporary.exists(),
+            "owned temporary file must be cleaned after publication failure"
+        );
         assert_eq!(
             std::fs::read(&destination).unwrap(),
             b"existing-destination"
