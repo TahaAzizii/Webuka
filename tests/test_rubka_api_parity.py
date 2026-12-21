@@ -386,3 +386,18 @@ def test_send_photo_accepts_rubka_positional_options_and_path_alias():
     assert captured["media_type"] == "Image"
     assert captured["text"] == "caption"
     assert captured["parse_mode"] == "HTML"
+
+
+def test_send_file_shortcut_uses_path_before_file_id():
+    bot = Webot("test-token")
+    captured = {}
+
+    async def send_media(chat_id, path, **kwargs):
+        captured.update(chat_id=chat_id, path=path, **kwargs)
+        return {"status": "OK"}
+
+    bot.send_media = send_media
+    asyncio.run(bot.send_file("chat-1", "file.bin", "existing-id", "caption"))
+    assert captured["path"] == "file.bin"
+    assert captured["file_id"] is None
+    assert captured["text"] == "caption"
