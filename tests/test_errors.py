@@ -84,6 +84,15 @@ def test_transport_errors_distinguish_timeout_from_connection_failure():
     assert timeout.retryable and connection.retryable
 
 
+def test_transfer_capacity_maps_to_capacity_error():
+    error = translate_native_error(
+        RuntimeError("Webuka transfer capacity reached; retry after an active transfer completes")
+    )
+    assert isinstance(error, CapacityError)
+    assert error.retryable is False
+    assert "max_concurrent_transfers" in error.hint
+
+
 def test_api_error_does_not_assume_unknown_status_is_retryable():
     error = translate_native_error(RuntimeError("Rubika API error (INVALID_INPUT): bad argument"))
     assert error.retryable is False
