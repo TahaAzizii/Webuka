@@ -2,7 +2,7 @@ import asyncio
 
 import pytest
 
-from webuka import Webot
+from webuka import ProtocolError, Webot
 
 
 def test_send_sticker_uses_dedicated_api_endpoint():
