@@ -299,7 +299,7 @@ def translate_native_error(exc: RuntimeError) -> WebukaError:
 
     if any(term in lowered for term in (
         "could not open upload file", "could not inspect upload file",
-        "could not rewind upload file", "could not create download directory",
+        "could not inspect upload file signature", "could not rewind upload file", "could not create download directory",
         "could not inspect download destination", "could not create temporary download file",
         "could not write download file", "could not flush download file",
         "could not sync download file", "could not publish download file",
