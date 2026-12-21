@@ -137,3 +137,7 @@ Webuka exposes additional group/member helpers (for example member/admin listing
 
 - Added `close()` as an async graceful-stop alias for Rubka compatibility. Webuka uses a Rust-owned transport whose resources follow native-client lifetime rather than an aiohttp session.
 - Added the legacy `geteToken()` spelling as a direct `get_me()` compatibility method; unlike Rubka's print-and-swallow behavior, Webuka returns the API result and lets errors propagate.
+
+
+### Sticker sending
+- `send_sticker(chat_id, sticker_id, chat_keypad=None, disable_notification=False, inline_keypad=None, reply_to_message_id=None, chat_keypad_type=None)` preserves Rubka positional argument order and forwards the same optional payload fields.
