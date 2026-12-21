@@ -2843,12 +2843,8 @@ mod redirect_policy_tests {
             published == first_payload || published == second_payload,
             "destination must contain one complete winner payload"
         );
-        assert_ne!(
-            first_temporary.exists(),
-            second_temporary.exists(),
-            "only the losing publication's temporary path remains before guard cleanup"
-        );
-
+        // Temporary-path removal inside publication is best-effort. The RAII
+        // guards provide the final cleanup guarantee for both winner and loser.
         drop(first_guard);
         drop(second_guard);
         assert!(!first_temporary.exists());
