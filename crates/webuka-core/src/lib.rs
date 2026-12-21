@@ -23,6 +23,13 @@ where
     writer.write_all(chunk).await
 }
 
+async fn flush_download_file<W>(writer: &mut W) -> std::io::Result<()>
+where
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    writer.flush().await
+}
+
 struct TemporaryDownloadFile {
     path: PathBuf,
     owns_file: bool,
@@ -967,7 +974,7 @@ impl NativeClient {
                         })?;
                     }
                 }
-                file.flush().await.map_err(|err| {
+                flush_download_file(&mut file).await.map_err(|err| {
                     PyRuntimeError::new_err(format!("Could not flush download file: {err}"))
                 })?;
                 file.sync_all().await.map_err(|err| {
@@ -2598,6 +2605,7 @@ mod redirect_policy_tests {
     struct FailAfterBytesWriter {
         bytes: Vec<u8>,
         fail_after: usize,
+        fail_flush: bool,
     }
 
     impl tokio::io::AsyncWrite for FailAfterBytesWriter {
@@ -2622,7 +2630,14 @@ mod redirect_policy_tests {
             self: std::pin::Pin<&mut Self>,
             _cx: &mut std::task::Context<'_>,
         ) -> std::task::Poll<std::io::Result<()>> {
-            std::task::Poll::Ready(Ok(()))
+            if self.fail_flush {
+                std::task::Poll::Ready(Err(std::io::Error::new(
+                    std::io::ErrorKind::Other,
+                    "injected flush failure",
+                )))
+            } else {
+                std::task::Poll::Ready(Ok(()))
+            }
         }
 
         fn poll_shutdown(
@@ -2641,6 +2656,7 @@ mod redirect_policy_tests {
         let mut writer = FailAfterBytesWriter {
             bytes: Vec::new(),
             fail_after: 3,
+            fail_flush: false,
         };
 
         let error = runtime
@@ -2650,6 +2666,39 @@ mod redirect_policy_tests {
         assert_eq!(error.kind(), std::io::ErrorKind::WriteZero);
         assert_eq!(writer.bytes, b"com");
         assert!(error.to_string().contains("injected disk write failure"));
+    }
+
+    #[test]
+    fn download_flush_failure_is_propagated_and_owned_temp_file_is_cleaned() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("Tokio test runtime must build");
+        let nonce = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "webuka-flush-failure-{}-{nonce}.part",
+            std::process::id()
+        ));
+        let mut guard = TemporaryDownloadFile::new(path.clone());
+        let file = guard.create_new().expect("temporary file must be created");
+        drop(file);
+        assert!(path.exists());
+
+        let mut writer = FailAfterBytesWriter {
+            bytes: Vec::new(),
+            fail_after: usize::MAX,
+            fail_flush: true,
+        };
+        let error = runtime
+            .block_on(flush_download_file(&mut writer))
+            .expect_err("injected flush failure must be returned");
+
+        assert_eq!(error.kind(), std::io::ErrorKind::Other);
+        assert!(error.to_string().contains("injected flush failure"));
+        drop(guard);
+        assert!(!path.exists(), "owned temporary file must be removed");
     }
 
 }
