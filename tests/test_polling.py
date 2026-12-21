@@ -65,6 +65,65 @@ def test_polling_retries_transient_transport_failure():
     assert bot._offset_id == "offset-after-retry"
 
 
+def test_polling_retries_only_explicitly_retryable_api_errors():
+    from webuka import APIError
+
+    bot = Webot("test-token")
+    calls = []
+
+    async def fake_get_updates(*, offset_id=None, limit=None):
+        calls.append(offset_id)
+        if len(calls) == 1:
+            raise APIError("temporary API unavailable", retryable=True)
+        return {
+            "data": {
+                "updates": [{
+                    "type": "NewMessage",
+                    "chat_id": "c",
+                    "new_message": {
+                        "message_id": "m", "sender_id": "u", "text": "/stop"
+                    },
+                }],
+                "next_offset_id": "api-retry-offset",
+            }
+        }
+
+    bot.get_updates = fake_get_updates
+
+    @bot.on_message(commands=["stop"])
+    async def stop_handler(instance, message):
+        await instance.stop()
+
+    asyncio.run(bot.start(retry_initial_delay=0.001, retry_max_delay=0.01))
+    assert calls == [None, None]
+    assert bot._offset_id == "api-retry-offset"
+
+
+def test_polling_does_not_retry_non_retryable_api_errors():
+    from webuka import APIError
+
+    bot = Webot("test-token")
+    calls = []
+
+    async def fake_get_updates(**kwargs):
+        calls.append(1)
+        raise APIError("invalid polling request", retryable=False)
+
+    bot.get_updates = fake_get_updates
+
+    async def run():
+        try:
+            await bot.start(retry_initial_delay=0.001, retry_max_delay=0.01)
+        except APIError as exc:
+            assert "invalid polling request" in str(exc)
+        else:
+            raise AssertionError("non-retryable API errors must propagate")
+
+    asyncio.run(run())
+    assert calls == [1]
+    assert not bot.is_running
+
+
 def test_polling_retries_rate_limit_but_not_permanent_http_errors():
     from webuka import HTTPError
 
