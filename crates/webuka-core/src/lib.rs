@@ -37,12 +37,28 @@ where
     sync.await
 }
 
-async fn publish_download_file(temporary: &Path, destination: &Path) -> std::io::Result<()> {
-    tokio::fs::hard_link(temporary, destination).await?;
-    // The destination is now a complete hard link. Removing the temporary name
-    // is best-effort; the RAII guard retries cleanup when the transfer returns.
-    let _ = tokio::fs::remove_file(temporary).await;
+fn publish_download_file_sync(temporary: &Path, destination: &Path) -> std::io::Result<()> {
+    std::fs::hard_link(temporary, destination)?;
+    // The destination is now a complete hard link. Temporary-name removal is
+    // best-effort; the owned guard performs a final cleanup on this worker.
+    let _ = std::fs::remove_file(temporary);
     Ok(())
+}
+
+async fn publish_download_file(
+    temporary: PathBuf,
+    destination: PathBuf,
+    guard: TemporaryDownloadFile,
+) -> std::io::Result<()> {
+    tokio::task::spawn_blocking(move || {
+        let result = publish_download_file_sync(&temporary, &destination);
+        // Keep ownership with the blocking operation. If the caller cancels its
+        // JoinHandle, this task still completes and then cleans its own temp file.
+        drop(guard);
+        result
+    })
+    .await
+    .map_err(|error| std::io::Error::other(format!("download publication task failed: {error}")))?
 }
 
 struct TemporaryDownloadFile {
@@ -999,7 +1015,11 @@ impl NativeClient {
                 // Hard-link creation is atomic and fails if another process created
                 // the destination while the transfer was in progress. Unlike rename,
                 // it never silently replaces an existing file on Unix or Windows.
-                publish_download_file(&temporary, &destination)
+                publish_download_file(
+                    temporary.clone(),
+                    destination.clone(),
+                    temporary_guard,
+                )
                     .await
                     .map_err(|err| {
                         PyRuntimeError::new_err(format!(
@@ -2768,7 +2788,11 @@ mod redirect_policy_tests {
         drop(file);
 
         runtime
-            .block_on(publish_download_file(&temporary, &destination))
+            .block_on(publish_download_file(
+                temporary.clone(),
+                destination.clone(),
+                guard,
+            ))
             .expect("publication must succeed when destination is absent");
 
         assert_eq!(
@@ -2779,7 +2803,6 @@ mod redirect_policy_tests {
             !temporary.exists(),
             "temporary path must be removed after successful publication"
         );
-        drop(guard);
         assert_eq!(
             std::fs::read(&destination).expect("published file must remain readable"),
             payload
@@ -2821,8 +2844,16 @@ mod redirect_policy_tests {
 
         let (first_result, second_result) = runtime.block_on(async {
             tokio::join!(
-                publish_download_file(&first_temporary, &destination),
-                publish_download_file(&second_temporary, &destination)
+                publish_download_file(
+                    first_temporary.clone(),
+                    destination.clone(),
+                    first_guard
+                ),
+                publish_download_file(
+                    second_temporary.clone(),
+                    destination.clone(),
+                    second_guard
+                )
             )
         });
 
@@ -2843,10 +2874,8 @@ mod redirect_policy_tests {
             published == first_payload || published == second_payload,
             "destination must contain one complete winner payload"
         );
-        // Temporary-path removal inside publication is best-effort. The RAII
-        // guards provide the final cleanup guarantee for both winner and loser.
-        drop(first_guard);
-        drop(second_guard);
+        // The publication worker owns each guard until its blocking operation
+        // completes, including when one publication loses the destination race.
         assert!(!first_temporary.exists());
         assert!(!second_temporary.exists());
         assert_eq!(std::fs::read(&destination).unwrap(), published);
@@ -2874,7 +2903,11 @@ mod redirect_policy_tests {
         drop(file);
 
         let error = runtime
-            .block_on(publish_download_file(&temporary, &destination))
+            .block_on(publish_download_file(
+                temporary.clone(),
+                destination.clone(),
+                guard,
+            ))
             .expect_err("publication must not replace an existing destination");
 
         assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
@@ -2882,9 +2915,10 @@ mod redirect_policy_tests {
             std::fs::read(&destination).unwrap(),
             b"existing-destination"
         );
-        assert_eq!(std::fs::read(&temporary).unwrap(), b"new-download");
-        drop(guard);
-        assert!(!temporary.exists(), "temporary file must be cleaned");
+        assert!(
+            !temporary.exists(),
+            "owned temporary file must be cleaned after publication failure"
+        );
         assert_eq!(
             std::fs::read(&destination).unwrap(),
             b"existing-destination"
