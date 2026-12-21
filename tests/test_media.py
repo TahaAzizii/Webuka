@@ -76,6 +76,46 @@ def test_native_download_streams_to_destination(tmp_path):
         server.server_close()
 
 
+def test_upload_and_download_support_unicode_paths(tmp_path):
+    server = ThreadingHTTPServer(("127.0.0.1", 0), TransferHandler)
+    server.download_body = "دادهٔ آزمایشی Webuka".encode("utf-8")
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address
+    bot = Webot("test-token", base_url=f"http://{host}:{port}/v3")
+    source_dir = tmp_path / "پوشهٔ آپلود"
+    source_dir.mkdir()
+    source = source_dir / "فایل نمونه.txt"
+    source.write_bytes("متن آزمایشی".encode("utf-8"))
+    destination_dir = tmp_path / "پوشهٔ دانلود"
+    destination = destination_dir / "دریافت شده.bin"
+
+    try:
+        async def run():
+            uploaded = await bot._client.upload_file(
+                f"http://{host}:{port}/upload",
+                str(source),
+                None,
+                "text/plain",
+                None,
+            )
+            assert uploaded["data"]["file_id"] == "uploaded-file"
+            downloaded = await bot._client.download_file(
+                f"http://{host}:{port}/download", str(destination), None
+            )
+            assert downloaded == str(destination)
+
+        asyncio.run(run())
+        assert source.read_bytes() == "متن آزمایشی".encode("utf-8")
+        assert destination.read_bytes() == server.download_body
+        assert list(destination_dir.glob("*.part")) == []
+        assert list(destination_dir.glob(".*.webuka-*.part")) == []
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+
+
 def test_file_transfers_use_transfer_timeout_not_api_timeout(tmp_path):
     class DelayedTransferHandler(BaseHTTPRequestHandler):
         def do_POST(self):
