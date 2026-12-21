@@ -50,7 +50,7 @@ async fn publish_download_file_with<F>(
     destination: PathBuf,
     guard: TemporaryDownloadFile,
     publish: F,
-    completed: Option<std::sync::mpsc::SyncSender<()>>,
+    completed: Option<tokio::sync::oneshot::Sender<()>>,
 ) -> std::io::Result<()>
 where
     F: FnOnce(&Path, &Path) -> std::io::Result<()> + Send + 'static,
