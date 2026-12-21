@@ -108,19 +108,18 @@ def test_transport_errors_distinguish_timeout_from_connection_failure():
 
 
 @pytest.mark.parametrize(
-    ("message", "retryable"),
-    [
-        ("Rubika download transport error: connection reset", True),
-        ("Download response stream failed: connection reset", True),
-        ("Upload response stream failed: connection reset", False),
-        ("Rubika API transport error: connection reset", False),
-    ],
-)
-@pytest.mark.parametrize(
     ("message", "expected"),
     [
         ("DNS error: failed to lookup address", NetworkDNSError),
         ("TLS handshake failed: certificate verify failed", NetworkTLSError),
+        (
+            "Rubika download transport error: error trying to connect: dns error: no such host",
+            NetworkDNSError,
+        ),
+        (
+            "Rubika download transport error: error trying to connect: invalid peer certificate: certificate verify failed",
+            NetworkTLSError,
+        ),
     ],
 )
 def test_dns_and_tls_failures_are_not_marked_retry_safe(message, expected):
@@ -129,6 +128,15 @@ def test_dns_and_tls_failures_are_not_marked_retry_safe(message, expected):
     assert error.retryable is False
 
 
+@pytest.mark.parametrize(
+    ("message", "retryable"),
+    [
+        ("Rubika download transport error: connection reset", True),
+        ("Download response stream failed: connection reset", True),
+        ("Upload response stream failed: connection reset", False),
+        ("Rubika API transport error: connection reset", False),
+    ],
+)
 def test_network_connection_retry_safety_depends_on_operation(message, retryable):
     error = translate_native_error(RuntimeError(message))
     assert isinstance(error, NetworkConnectionError)
