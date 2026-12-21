@@ -18,8 +18,9 @@ Webuka is an independently implemented, Rust-first Python SDK for the Rubika Bot
 - Sync users run `Bot`; it lazily starts one dedicated background event loop and reuses it for every blocking API/state call. The loop can be closed explicitly or through the `Bot` context manager.
 - Sync handlers execute outside the event-loop thread, so a handler can make blocking calls without blocking polling or other chats.
 - Polling dispatch is bounded. Updates for the same chat are processed FIFO (including edited-message payloads); unrelated chats can execute concurrently.
-- `getUpdates` retries only transient transport failures and HTTP 408/425/429/5xx responses using capped exponential backoff. Permanent HTTP errors and API-level rejections fail fast. Side-effecting API calls are never automatically retried.
+- `getUpdates` retries transient transport failures, HTTP 408/425/429/5xx responses, and API errors explicitly classified as retryable, using capped exponential backoff. Permanent HTTP/API errors fail fast. Side-effecting API calls are never automatically retried.
 - Stop requests wake idle polling and cancel an in-flight poll; cancellation cleanup awaits child tasks before runtime shutdown.
+- The polling cursor is committed only after the complete update batch has been dispatched successfully. With durable offset persistence this gives at-least-once processing across crashes, not exactly-once: a crash after a handler completes but before its cursor is committed can cause that update to be delivered again. Handlers that perform external side effects should therefore be idempotent.
 - Optional offset persistence uses the configured state backend. Use SQLite or another durable backend when offsets must survive process restarts.
 - Webhook support is an ASGI application with secret-header validation, body-size bounds, bounded concurrency and duplicate suppression.
 
