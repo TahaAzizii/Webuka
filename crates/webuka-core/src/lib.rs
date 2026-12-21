@@ -38,7 +38,11 @@ where
 }
 
 async fn publish_download_file(temporary: &Path, destination: &Path) -> std::io::Result<()> {
-    tokio::fs::hard_link(temporary, destination).await
+    tokio::fs::hard_link(temporary, destination).await?;
+    // The destination is now a complete hard link. Removing the temporary name
+    // is best-effort; the RAII guard retries cleanup when the transfer returns.
+    let _ = tokio::fs::remove_file(temporary).await;
+    Ok(())
 }
 
 struct TemporaryDownloadFile {
@@ -1002,7 +1006,6 @@ impl NativeClient {
                             "Could not finalize download without replacing an existing file: {err}"
                         ))
                     })?;
-                let _ = tokio::fs::remove_file(&temporary).await;
                 Ok(destination.to_string_lossy().to_string())
             }
             .await;
@@ -2743,6 +2746,45 @@ mod redirect_policy_tests {
         assert!(error.to_string().contains("injected sync failure"));
         drop(guard);
         assert!(!path.exists(), "owned temporary file must be removed");
+    }
+
+    #[test]
+    fn download_publication_success_exposes_complete_file_and_cleans_temp() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("Tokio test runtime must build");
+        let nonce = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let stem = format!("webuka-publish-success-{}-{nonce}", std::process::id());
+        let temporary = std::env::temp_dir().join(format!("{stem}.part"));
+        let destination = std::env::temp_dir().join(format!("{stem}.bin"));
+        let payload = b"complete-download-payload";
+        let mut guard = TemporaryDownloadFile::new(temporary.clone());
+        let mut file = guard.create_new().expect("temporary file must be created");
+        std::io::Write::write_all(&mut file, payload)
+            .expect("temporary payload must be written");
+        drop(file);
+
+        runtime
+            .block_on(publish_download_file(&temporary, &destination))
+            .expect("publication must succeed when destination is absent");
+
+        assert_eq!(
+            std::fs::read(&destination).expect("published file must be readable"),
+            payload
+        );
+        assert!(
+            !temporary.exists(),
+            "temporary path must be removed after successful publication"
+        );
+        drop(guard);
+        assert_eq!(
+            std::fs::read(&destination).expect("published file must remain readable"),
+            payload
+        );
+        std::fs::remove_file(&destination).expect("published fixture must be removed");
     }
 
     #[test]
