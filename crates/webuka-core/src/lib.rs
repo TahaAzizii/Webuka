@@ -707,6 +707,8 @@ impl NativeClient {
             let detected_content_type = infer_upload_content_type(&path, &header[..header_len]);
             let content_type = content_type.unwrap_or_else(|| detected_content_type.to_owned());
             let mut uploaded = 0_u64;
+            let callback_failure = Arc::new(std::sync::Mutex::new(None::<String>));
+            let stream_callback_failure = Arc::clone(&callback_failure);
             let progress_stream = ReaderStream::new(file.take(size)).map(move |chunk| {
                 match chunk {
                     Ok(bytes) => {
@@ -716,8 +718,12 @@ impl NativeClient {
                                 callback.call1(py, (uploaded, size)).map(|_| ())
                             });
                             if let Err(err) = callback_result {
+                                let message = err.to_string();
+                                if let Ok(mut failure) = stream_callback_failure.lock() {
+                                    *failure = Some(message.clone());
+                                }
                                 return Err(std::io::Error::other(format!(
-                                    "Upload progress callback failed: {err}"
+                                    "Upload progress callback failed: {message}"
                                 )));
                             }
                         }
@@ -740,10 +746,20 @@ impl NativeClient {
                 .send()
                 .await
                 .map_err(|err| {
-                    PyRuntimeError::new_err(format!(
-                        "Rubika upload transport error: {}",
-                        err.without_url()
-                    ))
+                    let callback_message = callback_failure
+                        .lock()
+                        .ok()
+                        .and_then(|failure| failure.clone());
+                    if let Some(message) = callback_message {
+                        PyRuntimeError::new_err(format!(
+                            "Upload progress callback failed: {message}"
+                        ))
+                    } else {
+                        PyRuntimeError::new_err(format!(
+                            "Rubika upload transport error: {}",
+                            err.without_url()
+                        ))
+                    }
                 })?;
             let status = response.status();
             if response
