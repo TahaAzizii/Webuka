@@ -956,6 +956,42 @@ def test_native_download_rejects_truncated_content_length_response(tmp_path):
 
 
 
+def test_native_download_cleans_partial_file_after_chunked_disconnect(tmp_path):
+    class InterruptedChunkedHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            self.wfile.write(b"5\\r\\nshort\\r\\n")
+            self.wfile.flush()
+            self.close_connection = True
+
+        def log_message(self, format, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), InterruptedChunkedHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address
+    bot = Webot("test-token", base_url=f"http://{host}:{port}/v3")
+    destination = tmp_path / "interrupted-chunked.bin"
+
+    try:
+        async def download():
+            await bot._client.download_file(
+                f"http://{host}:{port}/download", str(destination), None
+            )
+
+        with pytest.raises(RuntimeError, match="stream|transport|response"):
+            asyncio.run(download())
+        assert not destination.exists()
+        assert not list(tmp_path.glob(".interrupted-chunked.bin.webuka-*.part"))
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+
+
 def test_native_download_cancellation_removes_temporary_file(tmp_path):
     started = threading.Event()
 
