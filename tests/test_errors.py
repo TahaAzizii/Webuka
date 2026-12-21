@@ -101,7 +101,25 @@ def test_transport_errors_distinguish_timeout_from_connection_failure():
     connection = translate_native_error(RuntimeError("Rubika API transport error: connection reset"))
     assert isinstance(timeout, NetworkTimeoutError)
     assert isinstance(connection, NetworkConnectionError)
-    assert timeout.retryable and connection.retryable
+    assert timeout.retryable is False
+    assert connection.retryable is False
+
+
+
+
+@pytest.mark.parametrize(
+    ("message", "retryable"),
+    [
+        ("Rubika download transport error: connection reset", True),
+        ("Download response stream failed: connection reset", True),
+        ("Upload response stream failed: connection reset", False),
+        ("Rubika API transport error: connection reset", False),
+    ],
+)
+def test_network_connection_retry_safety_depends_on_operation(message, retryable):
+    error = translate_native_error(RuntimeError(message))
+    assert isinstance(error, NetworkConnectionError)
+    assert error.retryable is retryable
 
 
 def test_transfer_capacity_maps_to_capacity_error():
