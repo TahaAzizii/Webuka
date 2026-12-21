@@ -7,6 +7,7 @@ while HTTP, concurrency control and serialization belong to the Rust core.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import inspect
 import json
 import logging
@@ -17,6 +18,7 @@ import time
 import uuid
 from urllib.parse import urlsplit
 from typing import Any, Iterable
+from collections import OrderedDict
 
 _DEFAULT_PARSE_MODE = object()
 
@@ -213,6 +215,17 @@ class Webot:
             if state_store is not None
             else (SQLiteStateStore(state_db) if state_db else MemoryStateStore())
         )
+        # Polling deduplication is keyed only by provider-supplied stable update_id.
+        # The local cache is bounded; SQLite additionally persists successful
+        # dispatch markers so a replay after cursor persistence can be suppressed.
+        self._polling_dedup_ttl = 86_400.0
+        self._polling_seen_updates: OrderedDict[str, float] = OrderedDict()
+        self._polling_inflight_updates: dict[str, asyncio.Event] = {}
+        self._polling_dedup_lock = asyncio.Lock()
+        self._polling_dedup_namespace = "webuka.polling.dedup"
+        self._polling_dedup_identity = hashlib.sha256(
+            (base_url.rstrip("/") + "\0" + token + "\0" + str(offset_key)).encode("utf-8")
+        ).hexdigest()[:24]
         for required_method in ("get", "set", "delete", "clear", "ttl"):
             if not callable(getattr(self.state, required_method, None)):
                 raise TypeError(f"state_store must implement {required_method}()")
@@ -2221,6 +2234,69 @@ class Webot:
         for router in tuple(self._routers):
             await router.dispatch(self, update)
 
+    async def _dispatch_polling_update(self, update: dict[str, Any]) -> None:
+        """Dispatch once per stable provider update_id, with bounded local and optional durable dedup."""
+        raw_update_id = update.get("update_id")
+        if raw_update_id is None or isinstance(raw_update_id, (dict, list, bool)):
+            await self._dispatch_update(update)
+            return
+        update_id = str(raw_update_id)
+        if not update_id:
+            await self._dispatch_update(update)
+            return
+
+        digest = hashlib.sha256(update_id.encode("utf-8")).hexdigest()
+        state_key = f"{self._polling_dedup_identity}:{digest}"
+        now = time.monotonic()
+        leader = False
+        async with self._polling_dedup_lock:
+            while self._polling_seen_updates:
+                oldest_key, oldest_seen = next(iter(self._polling_seen_updates.items()))
+                if now - oldest_seen < self._polling_dedup_ttl and len(self._polling_seen_updates) < 10_000:
+                    break
+                self._polling_seen_updates.pop(oldest_key, None)
+            if state_key in self._polling_seen_updates:
+                self._polling_seen_updates.move_to_end(state_key)
+                return
+            event = self._polling_inflight_updates.get(state_key)
+            if event is None:
+                event = asyncio.Event()
+                self._polling_inflight_updates[state_key] = event
+                leader = True
+
+        if not leader:
+            await event.wait()
+            # If the first dispatch failed, it did not mark the update as seen;
+            # retry this delivery rather than silently dropping it.
+            await self._dispatch_polling_update(update)
+            return
+
+        try:
+            if isinstance(self.state, SQLiteStateStore):
+                if await self.state.get(
+                    state_key, namespace=self._polling_dedup_namespace, default=False
+                ):
+                    async with self._polling_dedup_lock:
+                        self._polling_seen_updates[state_key] = time.monotonic()
+                        self._polling_seen_updates.move_to_end(state_key)
+                    return
+
+            await self._dispatch_update(update)
+            if isinstance(self.state, SQLiteStateStore):
+                await self.state.set(
+                    state_key, True, namespace=self._polling_dedup_namespace,
+                    ttl=self._polling_dedup_ttl,
+                )
+            async with self._polling_dedup_lock:
+                self._polling_seen_updates[state_key] = time.monotonic()
+                self._polling_seen_updates.move_to_end(state_key)
+                while len(self._polling_seen_updates) > 10_000:
+                    self._polling_seen_updates.popitem(last=False)
+        finally:
+            async with self._polling_dedup_lock:
+                self._polling_inflight_updates.pop(state_key, None)
+                event.set()
+
     async def get_state(self, key: str, *, namespace: str = "default", default: Any = None):
         return await self.state.get(key, namespace=namespace, default=default)
 
@@ -2578,7 +2654,7 @@ class Webot:
                 async def dispatch_group(group):
                     for update in group:
                         async with semaphore:
-                            await self._dispatch_update(update)
+                            await self._dispatch_polling_update(update)
 
                 if groups:
                     dispatch_tasks = [
