@@ -89,9 +89,10 @@ def test_polling_dedup_storage_failure_prevents_offset_commit(tmp_path, monkeypa
     asyncio.run(run())
     assert handled == ["cursor-blocked"]
     assert bot._offset_id is None
-    assert await bot.state.get(
-        "polling", namespace="webuka.runtime", default=None
-    ) is None
+    stored_offset = asyncio.run(
+        bot.state.get("polling", namespace="webuka.runtime", default=None)
+    )
+    assert stored_offset is None
 
 
 def test_polling_dedup_sqlite_read_failure_does_not_dispatch(tmp_path):
