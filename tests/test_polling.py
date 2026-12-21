@@ -53,6 +53,25 @@ def test_polling_does_not_deduplicate_without_stable_update_id():
     assert len(calls) == 2
 
 
+def test_polling_does_not_deduplicate_unstable_update_id_types():
+    bot = Webot("test-token")
+    calls = []
+
+    async def record(update):
+        calls.append(update)
+
+    bot._dispatch_update = record
+
+    async def run():
+        for invalid_id in (True, 1.5, {"id": 1}, ["id"]):
+            update = {"type": "NewMessage", "update_id": invalid_id}
+            await bot._dispatch_polling_update(update)
+            await bot._dispatch_polling_update(update)
+
+    asyncio.run(run())
+    assert len(calls) == 8
+
+
 def test_polling_failed_dispatch_is_not_marked_as_processed(tmp_path):
     database = str(tmp_path / "polling-dedup-retry.sqlite3")
     bot = Webot(
