@@ -77,6 +77,25 @@ def test_http_status_maps_to_actionable_error_subclass(status, expected, retryab
     assert error.to_dict()["status_code"] == status
 
 
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        (429, RateLimitError),
+        (503, ServerError),
+    ],
+)
+def test_http_error_preserves_server_retry_after_seconds(status, expected):
+    error = translate_native_error(
+        RuntimeError(
+            f"Rubika API HTTP error: {status}; Retry-After-Seconds: 12.500"
+        )
+    )
+    assert isinstance(error, expected)
+    assert error.retry_after == 12.5
+    assert error.to_dict()["retry_after"] == 12.5
+    assert "12.5 seconds" in str(error)
+
+
 def test_transport_errors_distinguish_timeout_from_connection_failure():
     timeout = translate_native_error(RuntimeError("request timed out"))
     connection = translate_native_error(RuntimeError("Rubika API transport error: connection reset"))
