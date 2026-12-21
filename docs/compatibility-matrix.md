@@ -34,7 +34,7 @@ A method name alone is not proof of compatibility. Before marking a feature comp
 - [~] `updateBotEndpoints` wrapper accepts all five Rubika endpoint types (`ReceiveUpdate`, `ReceiveInlineMessage`, `ReceiveQuery`, `GetSelectionItem`, `SearchSelectionItems`) with HTTPS URL validation; selection endpoint request/response processing and full webhook lifecycle remain unverified
 - [x] Polling retry for transport failures, transient HTTP statuses (408, 425, 429, 5xx), and explicitly retryable API errors, with capped exponential backoff; permanent API errors propagate
 - [~] Reconnect policy is polling-only; webhook delivery retry remains the ASGI server/platform responsibility
-- [ ] Persistent delivery checkpoints with crash/replay guarantees
+- [~] Durable 24-hour deduplication for successful polling deliveries with provider `update_id` when SQLite is configured; at-least-once crash window remains, events without stable IDs are not deduplicated, and multi-process safety requires the polling lease
 - [~] Typed immutable message payload models and Update envelope added for messages, inline queries and pass-through unknown events; event-specific schemas remain
 - [x] `on_typed_update` delivers a typed `Update` for every update family, including generic events, messages and inline queries; common fields and event-specific `event_data` keys are available as attributes. `on_update` and `on_event` retain their legacy raw-dictionary behavior
 
