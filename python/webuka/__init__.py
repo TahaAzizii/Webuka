@@ -223,9 +223,6 @@ class Webot:
         self._polling_inflight_updates: dict[str, asyncio.Event] = {}
         self._polling_dedup_lock = asyncio.Lock()
         self._polling_dedup_namespace = "webuka.polling.dedup"
-        self._polling_dedup_identity = hashlib.sha256(
-            (base_url.rstrip("/") + "\0" + token + "\0" + str(offset_key)).encode("utf-8")
-        ).hexdigest()[:24]
         for required_method in ("get", "set", "delete", "clear", "ttl"):
             if not callable(getattr(self.state, required_method, None)):
                 raise TypeError(f"state_store must implement {required_method}()")
@@ -241,6 +238,9 @@ class Webot:
             raise ValueError("offset_key must be a non-empty string")
         self.persist_offset = persist_offset
         self.offset_key = offset_key.strip()
+        self._polling_dedup_identity = hashlib.sha256(
+            (base_url.rstrip("/") + "\0" + token + "\0" + self.offset_key).encode("utf-8")
+        ).hexdigest()[:24]
         if polling_lease_ttl is not None:
             polling_lease_ttl = _finite_number(
                 polling_lease_ttl, "polling_lease_ttl"
