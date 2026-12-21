@@ -207,6 +207,12 @@ def translate_native_error(exc: RuntimeError) -> WebukaError:
             hint="Wait for an active request to finish or adjust max_concurrent_requests.",
         )
 
+    if message.startswith("Webuka transfer capacity reached"):
+        return CapacityError(
+            message,
+            hint="Wait for an active file transfer to finish or adjust max_concurrent_transfers.",
+        )
+
     if "HTTP error:" in message:
         match = re.search(r"HTTP error:\s*(\d{3})", message)
         status_code = int(match.group(1)) if match else None
