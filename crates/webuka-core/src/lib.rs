@@ -16,6 +16,16 @@ use tokio::sync::{Mutex, Semaphore};
 use tokio::time::Instant;
 use tokio_util::io::ReaderStream;
 
+struct TemporaryDownloadFile(PathBuf);
+
+impl Drop for TemporaryDownloadFile {
+    fn drop(&mut self) {
+        // This runs even when the enclosing Tokio future is cancelled/dropped.
+        // The temporary path is unique and never points at the published destination.
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 static TEMP_FILE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 static RETRY_JITTER_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -826,6 +836,9 @@ impl NativeClient {
                 std::process::id()
             ));
 
+            // RAII cleanup is required because cancellation drops this future before
+            // the normal async error-cleanup path can run.
+            let _temporary_guard = TemporaryDownloadFile(temporary.clone());
             let result: PyResult<String> = async {
                 let response = client.get(url).send().await.map_err(|err| {
                     PyRuntimeError::new_err(format!(
