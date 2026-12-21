@@ -73,6 +73,49 @@ def test_keypad_helpers_delegate_to_existing_api_methods():
     ]
 
 
+def test_edit_inline_keypad_accepts_rubka_optional_text_argument():
+    bot = Webot("test-token")
+    calls = []
+
+    async def edit_message_text(chat_id, message_id, text):
+        calls.append(("text", chat_id, message_id, text))
+        return {"text": True}
+
+    async def edit_message_keypad(chat_id, message_id, keypad):
+        calls.append(("keypad", chat_id, message_id, keypad))
+        return {"keypad": True}
+
+    bot.edit_message_text = edit_message_text
+    bot.edit_message_keypad = edit_message_keypad
+    result = asyncio.run(
+        bot.edit_inline_keypad("chat-1", "message-1", {}, text="Updated")
+    )
+    assert result == {"keypad": True}
+    assert calls == [
+        ("text", "chat-1", "message-1", "Updated"),
+        ("keypad", "chat-1", "message-1", {}),
+    ]
+
+
+def test_disable_inline_keyboard_uses_rubka_text_then_keypad_sequence():
+    bot = Webot("test-token")
+    calls = []
+
+    async def edit_inline_keypad(chat_id, message_id, keypad, text=None):
+        calls.append((chat_id, message_id, keypad, text))
+        return {"step": len(calls)}
+
+    bot.edit_inline_keypad = edit_inline_keypad
+    result = asyncio.run(
+        bot.disable_inline_keyboard("chat-1", "message-1", text="Done", delay=0)
+    )
+    assert result == {"step": 2}
+    assert calls == [
+        ("chat-1", "message-1", {}, "Done"),
+        ("chat-1", "message-1", {}, None),
+    ]
+
+
 def test_chat_management_methods_delegate_to_dynamic_api_proxy():
     bot = Webot("test-token")
     calls = []
