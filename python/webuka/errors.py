@@ -236,6 +236,31 @@ def translate_native_error(exc: RuntimeError) -> WebukaError:
             hint="Check the API status and bot permissions; retry only when the error is transient and the operation is safe.",
         )
 
+    if "progress callback failed" in lowered:
+        return CallbackError(
+            message,
+            hint="Check the progress callback; it must complete successfully and must not block the event loop.",
+        )
+
+    is_transfer = "upload" in lowered or "download" in lowered
+    if is_transfer and ("timeout" in lowered or "timed out" in lowered):
+        return TransferTimeoutError(
+            message, retryable=True,
+            hint="The transfer exceeded its deadline. Check network stability or use a larger transfer timeout when supported.",
+        )
+
+    if any(term in lowered for term in (
+        "could not open upload file", "could not inspect upload file",
+        "could not rewind upload file", "could not create download directory",
+        "could not inspect download destination", "could not create temporary download file",
+        "could not write download file", "could not flush download file",
+        "could not sync download file", "could not publish download file",
+    )):
+        return LocalFileError(
+            message,
+            hint="Check that the path exists and the process has permission and sufficient disk space.",
+        )
+
     if "timeout" in lowered or "timed out" in lowered:
         return NetworkTimeoutError(
             message, retryable=True,
