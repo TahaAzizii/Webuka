@@ -281,6 +281,39 @@ def test_chat_settings_pin_invite_and_creation_methods_match_rubka():
     ]
 
 
+def test_media_shortcuts_preserve_rubka_file_id_and_caption_arguments():
+    bot = Webot("test-token")
+    calls = []
+
+    async def send_media(chat_id, path=None, **kwargs):
+        calls.append((chat_id, path, kwargs))
+        return {"ok": True}
+
+    bot.send_media = send_media
+
+    async def run():
+        await bot.send_photo("c", photo="photo.jpg", caption="Photo caption", file_name="p.jpg")
+        await bot.send_photo("c", file_id="photo-id", caption="Existing photo")
+        await bot.send_photo("c", path="alias.jpg")
+        await bot.send_video("c", "video.mp4", text="Video caption", file_name="v.mp4")
+        await bot.send_video("c", file_id="video-id", text="Existing video")
+        await bot.send_document("c", file_id="doc-id", text="Document")
+        await bot.send_music("c", file_id="music-id")
+        await bot.send_voice("c", file_id="voice-id")
+
+    asyncio.run(run())
+    assert calls == [
+        ("c", "photo.jpg", {"file_id": None, "media_type": "Image", "file_name": "p.jpg", "text": "Photo caption"}),
+        ("c", None, {"file_id": "photo-id", "media_type": "Image", "file_name": None, "text": "Existing photo"}),
+        ("c", "alias.jpg", {"file_id": None, "media_type": "Image", "file_name": None}),
+        ("c", "video.mp4", {"file_id": None, "media_type": "Video", "text": "Video caption", "file_name": "v.mp4"}),
+        ("c", None, {"file_id": "video-id", "media_type": "Video", "text": "Existing video", "file_name": None}),
+        ("c", None, {"file_id": "doc-id", "media_type": "File", "text": "Document", "file_name": None}),
+        ("c", None, {"file_id": "music-id", "media_type": "Music", "text": None, "file_name": None}),
+        ("c", None, {"file_id": "voice-id", "media_type": "Voice", "text": None, "file_name": None}),
+    ]
+
+
 def test_bot_membership_and_permission_helpers():
     bot = Webot("test-token")
 
