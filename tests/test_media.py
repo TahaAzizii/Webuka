@@ -390,6 +390,39 @@ def test_upload_reports_native_progress_in_monotonic_order(tmp_path):
         server.server_close()
 
 
+def test_upload_callback_failure_is_reported_as_callback_error(tmp_path):
+    from webuka.errors import CallbackError, translate_native_error
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), TransferHandler)
+    server.download_body = b""
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address
+    bot = Webot("test-token", base_url=f"http://{host}:{port}/v3")
+    source = tmp_path / "callback-failure.bin"
+    original = b"upload-source-must-remain-unchanged" * 8192
+    source.write_bytes(original)
+
+    def fail_callback(sent, total):
+        raise ValueError("progress observer failed")
+
+    try:
+        with pytest.raises(RuntimeError, match="Upload progress callback failed") as caught:
+            asyncio.run(
+                bot.upload_media_file(
+                    f"http://{host}:{port}/upload",
+                    str(source),
+                    progress_callback=fail_callback,
+                )
+            )
+        assert isinstance(translate_native_error(caught.value), CallbackError)
+        assert source.read_bytes() == original
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+
+
 def test_download_reports_native_progress_and_callback_errors_preserve_destination(tmp_path):
     server = ThreadingHTTPServer(("127.0.0.1", 0), TransferHandler)
     server.download_body = b"download-progress" * 8192
