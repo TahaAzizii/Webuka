@@ -17,6 +17,26 @@ use tokio::time::Instant;
 use tokio_util::io::ReaderStream;
 
 static TEMP_FILE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+static RETRY_JITTER_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+/// Apply equal jitter while keeping the delay within the exponential backoff cap.
+fn jittered_retry_delay(base: Duration) -> Duration {
+    if base.is_zero() {
+        return base;
+    }
+    let clock = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos() as u64;
+    let sequence = RETRY_JITTER_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    let mut value = clock ^ sequence.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    value ^= value >> 12;
+    value ^= value << 25;
+    value ^= value >> 27;
+    let fraction = (value.wrapping_mul(0x2545_F491_4F6C_DD1D) % 500_001) as f64
+        / 1_000_000.0;
+    base.mul_f64(0.5 + fraction)
+}
 
 fn infer_content_type(path: &Path) -> &'static str {
     let extension = path
@@ -439,7 +459,7 @@ impl NativeClient {
                     Err(err) => {
                         let transient_transport = err.is_timeout() || err.is_connect();
                         if retry_safe && transient_transport && attempts < api_max_retries {
-                            tokio::time::sleep(backoff).await;
+                            tokio::time::sleep(jittered_retry_delay(backoff)).await;
                             attempts += 1;
                             backoff = (backoff * 2).min(api_retry_max_delay);
                             continue;
@@ -477,7 +497,7 @@ impl NativeClient {
                             )));
                         }
                         drop(response);
-                        tokio::time::sleep(retry_delay.unwrap_or(backoff)).await;
+                        tokio::time::sleep(retry_delay.unwrap_or_else(|| jittered_retry_delay(backoff))).await;
                         attempts += 1;
                         backoff = (backoff * 2).min(api_retry_max_delay);
                         continue;
@@ -2373,6 +2393,17 @@ mod redirect_policy_tests {
             infer_upload_content_type(Path::new("plain.bin"), b"not-a-known-signature"),
             "application/octet-stream"
         );
+    }
+
+    #[test]
+    fn jittered_retry_delay_stays_within_equal_jitter_bounds() {
+        let base = Duration::from_secs(8);
+        for _ in 0..128 {
+            let delay = jittered_retry_delay(base);
+            assert!(delay >= Duration::from_secs(4));
+            assert!(delay <= base);
+        }
+        assert_eq!(jittered_retry_delay(Duration::ZERO), Duration::ZERO);
     }
 
     #[test]
