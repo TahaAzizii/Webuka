@@ -44,8 +44,11 @@ class MockRubikaHandler(BaseHTTPRequestHandler):
             self.end_headers()
             return
 
-        if self.path.endswith("/slow") or self.server.delay_method == self.path.rsplit("/", 1)[-1]:
-            time.sleep(self.server.delay_seconds if self.server.delay_method else 0.25)
+        if self.path.endswith("/slow"):
+            time.sleep(0.25)
+        elif self.server.delay_method == self.path.rsplit("/", 1)[-1] and self.server.delay_remaining > 0:
+            self.server.delay_remaining -= 1
+            time.sleep(self.server.delay_seconds)
         if self.path.endswith("/redirect"):
             self.send_response(307)
             self.send_header("Location", self.path.rsplit("/", 1)[0] + "/echo")
@@ -96,6 +99,7 @@ def mock_api():
     server.truncate_remaining = 0
     server.delay_method = None
     server.delay_seconds = 0.0
+    server.delay_remaining = 0
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
 
@@ -477,6 +481,7 @@ def test_safe_read_method_retries_request_timeout(mock_api):
     base_url, server = mock_api
     server.delay_method = "getMe"
     server.delay_seconds = 0.25
+    server.delay_remaining = 1
     bot = Webot(
         "local-token",
         base_url=base_url,
