@@ -42,6 +42,30 @@ await bot.start(
 
 Permanent HTTP errors and Rubika API rejections are surfaced immediately. Webuka does not blindly retry message sends or other side-effecting operations.
 
+## Default behavior (no extra configuration required)
+
+A normal bot should work with only its token. Webuka chooses bounded defaults for common workloads; advanced constructor options are overrides, not setup requirements.
+
+| Behavior | Default |
+|---|---:|
+| Request timeout | 30 seconds |
+| Concurrent API requests | 16 |
+| Concurrent file transfers | 4 |
+| Maximum API response body | 4 MiB |
+| Maximum upload size | 50 MiB |
+| Concurrent handlers | 32 |
+| Background tasks | 1,000 |
+| Per-chat message sessions | 10,000, with 24-hour inactivity TTL |
+| Message parse mode | Markdown |
+| API retries | Up to 3 additional attempts for an explicit safe-read allowlist |
+| API retry delay | 0.5-second initial delay, exponential backoff capped at 8 seconds |
+| Server `Retry-After` | Honors delta-seconds and HTTP-date, but never retries earlier than requested; values beyond the configured wait budget are surfaced instead |
+| Client-side request rate cap | Disabled; bounded concurrency remains enabled |
+
+Updates are normalized automatically: handlers receive the message/event context and its available identifiers without manually extracting `chat_id`, `sender_id` or `message_id`. Nested event payload fields take precedence, with outer Update fields filling missing context.
+
+The defaults are intentionally not a literal copy of Rubka's constructor values. They are selected for Webuka's bounded Rust runtime and can be overridden when a deployment has different latency, traffic or memory requirements. Side-effecting operations such as sending messages are not retried automatically.
+
 ## Current Python API
 
 `Webot` is the canonical async client. `Bot` is the synchronous facade. No `Robot` alias is exported.
