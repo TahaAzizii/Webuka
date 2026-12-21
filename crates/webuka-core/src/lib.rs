@@ -2667,7 +2667,7 @@ mod redirect_policy_tests {
         assert_eq!(writer.bytes, b"com");
         assert!(error.to_string().contains("injected disk write failure"));
     }
- 
+
     #[test]
     fn download_flush_failure_is_propagated_and_owned_temp_file_is_cleaned() {
         let runtime = tokio::runtime::Builder::new_current_thread()
