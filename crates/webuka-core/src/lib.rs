@@ -29,8 +29,14 @@ impl TemporaryDownloadFile {
         }
     }
 
-    fn mark_created(&mut self) {
+    fn create_new(&mut self) -> std::io::Result<std::fs::File> {
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&self.path)?;
+        // Keep creation and ownership registration in one synchronous operation.
         self.owns_file = true;
+        Ok(file)
     }
 }
 
@@ -904,16 +910,11 @@ impl NativeClient {
                 // same poll that creates it. Cancelling an async open future after
                 // the OS creates the file but before it returns could otherwise
                 // leave an unowned temporary file behind.
-                let std_file = std::fs::OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(&temporary)
-                    .map_err(|err| {
-                        PyRuntimeError::new_err(format!(
-                            "Could not create temporary download file: {err}"
-                        ))
-                    })?;
-                temporary_guard.mark_created();
+                let std_file = temporary_guard.create_new().map_err(|err| {
+                    PyRuntimeError::new_err(format!(
+                        "Could not create temporary download file: {err}"
+                    ))
+                })?;
                 let mut file = tokio::fs::File::from_std(std_file);
                 let total = response.content_length().unwrap_or(0);
                 let mut stream = response.bytes_stream();
@@ -2560,11 +2561,20 @@ mod redirect_policy_tests {
         drop(TemporaryDownloadFile::new(path.clone()));
         assert_eq!(std::fs::read(&path).unwrap(), b"pre-existing");
 
+        let mut collision_guard = TemporaryDownloadFile::new(path.clone());
+        assert_eq!(
+            collision_guard.create_new().unwrap_err().kind(),
+            std::io::ErrorKind::AlreadyExists
+        );
+        drop(collision_guard);
+        assert_eq!(std::fs::read(&path).unwrap(), b"pre-existing");
+
         std::fs::remove_file(&path).unwrap();
-        std::fs::write(&path, b"owned").unwrap();
-        let mut guard = TemporaryDownloadFile::new(path.clone());
-        guard.mark_created();
-        drop(guard);
+        let mut owned_guard = TemporaryDownloadFile::new(path.clone());
+        let file = owned_guard.create_new().unwrap();
+        drop(file);
+        assert!(path.exists());
+        drop(owned_guard);
         assert!(!path.exists());
     }
 
