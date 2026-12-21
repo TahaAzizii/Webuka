@@ -211,7 +211,6 @@ async fn wait_for_rate_slot(rate_gate: &Arc<Mutex<Instant>>, interval: Option<Du
     }
 }
 
-#[pyclass]
 fn is_safe_read_method(method: &str) -> bool {
     matches!(
         method,
@@ -421,13 +420,17 @@ impl NativeClient {
         let rate_gate = Arc::clone(&self.rate_gate);
         let rate_limit_interval = self.rate_limit_interval;
         let max_response_bytes = self.max_response_bytes;
+        let api_max_retries = self.api_max_retries;
+        let api_retry_initial_delay = self.api_retry_initial_delay;
+        let api_retry_max_delay = self.api_retry_max_delay;
+        let api_retry_max_after = self.api_retry_max_after;
 
         pyo3_async_runtimes::tokio::future_into_py(py, async move {
             let _permit = permit;
 
             let retry_safe = is_safe_read_method(&method);
             let mut attempts = 0_u8;
-            let mut backoff = self.api_retry_initial_delay;
+            let mut backoff = api_retry_initial_delay;
             let (response_body, status) = loop {
                 wait_for_rate_slot(&rate_gate, rate_limit_interval).await;
 
@@ -435,10 +438,10 @@ impl NativeClient {
                     Ok(response) => response,
                     Err(err) => {
                         let transient_transport = err.is_timeout() || err.is_connect();
-                        if retry_safe && transient_transport && attempts < self.api_max_retries {
+                        if retry_safe && transient_transport && attempts < api_max_retries {
                             tokio::time::sleep(backoff).await;
                             attempts += 1;
-                            backoff = (backoff * 2).min(self.api_retry_max_delay);
+                            backoff = (backoff * 2).min(api_retry_max_delay);
                             continue;
                         }
                         return Err(PyRuntimeError::new_err(format!(
@@ -454,25 +457,29 @@ impl NativeClient {
                         || status.is_server_error();
 
                     if retry_safe && retryable_status && attempts < self.api_max_retries {
-                        let retry_after = response
+                        let retry_after_header = response
                             .headers()
                             .get(reqwest::header::RETRY_AFTER)
                             .and_then(|value| value.to_str().ok())
-                            .and_then(|value| {
-                                let value = value.trim();
-                                if let Ok(seconds) = value.parse::<u64>() {
-                                    return Some(Duration::from_secs(seconds).min(self.api_retry_max_after));
-                                }
-
+                            .map(str::trim);
+                        let retry_delay = retry_after_header.and_then(|value| {
+                            value.parse::<u64>().ok().map(Duration::from_secs).or_else(|| {
                                 httpdate::parse_http_date(value)
                                     .ok()
                                     .and_then(|deadline| deadline.duration_since(SystemTime::now()).ok())
-                                    .map(|delay| delay.min(self.api_retry_max_after))
-                            });
+                            })
+                        });
+                        // Never retry earlier than a valid server-provided Retry-After.
+                        // If it exceeds our configured wait budget, return the HTTP error.
+                        if retry_delay.is_some_and(|delay| delay > api_retry_max_after) {
+                            return Err(PyRuntimeError::new_err(format!(
+                                "Rubika API HTTP error: {status}"
+                            )));
+                        }
                         drop(response);
-                        tokio::time::sleep(retry_after.unwrap_or(backoff)).await;
+                        tokio::time::sleep(retry_delay.unwrap_or(backoff)).await;
                         attempts += 1;
-                        backoff = (backoff * 2).min(self.api_retry_max_delay);
+                        backoff = (backoff * 2).min(api_retry_max_delay);
                         continue;
                     }
 
