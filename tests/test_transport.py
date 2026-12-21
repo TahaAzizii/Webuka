@@ -14,6 +14,19 @@ class MockRubikaHandler(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length", "0"))
         payload = self.rfile.read(length)
         self.server.last_request = (self.path, json.loads(payload or b"{}"))
+        self.server.request_counts[self.path] = self.server.request_counts.get(self.path, 0) + 1
+
+        if (
+            self.server.retry_method == self.path.rsplit("/", 1)[-1]
+            and self.server.failures_remaining > 0
+        ):
+            self.server.failures_remaining -= 1
+            self.send_response(self.server.retry_status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Retry-After", self.server.retry_after)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
 
         if self.path.endswith("/slow"):
             time.sleep(0.25)
@@ -41,6 +54,11 @@ def mock_api():
     server.response_body = b'{"status":"OK","data":{"accepted":true}}'
     server.status_code = 200
     server.last_request = None
+    server.request_counts = {}
+    server.retry_method = None
+    server.retry_status = 503
+    server.retry_after = "0"
+    server.failures_remaining = 0
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
 
@@ -213,3 +231,46 @@ def test_api_client_does_not_forward_payload_to_cross_origin_redirect():
         capture_server.shutdown()
         capture_thread.join(timeout=2)
         capture_server.server_close()
+
+
+def test_safe_read_method_retries_transient_server_error(mock_api):
+    base_url, server = mock_api
+    server.retry_method = "getChat"
+    server.retry_status = 503
+    server.failures_remaining = 1
+    bot = Webot("local-token", base_url=base_url)
+
+    result = asyncio.run(bot.api_call("getChat", chat_id="chat-1"))
+
+    assert result == {"status": "OK", "data": {"accepted": True}}
+    assert server.request_counts["/v3/local-token/getChat"] == 2
+
+
+def test_safe_read_method_honors_retry_after_seconds(mock_api):
+    base_url, server = mock_api
+    server.retry_method = "getMe"
+    server.retry_status = 429
+    server.retry_after = "0.05"
+    server.failures_remaining = 1
+    bot = Webot("local-token", base_url=base_url)
+
+    started = time.monotonic()
+    result = asyncio.run(bot.api_call("getMe"))
+    elapsed = time.monotonic() - started
+
+    assert result["status"] == "OK"
+    assert elapsed >= 0.045
+    assert server.request_counts["/v3/local-token/getMe"] == 2
+
+
+def test_side_effecting_method_is_not_retried_on_server_error(mock_api):
+    base_url, server = mock_api
+    server.retry_method = "sendMessage"
+    server.retry_status = 503
+    server.failures_remaining = 5
+    bot = Webot("local-token", base_url=base_url)
+
+    with pytest.raises(RuntimeError, match=r"HTTP error: 503"):
+        asyncio.run(bot.api_call("sendMessage", chat_id="chat-1", text="hello"))
+
+    assert server.request_counts["/v3/local-token/sendMessage"] == 1
