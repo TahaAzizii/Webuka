@@ -328,10 +328,23 @@ def translate_native_error(exc: RuntimeError) -> WebukaError:
             hint="Check that the path exists and the process has permission and sufficient disk space.",
         )
 
+    if is_transfer and ("transport error" in lowered or "response stream failed" in lowered):
+        return NetworkConnectionError(
+            message,
+            retryable=is_download and not is_upload,
+            hint=(
+                "The download connection failed; a bounded retry is safe because downloads are read-only."
+                if is_download and not is_upload
+                else "The upload outcome may be unknown; verify the remote result before attempting it again."
+                if is_upload
+                else "Check connectivity before retrying the transfer."
+            ),
+        )
+
     if "timeout" in lowered or "timed out" in lowered:
         return NetworkTimeoutError(
-            message, retryable=True,
-            hint="Check connectivity and timeout settings; retry only safe operations.",
+            message, retryable=False,
+            hint="The request outcome may be unknown; repeat only when the operation is known to be safe.",
         )
 
     if any(term in lowered for term in (
@@ -354,8 +367,8 @@ def translate_native_error(exc: RuntimeError) -> WebukaError:
 
     if "transport error" in lowered or "response stream failed" in lowered:
         return NetworkConnectionError(
-            message, retryable=True,
-            hint="Check connectivity, firewall and proxy settings; transient connection failures may succeed on a bounded retry.",
+            message, retryable=False,
+            hint="Check connectivity, firewall and proxy settings; repeat only when the operation is known to be safe.",
         )
 
     if "response exceeded configured limit" in lowered:
