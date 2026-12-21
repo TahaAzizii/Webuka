@@ -2659,6 +2659,49 @@ mod redirect_policy_tests {
         assert!(!path.exists());
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn temporary_download_guard_preserves_preexisting_symlink_on_create_collision() {
+        use std::os::unix::fs::symlink;
+
+        let nonce = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let stem = format!("webuka-download-guard-symlink-{}-{nonce}", std::process::id());
+        let path = std::env::temp_dir().join(format!("{stem}.part"));
+        let target = std::env::temp_dir().join(format!("{stem}.target"));
+        std::fs::write(&target, b"pre-existing-target")
+            .expect("symlink target fixture must be created");
+        symlink(&target, &path).expect("temporary path symlink fixture must be created");
+
+        let mut guard = TemporaryDownloadFile::new(path.clone());
+        let error = guard
+            .create_new()
+            .expect_err("create_new must reject an occupied symlink path");
+        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+
+        drop(guard);
+        assert!(
+            std::fs::symlink_metadata(&path)
+                .expect("pre-existing symlink must remain")
+                .file_type()
+                .is_symlink(),
+            "cleanup must not remove a symlink the guard did not create"
+        );
+        assert_eq!(
+            std::fs::read_link(&path).expect("symlink target must remain readable"),
+            target
+        );
+        assert_eq!(
+            std::fs::read(&target).expect("original target must remain readable"),
+            b"pre-existing-target"
+        );
+
+        std::fs::remove_file(&path).expect("symlink fixture must be removed");
+        std::fs::remove_file(&target).expect("target fixture must be removed");
+    }
+
     struct FailAfterBytesWriter {
         bytes: Vec<u8>,
         fail_after: usize,
