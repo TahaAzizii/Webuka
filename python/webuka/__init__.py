@@ -45,10 +45,12 @@ from .validation import (
 )
 from .errors import (
     APIError,
+    CallbackError,
     AuthenticationError,
     CapacityError,
     ClientHTTPError,
     HTTPError,
+    LocalFileError,
     NetworkConnectionError,
     NetworkDNSError,
     NetworkTLSError,
@@ -62,6 +64,7 @@ from .errors import (
     TransportError,
     TransferError,
     TransferLimitError,
+    TransferTimeoutError,
     WebukaError,
     translate_native_error,
 )
