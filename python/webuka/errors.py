@@ -254,20 +254,23 @@ def translate_native_error(exc: RuntimeError) -> WebukaError:
                 message, **metadata,
                 hint="Check the bot's permissions and access to the target chat.",
             )
+        # A transient HTTP status does not prove that repeating an arbitrary
+        # API operation is safe: the server may have applied its side effect.
+        # The Rust layer retries only its explicit read-only method allowlist.
         if status_code in (408, 425):
             return RequestTimeoutError(
-                message, **metadata, retryable=True,
-                hint="The server did not complete the request in time.",
+                message, **metadata, retryable=False,
+                hint="The server did not complete the request in time; the operation outcome may be unknown.",
             )
         if status_code == 429:
             return RateLimitError(
-                message, **metadata, retryable=True,
-                hint="The service rate limit was reached; respect Retry-After when supplied.",
+                message, **metadata, retryable=False,
+                hint="The service rate limit was reached; respect Retry-After and repeat only when the operation is safe.",
             )
         if status_code is not None and 500 <= status_code <= 599:
             return ServerError(
-                message, **metadata, retryable=True,
-                hint="The remote service failed temporarily; retry only if the operation is safe.",
+                message, **metadata, retryable=False,
+                hint="The remote service failed; the operation outcome may be unknown, so repeat only when it is safe.",
             )
         if status_code is not None and 400 <= status_code <= 499:
             return ClientHTTPError(
@@ -282,11 +285,10 @@ def translate_native_error(exc: RuntimeError) -> WebukaError:
     if message.startswith("Rubika API error"):
         api_code = re.search(r"Rubika API error \(([^)]+)\)", message)
         code = api_code.group(1).upper() if api_code else ""
-        retryable = any(word in code for word in ("RATE", "TEMPORARY", "UNAVAILABLE"))
         return APIError(
             message,
-            retryable=retryable,
-            hint="Check the API status and bot permissions; retry only when the error is transient and the operation is safe.",
+            retryable=False,
+            hint="Check the API status and bot permissions; repeat the operation only when its semantics make retries safe.",
         )
 
     if "progress callback failed" in lowered:
