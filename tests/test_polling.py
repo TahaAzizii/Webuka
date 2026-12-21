@@ -326,6 +326,51 @@ def test_polling_retries_rate_limit_but_not_permanent_http_errors():
         raise AssertionError("permanent HTTP errors must not be retried")
 
 
+def test_polling_loop_deduplicates_same_and_repeated_batches():
+    bot = Webot("test-token")
+    request_offsets = []
+    handled = []
+
+    update = {
+        "update_id": 7001,
+        "type": "NewMessage",
+        "chat_id": "chat-1",
+        "new_message": {
+            "message_id": "message-1",
+            "sender_id": "user-1",
+            "text": "hello",
+        },
+    }
+
+    async def fake_get_updates(*, offset_id=None, limit=None):
+        request_offsets.append(offset_id)
+        if len(request_offsets) == 1:
+            return {
+                "data": {
+                    "updates": [update, dict(update)],
+                    "next_offset_id": "cursor-1",
+                }
+            }
+        bot.stop()
+        return {
+            "data": {
+                "updates": [dict(update)],
+                "next_offset_id": "cursor-2",
+            }
+        }
+
+    bot.get_updates = fake_get_updates
+
+    @bot.on_message()
+    async def record(message):
+        handled.append(message.message_id)
+
+    asyncio.run(bot.start())
+    assert request_offsets == [None, "cursor-1"]
+    assert handled == ["message-1"]
+    assert bot._offset_id == "cursor-2"
+
+
 def test_polling_preserves_fifo_for_nested_new_and_edited_messages():
     bot = Webot("test-token")
     seen = []
