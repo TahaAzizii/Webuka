@@ -16,6 +16,13 @@ use tokio::sync::{Mutex, Semaphore};
 use tokio::time::Instant;
 use tokio_util::io::ReaderStream;
 
+async fn write_download_chunk<W>(writer: &mut W, chunk: &[u8]) -> std::io::Result<()>
+where
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    writer.write_all(chunk).await
+}
+
 struct TemporaryDownloadFile {
     path: PathBuf,
     owns_file: bool,
@@ -947,7 +954,7 @@ impl NativeClient {
                             "Download exceeds configured limit of {limit} bytes"
                         )));
                     }
-                    file.write_all(&chunk).await.map_err(|err| {
+                    write_download_chunk(&mut file, &chunk).await.map_err(|err| {
                         PyRuntimeError::new_err(format!("Could not write download file: {err}"))
                     })?;
                     if let Some(callback) = progress_callback.as_ref() {
@@ -2586,6 +2593,63 @@ mod redirect_policy_tests {
         assert!(path.exists());
         drop(owned_guard);
         assert!(!path.exists());
+    }
+
+    struct FailAfterBytesWriter {
+        bytes: Vec<u8>,
+        fail_after: usize,
+    }
+
+    impl tokio::io::AsyncWrite for FailAfterBytesWriter {
+        fn poll_write(
+            mut self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+            buf: &[u8],
+        ) -> std::task::Poll<std::io::Result<usize>> {
+            if self.bytes.len() >= self.fail_after {
+                return std::task::Poll::Ready(Err(std::io::Error::new(
+                    std::io::ErrorKind::WriteZero,
+                    "injected disk write failure",
+                )));
+            }
+            let remaining = self.fail_after - self.bytes.len();
+            let count = remaining.min(buf.len());
+            self.bytes.extend_from_slice(&buf[..count]);
+            std::task::Poll::Ready(Ok(count))
+        }
+
+        fn poll_flush(
+            self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::task::Poll::Ready(Ok(()))
+        }
+
+        fn poll_shutdown(
+            self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::task::Poll::Ready(Ok(()))
+        }
+    }
+
+    #[test]
+    fn download_chunk_writer_propagates_partial_disk_write_failure() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("Tokio test runtime must build");
+        let mut writer = FailAfterBytesWriter {
+            bytes: Vec::new(),
+            fail_after: 3,
+        };
+
+        let error = runtime
+            .block_on(write_download_chunk(&mut writer, b"complete-payload"))
+            .expect_err("injected write failure must be returned");
+
+        assert_eq!(error.kind(), std::io::ErrorKind::WriteZero);
+        assert_eq!(writer.bytes, b"com");
+        assert!(error.to_string().contains("injected disk write failure"));
     }
 
 }
