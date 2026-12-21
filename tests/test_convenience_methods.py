@@ -478,6 +478,7 @@ def test_get_name_and_username_match_rubka_chat_response_helpers():
         "channel": {"chat_type": "Channel", "title": "News"},
         "unknown": {"chat_type": "Bot"},
         "empty": {},
+        "null_username": {"chat_type": "User", "username": None},
     }
 
     async def get_chat(chat_id):
@@ -495,8 +496,19 @@ def test_get_name_and_username_match_rubka_chat_response_helpers():
         assert await bot.get_username("group") == "devs"
         assert await bot.get_username("channel") == "None"
         assert await bot.get_username("empty") == "None"
+        assert await bot.get_username("null_username") is None
 
     asyncio.run(run())
+
+
+def test_get_name_preserves_rubka_fallback_when_get_chat_fails():
+    bot = Webot("test-token")
+
+    async def broken_get_chat(_chat_id):
+        raise RuntimeError("transport failed")
+
+    bot.get_chat = broken_get_chat
+    assert asyncio.run(bot.get_name("chat-1")) == "null"
 
 
 def test_get_name_and_username_validate_chat_id():
