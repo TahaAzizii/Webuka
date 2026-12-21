@@ -662,6 +662,60 @@ def test_native_download_never_replaces_existing_destination(tmp_path):
 
 
 
+def test_native_download_never_overwrites_destination_created_mid_transfer(tmp_path):
+    started = threading.Event()
+    release = threading.Event()
+
+    class RacingDownloadHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = b"new-download-content"
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body[:5])
+            self.wfile.flush()
+            started.set()
+            release.wait(timeout=5)
+            try:
+                self.wfile.write(body[5:])
+                self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+        def log_message(self, format, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), RacingDownloadHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address
+    bot = Webot("test-token", base_url=f"http://{host}:{port}/v3")
+    destination = tmp_path / "racing-destination.bin"
+    original = b"created-by-another-process"
+
+    try:
+        async def download():
+            task = asyncio.create_task(
+                bot._client.download_file(
+                    f"http://{host}:{port}/download", str(destination), None
+                )
+            )
+            assert await asyncio.to_thread(started.wait, 3)
+            destination.write_bytes(original)
+            release.set()
+            with pytest.raises(RuntimeError, match="finalize|already exists|File exists"):
+                await task
+
+        asyncio.run(download())
+        assert destination.read_bytes() == original
+        assert not list(tmp_path.glob(".racing-destination.bin.webuka-*.part"))
+    finally:
+        release.set()
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+
+
 def test_native_download_rejects_truncated_content_length_response(tmp_path):
     class TruncatedHandler(BaseHTTPRequestHandler):
         def do_GET(self):
