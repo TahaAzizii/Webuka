@@ -680,7 +680,6 @@ impl NativeClient {
         pyo3_async_runtimes::tokio::future_into_py(py, async move {
             let _transfer_permit = transfer_permit;
             let _permit = permit;
-            wait_for_rate_slot(&rate_gate, rate_limit_interval).await;
             let file = tokio::fs::File::open(&path).await.map_err(|err| {
                 PyRuntimeError::new_err(format!("Could not open upload file: {err}"))
             })?;
@@ -737,6 +736,8 @@ impl NativeClient {
                     PyRuntimeError::new_err(format!("Invalid upload MIME type: {err}"))
                 })?;
             let form = Form::new().part("file", part);
+            // Reserve a rate slot only after local validation and request construction.
+            wait_for_rate_slot(&rate_gate, rate_limit_interval).await;
             let response = client
                 .post(url)
                 .multipart(form)
@@ -856,7 +857,6 @@ impl NativeClient {
         pyo3_async_runtimes::tokio::future_into_py(py, async move {
             let _transfer_permit = transfer_permit;
             let _permit = permit;
-            wait_for_rate_slot(&rate_gate, rate_limit_interval).await;
             let parent = destination
                 .parent()
                 .filter(|p| !p.as_os_str().is_empty())
@@ -891,6 +891,8 @@ impl NativeClient {
             // the normal async error-cleanup path can run.
             let mut temporary_guard = TemporaryDownloadFile::new(temporary.clone());
             let result: PyResult<String> = async {
+                // Local destination checks happen before consuming a network rate slot.
+                wait_for_rate_slot(&rate_gate, rate_limit_interval).await;
                 let response = client.get(url).send().await.map_err(|err| {
                     PyRuntimeError::new_err(format!(
                         "Rubika download transport error: {}",
