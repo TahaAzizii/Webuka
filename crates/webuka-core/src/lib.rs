@@ -523,25 +523,28 @@ impl NativeClient {
                 if !status.is_success() {
                     let retryable_status = matches!(status.as_u16(), 408 | 425 | 429)
                         || status.is_server_error();
+                    let retry_after_header = response
+                        .headers()
+                        .get(reqwest::header::RETRY_AFTER)
+                        .and_then(|value| value.to_str().ok())
+                        .map(str::trim);
+                    let retry_delay = retry_after_header.and_then(|value| {
+                        value.parse::<u64>().ok().map(Duration::from_secs).or_else(|| {
+                            httpdate::parse_http_date(value)
+                                .ok()
+                                .and_then(|deadline| deadline.duration_since(SystemTime::now()).ok())
+                        })
+                    });
+                    let retry_after_metadata = retry_delay.map(|delay| {
+                        format!("; Retry-After-Seconds: {:.3}", delay.as_secs_f64())
+                    }).unwrap_or_default();
 
                     if retry_safe && retryable_status && attempts < api_max_retries {
-                        let retry_after_header = response
-                            .headers()
-                            .get(reqwest::header::RETRY_AFTER)
-                            .and_then(|value| value.to_str().ok())
-                            .map(str::trim);
-                        let retry_delay = retry_after_header.and_then(|value| {
-                            value.parse::<u64>().ok().map(Duration::from_secs).or_else(|| {
-                                httpdate::parse_http_date(value)
-                                    .ok()
-                                    .and_then(|deadline| deadline.duration_since(SystemTime::now()).ok())
-                            })
-                        });
                         // Never retry earlier than a valid server-provided Retry-After.
                         // If it exceeds our configured wait budget, return the HTTP error.
                         if retry_delay.is_some_and(|delay| delay > api_retry_max_after) {
                             return Err(PyRuntimeError::new_err(format!(
-                                "Rubika API HTTP error: {status}"
+                                "Rubika API HTTP error: {status}{retry_after_metadata}"
                             )));
                         }
                         drop(response);
@@ -552,7 +555,7 @@ impl NativeClient {
                     }
 
                     return Err(PyRuntimeError::new_err(format!(
-                        "Rubika API HTTP error: {status}"
+                        "Rubika API HTTP error: {status}{retry_after_metadata}"
                     )));
                 }
 
