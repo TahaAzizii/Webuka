@@ -1018,20 +1018,54 @@ class Webot:
     async def send_image(self, chat_id: str, path: str | None = None, **options: Any) -> dict[str, Any]:
         return await self.send_media(chat_id, path, media_type="Image", **options)
 
-    async def send_photo(self, chat_id: str, path: str | None = None, **options: Any) -> dict[str, Any]:
-        return await self.send_image(chat_id, path, **options)
+    async def send_photo(
+        self, chat_id: str, photo: str | None = None, file_id: str | None = None,
+        caption: str | None = None, file_name: str | None = None, **options: Any,
+    ) -> dict[str, Any]:
+        """Rubka-compatible photo API; also accepts Webuka's path= alias."""
+        path = options.pop("path", photo)
+        if caption is not None:
+            options.setdefault("text", caption)
+        return await self.send_media(
+            chat_id, path, file_id=file_id, media_type="Image",
+            file_name=file_name, **options,
+        )
 
-    async def send_video(self, chat_id: str, path: str | None = None, **options: Any) -> dict[str, Any]:
-        return await self.send_media(chat_id, path, media_type="Video", **options)
+    async def send_video(
+        self, chat_id: str, path: str | None = None, file_id: str | None = None,
+        text: str | None = None, file_name: str | None = None, **options: Any,
+    ) -> dict[str, Any]:
+        return await self.send_media(
+            chat_id, path, file_id=file_id, media_type="Video",
+            text=text, file_name=file_name, **options,
+        )
 
-    async def send_document(self, chat_id: str, path: str | None = None, **options: Any) -> dict[str, Any]:
-        return await self.send_media(chat_id, path, media_type="File", **options)
+    async def send_document(
+        self, chat_id: str, path: str | None = None, file_id: str | None = None,
+        text: str | None = None, file_name: str | None = None, **options: Any,
+    ) -> dict[str, Any]:
+        return await self.send_media(
+            chat_id, path, file_id=file_id, media_type="File",
+            text=text, file_name=file_name, **options,
+        )
 
-    async def send_music(self, chat_id: str, path: str | None = None, **options: Any) -> dict[str, Any]:
-        return await self.send_media(chat_id, path, media_type="Music", **options)
+    async def send_music(
+        self, chat_id: str, path: str | None = None, file_id: str | None = None,
+        text: str | None = None, file_name: str | None = None, **options: Any,
+    ) -> dict[str, Any]:
+        return await self.send_media(
+            chat_id, path, file_id=file_id, media_type="Music",
+            text=text, file_name=file_name, **options,
+        )
 
-    async def send_voice(self, chat_id: str, path: str | None = None, **options: Any) -> dict[str, Any]:
-        return await self.send_media(chat_id, path, media_type="Voice", **options)
+    async def send_voice(
+        self, chat_id: str, path: str | None = None, file_id: str | None = None,
+        text: str | None = None, file_name: str | None = None, **options: Any,
+    ) -> dict[str, Any]:
+        return await self.send_media(
+            chat_id, path, file_id=file_id, media_type="Voice",
+            text=text, file_name=file_name, **options,
+        )
 
     async def send_gif(self, chat_id: str, path: str | None = None, **options: Any) -> dict[str, Any]:
         """Send a GIF using Rubika's file media type and a .gif filename."""
