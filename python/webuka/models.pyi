@@ -316,6 +316,8 @@ class Message:
     async def answer(self, text: str, **options: Any) -> dict[str, Any]: ...
 
 class InlineMessage:
+    @property
+    def session(self) -> dict[str, Any]: ...
     bot: Any
     raw_data: dict[str, Any]
     chat_id: str
@@ -326,7 +328,7 @@ class InlineMessage:
     location: Any
     aux_data: Any
     button_id: str | None
-    def __init__(self, bot: Any, raw_data: dict[str, Any]) -> None: ...
+    def __init__(self, bot: Any, raw_data: dict[str, Any], update_data: dict[str, Any] | None = ...) -> None: ...
     async def reply(self, text: str, **options: Any) -> dict[str, Any]: ...
     async def answer(self, text: str, **options: Any) -> dict[str, Any]: ...
     @property
@@ -422,6 +424,7 @@ class InlineMessage:
 
 @dataclass(slots=True, frozen=True)
 class Update:
+    def __getattr__(self, name: str) -> Any: ...
     type: str
     chat_id: str | None
     raw_data: dict[str, Any]

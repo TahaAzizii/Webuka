@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import logging
 import math
 import mimetypes
 import sys
@@ -17,6 +18,8 @@ import uuid
 from urllib.parse import urlsplit
 from typing import Any, Iterable
 
+_DEFAULT_PARSE_MODE = object()
+
 from ._native import NativeClient, NativePollScheduler, NativePollingOffset, NativeRetryPolicy, NativeUpdateQueue, match_handler_indices, parse_poll_response, version
 from .models import (
     AuxDataInfo, ContactInfo, FileInfo, ForwardedFromInfo, InlineMessage, JoinResult,
@@ -24,7 +27,7 @@ from .models import (
     _is_active_member, _member_payload, _member_status,
 )
 from .keyboards import ChatKeypadBuilder, InlineBuilder, create_simple_keyboard
-from .formatting import HTML, Markdown
+from .formatting import HTML, Markdown, GlyphWeaver, parse_text_metadata
 from .router import Router
 from .middleware import MiddlewareExecutionError, MiddlewareManager, MiddlewarePriority
 from .conversations import Conversation, ConversationManager
@@ -103,6 +106,7 @@ class Webot:
         persist_offset: bool = False,
         offset_key: str = "polling",
         polling_lease_ttl: float | None = None,
+        parse_mode: str | None = "Markdown",
     ) -> None:
         timeout = _finite_number(timeout, "timeout")
         if timeout <= 0 or timeout > 31_536_000:
@@ -148,6 +152,11 @@ class Webot:
         message_session_ttl = _finite_number(message_session_ttl, "message_session_ttl")
         if not 1 <= message_session_ttl <= 2_592_000:
             raise ValueError("message_session_ttl must be between 1 second and 30 days")
+        if parse_mode is not None and not isinstance(parse_mode, str):
+            raise TypeError("parse_mode must be None or a string")
+        if parse_mode is not None and parse_mode.upper() not in {"MARKDOWN", "HTML"}:
+            raise ValueError("parse_mode must be None, 'Markdown', or 'HTML'")
+        self.parse_mode = parse_mode
         self.max_message_sessions = max_message_sessions
         self.message_session_ttl = message_session_ttl
         self._message_sessions: dict[str, tuple[dict[str, Any], float]] = {}
@@ -163,6 +172,7 @@ class Webot:
         self._callback_handlers: list[dict[str, Any]] = []
         self._inline_query_handlers: list[dict[str, Any]] = []
         self._event_handlers: list[dict[str, Any]] = []
+        self._update_handlers: list[dict[str, Any]] = []
         self.middleware = MiddlewareManager()
         self._routers: list[Router] = []
         self.conversations = ConversationManager(self)
@@ -407,8 +417,80 @@ class Webot:
             params["limit"] = limit
         return await self.api_call("getUpdates", **params)
 
-    async def send_message(self, chat_id: str, text: str, **options: Any) -> dict[str, Any]:
-        return await self.api_call("sendMessage", chat_id=chat_id, text=text, **options)
+    async def _format_message_text(
+        self, text: str, *, parse_mode: str | None = None,
+        meta_data: dict[str, Any] | None = None,
+    ) -> tuple[str, dict[str, Any] | None]:
+        if meta_data:
+            if not isinstance(meta_data, dict):
+                raise TypeError("meta_data must be a dictionary or None")
+            return text, meta_data
+        if meta_data is not None and not isinstance(meta_data, dict):
+            raise TypeError("meta_data must be a dictionary or None")
+        mode = parse_mode
+        if mode is None:
+            return text, None
+        from .formatting import parse_text_metadata
+        parsed = parse_text_metadata(text, mode)
+        return parsed["text"], parsed.get("metadata")
+
+    async def send_message(
+        self,
+        chat_id: str,
+        text: str,
+        chat_keypad: dict[str, Any] | None = None,
+        inline_keypad: dict[str, Any] | None = None,
+        disable_notification: bool = False,
+        reply_to_message_id: str | None = None,
+        chat_keypad_type: str | None = None,
+        delete_after: int | float | None = None,
+        parse_mode: str | None | object = _DEFAULT_PARSE_MODE,
+        meta_data: dict[str, Any] | None = None,
+        **options: Any,
+    ) -> dict[str, Any]:
+        """Send a message with Rubka-compatible positional options and formatting."""
+        if not isinstance(chat_id, str) or not chat_id:
+            raise ValueError("chat_id must be a non-empty string")
+        if not isinstance(text, str):
+            raise TypeError("text must be a string")
+        if not isinstance(disable_notification, bool):
+            raise TypeError("disable_notification must be a boolean")
+        if delete_after is not None:
+            delete_after = _finite_number(delete_after, "delete_after")
+            if delete_after < 0:
+                raise ValueError("delete_after must be non-negative")
+        selected_parse_mode = self.parse_mode if parse_mode is _DEFAULT_PARSE_MODE else parse_mode
+        text, metadata = await self._format_message_text(
+            text, parse_mode=selected_parse_mode, meta_data=meta_data
+        )
+        payload: dict[str, Any] = {
+            "chat_id": chat_id,
+            "text": text,
+            "disable_notification": disable_notification,
+        }
+        if metadata is not None:
+            payload["metadata"] = metadata
+        if chat_keypad:
+            payload["chat_keypad"] = chat_keypad
+            payload["chat_keypad_type"] = chat_keypad_type or "New"
+        if inline_keypad:
+            payload["inline_keypad"] = inline_keypad
+        if reply_to_message_id:
+            payload["reply_to_message_id"] = reply_to_message_id
+        payload.update(options)
+        result = await self.api_call("sendMessage", **payload)
+        if delete_after:
+            data = result.get("data") if isinstance(result, dict) else None
+            message_id = (
+                data.get("message_id") if isinstance(data, dict)
+                else result.get("message_id") if isinstance(result, dict)
+                else None
+            )
+            if message_id:
+                self.add_task(
+                    self.delete_after(chat_id, str(message_id), delay=delete_after)
+                )
+        return result
 
     async def send_button_join(
         self, chat_id: str, text: str, button_text: str, username: str,
@@ -460,7 +542,9 @@ class Webot:
 
     async def send_location(
         self, chat_id: str, latitude: str | float, longitude: str | float,
-        **params: Any,
+        disable_notification: bool = False, inline_keypad: dict[str, Any] | None = None,
+        reply_to_message_id: str | None = None,
+        chat_keypad_type: str | None = None, **params: Any,
     ) -> dict[str, Any]:
         """Send coordinates using Rubika's string-valued wire fields."""
         def coordinate(value: str | float, name: str, minimum: float, maximum: float) -> str:
@@ -477,16 +561,26 @@ class Webot:
 
         latitude_value = coordinate(latitude, "latitude", -90.0, 90.0)
         longitude_value = coordinate(longitude, "longitude", -180.0, 180.0)
-        return await self.api_call(
-            "sendLocation",
-            chat_id=chat_id,
-            latitude=latitude_value,
-            longitude=longitude_value,
-            **params,
-        )
+        payload: dict[str, Any] = {
+            "chat_id": chat_id,
+            "latitude": latitude_value,
+            "longitude": longitude_value,
+            "disable_notification": disable_notification,
+        }
+        if inline_keypad:
+            payload["inline_keypad"] = inline_keypad
+        if reply_to_message_id:
+            payload["reply_to_message_id"] = reply_to_message_id
+        if chat_keypad_type:
+            payload["chat_keypad_type"] = chat_keypad_type
+        payload.update(params)
+        return await self.api_call("sendLocation", **payload)
 
     async def send_contact(
-        self, chat_id: str, first_name: str, last_name: str, phone_number: str, **params: Any
+        self, chat_id: str, first_name: str, last_name: str, phone_number: str,
+        inline_keypad: dict[str, Any] | None = None,
+        chat_keypad: dict[str, Any] | None = None,
+        chat_keypad_type: str | None = None, **params: Any,
     ) -> dict[str, Any]:
         return await self.api_call(
             "sendContact",
@@ -494,6 +588,9 @@ class Webot:
             first_name=first_name,
             last_name=last_name,
             phone_number=phone_number,
+            inline_keypad=inline_keypad,
+            chat_keypad=chat_keypad,
+            chat_keypad_type=chat_keypad_type,
             **params,
         )
 
@@ -533,20 +630,27 @@ class Webot:
             params["startId"] = start_id
         return await self.api_call("getChatAllMembers", **params)
 
-    async def get_chat_members(self, **params: Any) -> dict[str, Any]:
-        return await self.api.get_chat_members(**params)
+    async def get_chat_members(
+        self, chat_id: str, start_id: str = ""
+    ) -> dict[str, Any]:
+        """Get chat members; positional arguments match Rubka."""
+        return await self.api_call(
+            "getChatMembers", chat_id=chat_id, start_id=start_id
+        )
 
-    async def get_chat_member_count(self, **params: Any) -> dict[str, Any]:
-        return await self.api.get_chat_member_count(**params)
+    async def get_chat_member_count(self, chat_id: str) -> dict[str, Any]:
+        return await self.api_call("getChatMemberCount", chat_id=chat_id)
 
-    async def get_chat_admins(self, **params: Any) -> dict[str, Any]:
-        return await self.api.get_chat_admins(**params)
+    async def get_chat_admins(self, chat_id: str) -> dict[str, Any]:
+        return await self.api_call("getChatAdmins", chat_id=chat_id)
 
-    async def get_admin_chat(self, **params: Any) -> dict[str, Any]:
-        return await self.api.get_admin_chat(**params)
+    async def get_admin_chat(self, chat_id: str) -> dict[str, Any]:
+        return await self.api_call("getChatAdministrators", chat_id=chat_id)
 
-    async def get_chat_member(self, **params: Any) -> dict[str, Any]:
-        return await self.api.get_chat_member(**params)
+    async def get_chat_member(self, chat_id: str, user_id: str) -> dict[str, Any]:
+        return await self.api_call(
+            "getChatMember", chat_id=chat_id, user_id=user_id
+        )
 
     async def is_joined(self, chat_id: str, user_id: str) -> bool:
         if not isinstance(chat_id, str) or not chat_id.strip():
@@ -583,26 +687,60 @@ class Webot:
     async def get_admin_permissions(self, **params: Any) -> dict[str, Any]:
         return await self.api.get_admin_permissions(**params)
 
-    async def get_name(self, **params: Any) -> dict[str, Any]:
-        return await self.api.get_name(**params)
+    async def get_name(self, chat_id: str) -> str:
+        """Return a display name; preserve Rubka's 'null' fallback on errors."""
+        try:
+            chat = await self.get_chat(chat_id)
+            chat_info = chat.get("data", {}).get("chat", {})
+            chat_type = chat_info.get("chat_type", "").lower()
+            if chat_type == "user":
+                first_name = chat_info.get("first_name", "")
+                last_name = chat_info.get("last_name", "")
+                full_name = f"{first_name} {last_name}".strip()
+                return full_name if full_name else "null"
+            if chat_type in {"group", "channel"}:
+                title = chat_info.get("title", "")
+                return title if title else "null"
+            return "null"
+        except Exception:
+            return "null"
 
-    async def get_username(self, **params: Any) -> dict[str, Any]:
-        return await self.api.get_username(**params)
+    async def get_username(self, chat_id: str) -> str | None:
+        """Return the username, preserving Rubka's missing-key fallback."""
+        chat_info = await self.get_chat(chat_id)
+        return chat_info.get("data", {}).get("chat", {}).get("username", "None")
 
-    async def set_chat_title(self, **params: Any) -> dict[str, Any]:
-        return await self.api.set_chat_title(**params)
+    async def set_chat_title(
+        self, chat_id: str, title: str
+    ) -> dict[str, Any]:
+        return await self.api_call("editChatTitle", chat_id=chat_id, title=title)
 
-    async def set_chat_description(self, **params: Any) -> dict[str, Any]:
-        return await self.api.set_chat_description(**params)
+    async def set_chat_description(
+        self, chat_id: str, description: str
+    ) -> dict[str, Any]:
+        return await self.api_call(
+            "editChatDescription", chat_id=chat_id, description=description
+        )
 
-    async def set_chat_photo(self, **params: Any) -> dict[str, Any]:
-        return await self.api.set_chat_photo(**params)
+    async def set_chat_photo(
+        self, chat_id: str, file_id: str
+    ) -> dict[str, Any]:
+        return await self.api_call(
+            "editChatPhoto", chat_id=chat_id, file_id=file_id
+        )
 
-    async def remove_chat_photo(self, **params: Any) -> dict[str, Any]:
-        return await self.api.remove_chat_photo(**params)
+    async def remove_chat_photo(self, chat_id: str) -> dict[str, Any]:
+        return await self.api_call(
+            "editChatPhoto", chat_id=chat_id, file_id="Remove"
+        )
 
-    async def add_member_chat(self, **params: Any) -> dict[str, Any]:
-        return await self.api.add_member_chat(**params)
+    async def add_member_chat(
+        self, chat_id: str, user_ids: list[str]
+    ) -> dict[str, Any]:
+        """Add one or more members using Rubka's positional argument order."""
+        return await self.api_call(
+            "addChatMembers", chat_id=chat_id, user_id=user_ids
+        )
 
     async def _run_bounded_member_actions(
         self,
@@ -648,50 +786,97 @@ class Webot:
             self.unban_chat_member, chat_id, user_ids
         )
 
-    async def restrict_chat_member(self, **params: Any) -> dict[str, Any]:
-        return await self.api.restrict_chat_member(**params)
+    async def restrict_chat_member(
+        self, chat_id: str, user_id: str, until: int = 0
+    ) -> dict[str, Any]:
+        return await self.api_call(
+            "restrictChatMember",
+            chat_id=chat_id,
+            user_id=user_id,
+            until_date=until,
+        )
 
-    async def promote_chat_member(self, **params: Any) -> dict[str, Any]:
-        return await self.api.promote_chat_member(**params)
+    async def promote_chat_member(
+        self, chat_id: str, user_id: str, rights: dict[str, Any]
+    ) -> dict[str, Any]:
+        return await self.api_call(
+            "promoteChatMember",
+            chat_id=chat_id,
+            user_id=user_id,
+            rights=rights,
+        )
 
-    async def demote_chat_member(self, **params: Any) -> dict[str, Any]:
-        return await self.api.demote_chat_member(**params)
+    async def demote_chat_member(
+        self, chat_id: str, user_id: str
+    ) -> dict[str, Any]:
+        return await self.api_call(
+            "promoteChatMember", chat_id=chat_id, user_id=user_id, rights={}
+        )
 
-    async def pin_chat_message(self, **params: Any) -> dict[str, Any]:
-        return await self.api.pin_chat_message(**params)
+    async def pin_chat_message(
+        self, chat_id: str, message_id: str
+    ) -> dict[str, Any]:
+        return await self.api_call(
+            "pinChatMessage", chat_id=chat_id, message_id=message_id
+        )
 
-    async def unpin_chat_message(self, **params: Any) -> dict[str, Any]:
-        return await self.api.unpin_chat_message(**params)
+    async def unpin_chat_message(
+        self, chat_id: str, message_id: str = ""
+    ) -> dict[str, Any]:
+        return await self.api_call(
+            "unpinChatMessage", chat_id=chat_id, message_id=message_id
+        )
 
-    async def export_chat_invite_link(self, **params: Any) -> dict[str, Any]:
-        return await self.api.export_chat_invite_link(**params)
+    async def export_chat_invite_link(self, chat_id: str) -> dict[str, Any]:
+        return await self.api_call("exportChatInviteLink", chat_id=chat_id)
 
-    async def revoke_chat_invite_link(self, **params: Any) -> dict[str, Any]:
-        return await self.api.revoke_chat_invite_link(**params)
+    async def revoke_chat_invite_link(
+        self, chat_id: str, link: str
+    ) -> dict[str, Any]:
+        return await self.api_call(
+            "revokeChatInviteLink", chat_id=chat_id, invite_link=link
+        )
 
-    async def create_group(self, **params: Any) -> dict[str, Any]:
-        return await self.api.create_group(**params)
+    async def create_group(
+        self, title: str, user_ids: list[str]
+    ) -> dict[str, Any]:
+        return await self.api_call(
+            "createGroup", title=title, user_ids=user_ids
+        )
 
-    async def create_channel(self, **params: Any) -> dict[str, Any]:
-        return await self.api.create_channel(**params)
+    async def create_channel(
+        self, title: str, description: str = ""
+    ) -> dict[str, Any]:
+        return await self.api_call(
+            "createChannel", title=title, description=description
+        )
 
-    async def leave_chat(self, **params: Any) -> dict[str, Any]:
-        return await self.api.leave_chat(**params)
+    async def leave_chat(self, chat_id: str) -> dict[str, Any]:
+        return await self.api_call("leaveChat", chat_id=chat_id)
 
     async def forward_message(
-        self, from_chat_id: str, message_id: str, to_chat_id: str, **params: Any
+        self, from_chat_id: str, message_id: str, to_chat_id: str,
+        disable_notification: bool = False, **params: Any,
     ) -> dict[str, Any]:
         return await self.api_call(
             "forwardMessage",
             from_chat_id=from_chat_id,
             message_id=message_id,
             to_chat_id=to_chat_id,
+            disable_notification=disable_notification,
             **params,
         )
 
     async def edit_message_text(
         self, chat_id: str, message_id: str, text: str, **params: Any
     ) -> dict[str, Any]:
+        parse_mode = params.pop("parse_mode", self.parse_mode)
+        meta_data = params.pop("meta_data", None)
+        text, metadata = await self._format_message_text(
+            text, parse_mode=parse_mode, meta_data=meta_data
+        )
+        if metadata:
+            params["metadata"] = metadata
         return await self.api_call(
             "editMessageText",
             chat_id=chat_id,
@@ -799,9 +984,15 @@ class Webot:
         return await self.api_call("editChatKeypad", **params)
 
     async def edit_inline_keypad(
-        self, chat_id: str, message_id: str, inline_keypad: dict[str, Any]
+        self,
+        chat_id: str,
+        message_id: str,
+        inline_keypad: dict[str, Any],
+        text: str | None = None,
     ) -> dict[str, Any]:
-        """Rubka-compatible alias for editing a message's inline keypad."""
+        """Edit an inline keypad and optionally update its message text first."""
+        if text is not None:
+            await self.edit_message_text(chat_id, message_id, text)
         return await self.edit_message_keypad(chat_id, message_id, inline_keypad)
 
     async def disable_inline_keyboard(
@@ -821,8 +1012,12 @@ class Webot:
         delay = _finite_number(delay, "delay")
         if delay < 0:
             raise ValueError("delay must be non-negative")
+        if delay > 0 and text is not None:
+            await self.edit_inline_keypad(chat_id, message_id, {}, text=text)
+            await asyncio.sleep(delay)
+            return await self.edit_inline_keypad(chat_id, message_id, {})
         if text is not None:
-            await self.edit_message_text(chat_id, message_id, text)
+            return await self.edit_inline_keypad(chat_id, message_id, {}, text=text)
         if delay > 0:
             await asyncio.sleep(delay)
         return await self.edit_inline_keypad(chat_id, message_id, {})
@@ -900,19 +1095,46 @@ class Webot:
             if not isinstance(resolved_file_id, str) or not resolved_file_id:
                 raise ProtocolError("Upload response did not contain file_id")
         if text is not None:
-            options["text"] = text
-        return await self.send_file(chat_id, resolved_file_id, **options)
+            parse_mode = options.pop("parse_mode", None) or self.parse_mode
+            meta_data = options.pop("meta_data", None)
+            formatted_text, metadata = await self._format_message_text(
+                text, parse_mode=parse_mode, meta_data=meta_data
+            )
+            options["text"] = formatted_text
+            if metadata is not None:
+                options["metadata"] = metadata
+        else:
+            options.pop("parse_mode", None)
+            options.pop("meta_data", None)
+        return await self._send_uploaded_file(chat_id, resolved_file_id, **options)
 
     async def re_send(
-        self, chat_id: str, path: str | None = None, *,
-        file_id: str | None = None, caption: str | None = None,
-        media_type: str = "File", **options: Any,
+        self, chat_id: str, path: str | None = None, file_id: str | None = None,
+        caption: str | None = None, file_name: str | None = None,
+        inline_keypad: dict[str, Any] | None = None,
+        chat_keypad: dict[str, Any] | None = None,
+        reply_to_message_id: str | None = None,
+        disable_notification: bool = False,
+        chat_keypad_type: str | None = "None",
+        parse_mode: str | None = None,
+        meta_data: dict[str, Any] | None = None, **options: Any,
     ) -> dict[str, Any]:
-        """Rubka-compatible helper accepting a local path or existing file ID."""
-        if caption is not None:
-            options["text"] = caption
+        """Resend a file with Rubka-compatible positional arguments."""
+        media_options = {
+            "inline_keypad": inline_keypad,
+            "chat_keypad": chat_keypad,
+            "reply_to_message_id": reply_to_message_id,
+            "disable_notification": disable_notification,
+            "chat_keypad_type": chat_keypad_type,
+            "parse_mode": parse_mode,
+            "meta_data": meta_data,
+        }
+        media_options.update(options)
+        if path:
+            file_id = None
         return await self.send_media(
-            chat_id, path, file_id=file_id, media_type=media_type, **options
+            chat_id, path, file_id=file_id, text=caption,
+            file_name=file_name, media_type="File", **media_options
         )
 
     async def resend_media(
@@ -927,32 +1149,209 @@ class Webot:
     async def send_image(self, chat_id: str, path: str | None = None, **options: Any) -> dict[str, Any]:
         return await self.send_media(chat_id, path, media_type="Image", **options)
 
-    async def send_photo(self, chat_id: str, path: str | None = None, **options: Any) -> dict[str, Any]:
-        return await self.send_image(chat_id, path, **options)
+    async def send_photo(
+        self, chat_id: str, photo: str | None = None, file_id: str | None = None,
+        caption: str | None = None, file_name: str | None = None,
+        inline_keypad: dict[str, Any] | None = None,
+        chat_keypad: dict[str, Any] | None = None,
+        reply_to_message_id: str | None = None,
+        disable_notification: bool = False,
+        chat_keypad_type: str | None = "None",
+        parse_mode: str | None = None,
+        meta_data: dict[str, Any] | None = None, **options: Any,
+    ) -> dict[str, Any]:
+        """Send image using Rubka-compatible positional options."""
+        path = options.pop("path", photo)
+        if path:
+            file_id = None
+        media_options = {
+            "inline_keypad": inline_keypad,
+            "chat_keypad": chat_keypad,
+            "reply_to_message_id": reply_to_message_id,
+            "disable_notification": disable_notification,
+            "chat_keypad_type": chat_keypad_type,
+            "parse_mode": parse_mode,
+            "meta_data": meta_data,
+        }
+        media_options.update(options)
+        return await self.send_media(
+            chat_id, path, file_id=file_id,
+            media_type="Image", text=caption, file_name=file_name,
+            **media_options,
+        )
 
-    async def send_video(self, chat_id: str, path: str | None = None, **options: Any) -> dict[str, Any]:
-        return await self.send_media(chat_id, path, media_type="Video", **options)
+    async def send_video(
+        self, chat_id: str, path: str | None = None, file_id: str | None = None,
+        text: str | None = None, file_name: str | None = None,
+        inline_keypad: dict[str, Any] | None = None,
+        chat_keypad: dict[str, Any] | None = None,
+        reply_to_message_id: str | None = None,
+        disable_notification: bool = False,
+        chat_keypad_type: str | None = "None",
+        parse_mode: str | None = None,
+        meta_data: dict[str, Any] | None = None, **options: Any,
+    ) -> dict[str, Any]:
+        """Send video using Rubka-compatible positional options."""
+        if path:
+            file_id = None
+        
+        media_options = {
+            "inline_keypad": inline_keypad,
+            "chat_keypad": chat_keypad,
+            "reply_to_message_id": reply_to_message_id,
+            "disable_notification": disable_notification,
+            "chat_keypad_type": chat_keypad_type,
+            "parse_mode": parse_mode,
+            "meta_data": meta_data,
+        }
+        media_options.update(options)
+        return await self.send_media(
+            chat_id, path, file_id=file_id,
+            media_type="Video", text=text, file_name=file_name,
+            **media_options,
+        )
 
-    async def send_document(self, chat_id: str, path: str | None = None, **options: Any) -> dict[str, Any]:
-        return await self.send_media(chat_id, path, media_type="File", **options)
+    async def send_document(
+        self, chat_id: str, path: str | None = None, file_id: str | None = None,
+        text: str | None = None, file_name: str | None = None,
+        inline_keypad: dict[str, Any] | None = None,
+        chat_keypad: dict[str, Any] | None = None,
+        reply_to_message_id: str | None = None,
+        disable_notification: bool = False,
+        chat_keypad_type: str | None = "None",
+        parse_mode: str | None = None,
+        meta_data: dict[str, Any] | None = None, **options: Any,
+    ) -> dict[str, Any]:
+        """Send file using Rubka-compatible positional options."""
+        if path:
+            file_id = None
+        
+        media_options = {
+            "inline_keypad": inline_keypad,
+            "chat_keypad": chat_keypad,
+            "reply_to_message_id": reply_to_message_id,
+            "disable_notification": disable_notification,
+            "chat_keypad_type": chat_keypad_type,
+            "parse_mode": parse_mode,
+            "meta_data": meta_data,
+        }
+        media_options.update(options)
+        return await self.send_media(
+            chat_id, path, file_id=file_id,
+            media_type="File", text=text, file_name=file_name,
+            **media_options,
+        )
 
-    async def send_music(self, chat_id: str, path: str | None = None, **options: Any) -> dict[str, Any]:
-        return await self.send_media(chat_id, path, media_type="Music", **options)
+    async def send_music(
+        self, chat_id: str, path: str | None = None, file_id: str | None = None,
+        text: str | None = None, file_name: str | None = None,
+        inline_keypad: dict[str, Any] | None = None,
+        chat_keypad: dict[str, Any] | None = None,
+        reply_to_message_id: str | None = None,
+        disable_notification: bool = False,
+        chat_keypad_type: str | None = "None",
+        parse_mode: str | None = None,
+        meta_data: dict[str, Any] | None = None, **options: Any,
+    ) -> dict[str, Any]:
+        """Send music using Rubka-compatible file naming and positional options."""
+        if path:
+            file_id = None
+        valid_extensions = {"ogg", "oga", "opus", "flac"}
+        extension = "flac"
+        if path:
+            source_name = str(path).replace("\\", "/").rsplit("/", 1)[-1]
+            stem, suffix = source_name.rsplit(".", 1) if "." in source_name else (source_name, "")
+            if file_name is None or not file_name.strip():
+                file_name = stem or "music"
+            if suffix.lower() in valid_extensions:
+                extension = suffix.lower()
+            file_id = None
+        elif file_name is None:
+            file_name = "music"
+        file_name = f"{file_name}.{extension}"
+        media_options = {
+            "inline_keypad": inline_keypad,
+            "chat_keypad": chat_keypad,
+            "reply_to_message_id": reply_to_message_id,
+            "disable_notification": disable_notification,
+            "chat_keypad_type": chat_keypad_type,
+            "parse_mode": parse_mode,
+            "meta_data": meta_data,
+        }
+        media_options.update(options)
+        return await self.send_media(
+            chat_id, path, file_id=file_id,
+            media_type="File", text=text, file_name=file_name,
+            **media_options,
+        )
 
-    async def send_voice(self, chat_id: str, path: str | None = None, **options: Any) -> dict[str, Any]:
-        return await self.send_media(chat_id, path, media_type="Voice", **options)
+    async def send_voice(
+        self, chat_id: str, path: str | None = None, file_id: str | None = None,
+        text: str | None = None, file_name: str | None = None,
+        inline_keypad: dict[str, Any] | None = None,
+        chat_keypad: dict[str, Any] | None = None,
+        reply_to_message_id: str | None = None,
+        disable_notification: bool = False,
+        chat_keypad_type: str | None = "None",
+        parse_mode: str | None = None,
+        meta_data: dict[str, Any] | None = None, **options: Any,
+    ) -> dict[str, Any]:
+        """Send voice using Rubka-compatible positional options."""
+        if path:
+            file_id = None
+        
+        media_options = {
+            "inline_keypad": inline_keypad,
+            "chat_keypad": chat_keypad,
+            "reply_to_message_id": reply_to_message_id,
+            "disable_notification": disable_notification,
+            "chat_keypad_type": chat_keypad_type,
+            "parse_mode": parse_mode,
+            "meta_data": meta_data,
+        }
+        media_options.update(options)
+        return await self.send_media(
+            chat_id, path, file_id=file_id,
+            media_type="Voice", text=text, file_name=file_name,
+            **media_options,
+        )
 
-    async def send_gif(self, chat_id: str, path: str | None = None, **options: Any) -> dict[str, Any]:
-        """Send a GIF using Rubika's file media type and a .gif filename."""
-        file_name = options.get("file_name")
-        if file_name is None:
-            source_name = str(path).replace("\\", "/").rsplit("/", 1)[-1] if path is not None else "gif"
-            stem = source_name.rsplit(".", 1)[0] if "." in source_name else source_name
-            file_name = f"{stem or 'gif'}.gif"
-        elif not str(file_name).lower().endswith(".gif"):
+    async def send_gif(
+        self, chat_id: str, path: str | None = None, file_id: str | None = None,
+        text: str | None = None, file_name: str | None = None,
+        inline_keypad: dict[str, Any] | None = None,
+        chat_keypad: dict[str, Any] | None = None,
+        reply_to_message_id: str | None = None,
+        disable_notification: bool = False,
+        chat_keypad_type: str | None = "None",
+        parse_mode: str | None = None,
+        meta_data: dict[str, Any] | None = None, **options: Any,
+    ) -> dict[str, Any]:
+        """Send a GIF with Rubka-compatible positional options."""
+        if path:
+            source_name = str(path).replace("\\", "/").rsplit("/", 1)[-1]
+            stem, suffix = (source_name.rsplit(".", 1) if "." in source_name else (source_name, ""))
+            file_name = file_name or stem or "gif"
+            file_id = None
+            if suffix.lower() != "gif" and not str(file_name).lower().endswith(".gif"):
+                file_name = f"{file_name}.gif"
+            elif not str(file_name).lower().endswith(".gif"):
+                file_name = f"{file_name}.gif"
+        else:
+            file_name = file_name or "gif"
             file_name = f"{file_name}.gif"
-        options["file_name"] = file_name
-        return await self.send_media(chat_id, path, media_type="File", **options)
+        media_options = {
+            "inline_keypad": inline_keypad, "chat_keypad": chat_keypad,
+            "reply_to_message_id": reply_to_message_id,
+            "disable_notification": disable_notification,
+            "chat_keypad_type": chat_keypad_type,
+            "parse_mode": parse_mode, "meta_data": meta_data,
+        }
+        media_options.update(options)
+        return await self.send_media(
+            chat_id, path, file_id=file_id, media_type="File",
+            text=text, file_name=file_name, **media_options
+        )
 
     @staticmethod
     def _extract_download_url(result: Any) -> str:
@@ -1006,14 +1405,71 @@ class Webot:
     async def get_file(self, file_id: str) -> dict[str, Any]:
         return await self.api_call("getFile", file_id=file_id)
 
-    async def send_file(self, chat_id: str, file_id: str, **params: Any) -> dict[str, Any]:
+    async def _send_uploaded_file(
+        self, chat_id: str, file_id: str, **params: Any
+    ) -> dict[str, Any]:
         return await self.api_call(
             "sendFile", chat_id=chat_id, file_id=file_id, **params
         )
 
-    async def send_sticker(self, chat_id: str, sticker_id: str, **params: Any) -> dict[str, Any]:
-        """Send a sticker by its sticker ID using the dedicated API method."""
-        return await self.api_call("sendSticker", chat_id=chat_id, sticker_id=sticker_id, **params)
+    async def send_file(
+        self, chat_id: str, path: str | None = None, file_id: str | None = None,
+        caption: str | None = None, file_name: str | None = None,
+        inline_keypad: dict[str, Any] | None = None,
+        chat_keypad: dict[str, Any] | None = None,
+        reply_to_message_id: str | None = None,
+        disable_notification: bool = False,
+        chat_keypad_type: str | None = "None",
+        parse_mode: str | None = None,
+        meta_data: dict[str, Any] | None = None, **options: Any,
+    ) -> dict[str, Any]:
+        """Upload and send a file using Rubka-compatible arguments."""
+        media_options = {
+            "inline_keypad": inline_keypad,
+            "chat_keypad": chat_keypad,
+            "reply_to_message_id": reply_to_message_id,
+            "disable_notification": disable_notification,
+            "chat_keypad_type": chat_keypad_type,
+            "parse_mode": parse_mode,
+            "meta_data": meta_data,
+        }
+        media_options.update(options)
+        if path:
+            file_id = None
+        return await self.send_media(
+            chat_id, path, file_id=file_id, text=caption,
+            file_name=file_name, media_type="File", **media_options
+        )
+
+    async def send_sticker(
+        self,
+        chat_id: str,
+        sticker_id: str,
+        chat_keypad: dict[str, Any] | None = None,
+        disable_notification: bool = False,
+        inline_keypad: dict[str, Any] | None = None,
+        reply_to_message_id: str | None = None,
+        chat_keypad_type: str | None = None,
+        **params: Any,
+    ) -> dict[str, Any]:
+        """Send a sticker with Rubka-compatible positional options."""
+        if not isinstance(chat_id, str) or not chat_id:
+            raise ValueError("chat_id must be a non-empty string")
+        if not isinstance(sticker_id, str) or not sticker_id:
+            raise ValueError("sticker_id must be a non-empty string")
+        if not isinstance(disable_notification, bool):
+            raise TypeError("disable_notification must be a boolean")
+        payload = {
+            "chat_id": chat_id,
+            "sticker_id": sticker_id,
+            "chat_keypad": chat_keypad,
+            "disable_notification": disable_notification,
+            "inline_keypad": inline_keypad,
+            "reply_to_message_id": reply_to_message_id,
+            "chat_keypad_type": chat_keypad_type,
+        }
+        payload.update(params)
+        return await self.api_call("sendSticker", **payload)
 
     async def ban_chat_member(self, chat_id: str, user_id: str, **params: Any) -> dict[str, Any]:
         return await self.api_call(
@@ -1275,7 +1731,8 @@ class Webot:
         for registry in (
             self._message_handlers, self._edited_message_handlers,
             self._callback_handlers, self._inline_query_handlers,
-            self._event_handlers, self._startup_handlers, self._shutdown_handlers,
+            self._event_handlers, self._update_handlers,
+            self._startup_handlers, self._shutdown_handlers,
             self._error_handlers,
         ):
             old_size = len(registry)
@@ -1448,6 +1905,7 @@ class Webot:
             "edited_message_handlers": len(self._edited_message_handlers),
             "callback_handlers": len(self._callback_handlers),
             "event_handlers": len(self._event_handlers),
+            "update_handlers": len(self._update_handlers),
             "routers": len(self._routers),
         }
 
@@ -1476,11 +1934,23 @@ class Webot:
         return results
 
     async def send_bulk_message(
-        self, chat_ids: Iterable[str], text: str, *,
-        concurrency: int = 5, delay_between: float = 0.0, **options: Any,
-    ) -> list[Any]:
+        self,
+        chat_ids: Iterable[str],
+        text: str,
+        concurrency: int = 5,
+        delay_between: float = 0.0,
+        log_errors: bool = True,
+        **options: Any,
+    ) -> dict[str, Any | None]:
+        """Send to many chats with Rubka-compatible result mapping.
+
+        Requests remain bounded; failed recipients map to None rather than
+        aborting the whole batch. Delay spaces request start times.
+        """
         if isinstance(chat_ids, (str, bytes)):
             raise TypeError("chat_ids must be an iterable of chat ID strings, not a single string")
+        if not isinstance(log_errors, bool):
+            raise TypeError("log_errors must be a boolean")
         delay_between = _finite_number(delay_between, "delay_between")
         if delay_between < 0:
             raise ValueError("delay_between must be a finite non-negative number")
@@ -1491,6 +1961,8 @@ class Webot:
             if len(recipients) >= 1000:
                 raise ValueError("send_bulk_message is limited to 1000 recipients per call")
             recipients.append(chat_id)
+        if not recipients:
+            return {}
         loop = asyncio.get_running_loop()
         next_start = loop.time()
         schedule_lock = asyncio.Lock()
@@ -1498,21 +1970,24 @@ class Webot:
         async def send(chat_id):
             nonlocal next_start
             if delay_between:
-                # Serialize reservation and waiting so timer coalescing on
-                # Windows cannot make multiple sends start in the same tick.
                 async with schedule_lock:
-                    # Some Windows timer configurations can wake an asyncio
-                    # sleep slightly before its requested deadline. Recheck the
-                    # monotonic clock until the reserved start time has arrived.
                     while True:
                         wait = next_start - loop.time()
                         if wait <= 0:
                             break
                         await asyncio.sleep(wait)
                     next_start = loop.time() + delay_between
-            return await self.send_message(chat_id, text, **options)
+            try:
+                return await self.send_message(chat_id, text, **options)
+            except Exception:
+                if log_errors:
+                    logging.getLogger(__name__).exception(
+                        "send_bulk_message failed for chat_id=%s", chat_id
+                    )
+                return None
 
-        return await self._bounded_map(recipients, send, concurrency)
+        values = await self._bounded_map(recipients, send, concurrency)
+        return dict(zip(recipients, values))
 
     async def edit_bulk_message(self, chat_id: str, messages: dict[str, str], *, concurrency: int = 5) -> list[Any]:
         if not isinstance(messages, dict):
@@ -1520,6 +1995,11 @@ class Webot:
         if len(messages) > 1000:
             raise ValueError("edit_bulk_message is limited to 1000 messages per call")
         items = list(messages.items())
+        for message_id, message_text in items:
+            if not isinstance(message_id, str) or not message_id:
+                raise ValueError("every message ID must be a non-empty string")
+            if not isinstance(message_text, str):
+                raise TypeError("every message text must be a string")
         async def edit(item):
             message_id, text = item
             return await self.edit_message_text(chat_id, message_id, text)
@@ -1601,6 +2081,8 @@ class Webot:
         return decorator
 
     on_callback_query = on_callback
+    callback_query_handler = on_callback
+    callback_query = on_callback
 
     def on_inline_query(self, button_id: str | None = None):
         """Register a handler for Rubika inline interaction updates."""
@@ -1646,7 +2128,21 @@ class Webot:
         return decorator
 
     def on_update(self, event_type: Any = None):
+        """Register a legacy raw-dictionary handler for non-message events."""
         return self.on_event(event_type)
+
+    def on_typed_update(self, event_type: Any = None):
+        """Register a handler that receives a typed Update for every update family."""
+        allowed = _normalize_event_types(event_type)
+
+        def decorator(function):
+            self._update_handlers.append({
+                "function": function,
+                "event_types": allowed,
+            })
+            return function
+
+        return decorator
 
     async def load_plugin(self, plugin: Any, *, name: str | None = None) -> str:
         return await self.plugins.load(plugin, name=name)
@@ -1743,17 +2239,45 @@ class Webot:
             return await result
         return result
 
+    async def _dispatch_typed_update_handlers(
+        self, update: dict[str, Any]
+    ) -> None:
+        handlers = tuple(self._update_handlers)
+        if not handlers:
+            return
+        typed_update = Update.from_payload(self, update)
+        registrations = [
+            {
+                "kind": "event",
+                "event_types": (
+                    sorted(entry["event_types"], key=str)
+                    if entry["event_types"] is not None else None
+                ),
+            }
+            for entry in handlers
+        ]
+        for index in match_handler_indices(update, registrations):
+            entry = handlers[index]
+            try:
+                await self._run_registered_handler(
+                    entry["function"], typed_update, self, typed_update
+                )
+            except Exception as exc:
+                await self._report_handler_error(exc)
+
     async def _dispatch_update(self, update: dict[str, Any]) -> None:
         if not isinstance(update, dict):
             raise ProtocolError("getUpdates returned an update that is not an object")
         update_type = update.get("type")
         if not isinstance(update_type, str) or not update_type.strip():
             raise ProtocolError("update is missing a non-empty type field")
+
         if update_type == "ReceiveQuery":
             if "inline_message" not in update or not isinstance(update["inline_message"], dict):
                 raise ProtocolError("ReceiveQuery update must contain an inline_message object")
             inline_message = InlineMessage(self, update["inline_message"], update)
             self.conversations.resolve_callback(inline_message)
+            await self._dispatch_typed_update_handlers(update)
             registrations = [
                 {"kind": "callback", "button_id": entry["button_id"]}
                 for entry in self._callback_handlers
@@ -1780,6 +2304,7 @@ class Webot:
             await self._dispatch_routers(update)
             return
         if update_type not in {"NewMessage", "UpdatedMessage"}:
+            await self._dispatch_typed_update_handlers(update)
             handlers = tuple(self._event_handlers)
             registrations = [
                 {
@@ -1813,6 +2338,7 @@ class Webot:
 
         if update_type == "NewMessage":
             self.conversations.resolve_message(message)
+        await self._dispatch_typed_update_handlers(update)
 
         message_key = "new_message" if update_type == "NewMessage" else "updated_message"
         routing_update = dict(update)
@@ -2113,6 +2639,14 @@ class Webot:
         """Request a graceful stop and interrupt an idle/in-flight poll."""
         self._request_stop()
 
+    async def close(self) -> None:
+        """Rubka-compatible graceful close for the Rust-backed client."""
+        await self.stop()
+
+    async def geteToken(self) -> dict[str, Any]:
+        """Compatibility spelling for checking the configured bot token."""
+        return await self.get_me()
+
     def run(
         self, *, poll_interval: float = 1.0, update_limit: int = 100,
         retry_initial_delay: float = 0.5, retry_max_delay: float = 30.0,
@@ -2157,5 +2691,5 @@ Robot = Webot
 __all__ = [
     "APIError", "Bot", "Robot", "SyncInlineMessage", "SyncScheduledTask", "ChatKeypadBuilder", "create_simple_keyboard", "CapacityError", "HTTPError", "NativeClient",
     "ProtocolError", "ResponseLimitError", "TransportError", "TransferError", "TransferLimitError",
-    "HTML", "Markdown", "InlineBuilder", "InlineMessage", "JoinResult", "Message", "AuxDataInfo", "ContactInfo", "FileInfo", "ForwardedFromInfo", "LiveLocationInfo", "LocationInfo", "PollInfo", "PollStatusInfo", "StickerInfo", "Update", "Webot", "WebukaError", "Router", "MiddlewareManager", "MiddlewarePriority", "MiddlewareExecutionError", "Conversation", "ConversationManager", "WebhookApp", "PluginManager", "MemoryStateStore", "SQLiteStateStore", "StateCapacityError", "__version__", "filters", "version",
+    "HTML", "Markdown", "GlyphWeaver", "parse_text_metadata", "InlineBuilder", "InlineMessage", "JoinResult", "Message", "AuxDataInfo", "ContactInfo", "FileInfo", "ForwardedFromInfo", "LiveLocationInfo", "LocationInfo", "PollInfo", "PollStatusInfo", "StickerInfo", "Update", "Webot", "WebukaError", "Router", "MiddlewareManager", "MiddlewarePriority", "MiddlewareExecutionError", "Conversation", "ConversationManager", "WebhookApp", "PluginManager", "MemoryStateStore", "SQLiteStateStore", "StateCapacityError", "__version__", "filters", "version",
 ]

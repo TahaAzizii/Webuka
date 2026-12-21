@@ -182,3 +182,81 @@ def test_priority_accepts_integer_and_enum_values():
 
     assert manager.add_before_middleware(callback, 0) is callback
     assert manager.add_after_middleware(callback, MiddlewarePriority.LOW) is callback
+
+
+
+def test_middleware_manager_is_callable_with_rubka_decorator_syntax():
+    manager = MiddlewareManager()
+    seen = []
+
+    @manager()
+    async def middleware(bot, message):
+        seen.append((bot, message))
+
+    async def handler():
+        assert seen[0] == ("bot", "message")
+        return "handled"
+
+    result = asyncio.run(manager.run("bot", "message", handler))
+
+    assert result == "handled"
+    assert seen == [("bot", "message")]
+    assert manager.remove(middleware) is True
+    assert manager.remove(middleware) is False
+
+
+def test_callable_middleware_also_supports_webuka_context_argument():
+    manager = MiddlewareManager()
+    seen = []
+
+    @manager()
+    async def middleware(bot, message, context):
+        context["entered"] = True
+        seen.append((bot, message, context["entered"]))
+
+    async def handler():
+        return "handled"
+
+    result = asyncio.run(manager.run("bot", "message", handler))
+
+    assert result == "handled"
+    assert seen == [("bot", "message", True)]
+
+
+
+def test_callable_middleware_supports_sync_rubka_callback():
+    manager = MiddlewareManager()
+    seen = []
+
+    @manager()
+    def middleware(bot, message):
+        seen.append((bot, message))
+
+    async def handler():
+        return "handled"
+
+    assert asyncio.run(manager.run("bot", "message", handler)) == "handled"
+    assert seen == [("bot", "message")]
+
+
+def test_callable_middleware_rejects_unsupported_signature_at_registration():
+    manager = MiddlewareManager()
+
+    with pytest.raises(TypeError, match="middleware must accept"):
+        @manager()
+        async def middleware(bot):
+            return None
+
+
+def test_callable_middleware_does_not_swallow_callback_type_error():
+    manager = MiddlewareManager()
+
+    @manager()
+    async def middleware(bot, message):
+        raise TypeError("raised inside middleware")
+
+    async def handler():
+        return "unreachable"
+
+    with pytest.raises(TypeError, match="raised inside middleware"):
+        asyncio.run(manager.run("bot", "message", handler))

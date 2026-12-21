@@ -11,7 +11,7 @@ A method name alone is not proof of compatibility. Before marking a feature comp
 
 - [x] `Webot` Async client and `Bot` Sync facade
 - [x] Familiar `@bot.on_message(...)` and message-type decorators
-- [x] Callback and inline-interaction handler registration, including Rubka-compatible inline-query prefix filters
+- [x] Callback decorators: `on_callback`, `on_callback_query`, `callback_query_handler`, and `callback_query` share one filtered dispatch path; inline-query prefix filters are also supported
 - [~] InlineMessage reply API and context metadata now cover reply/forward/command/chat type, edit/time, contact/sticker/media classification, sender-profile and async author lookups; full ReceiveQuery schema and callback variants still need contract verification
 - [x] Startup, shutdown, stop, readiness and runtime statistics
 - [x] Sync scheduled-task handle with cancel/result/exception and one reusable background event loop
@@ -19,6 +19,7 @@ A method name alone is not proof of compatibility. Before marking a feature comp
 - [x] Nested Router inclusion, cycle rejection and error isolation
 - [~] Router stop/propagation controls
 - [x] Before/after/error middleware manager
+- [x] Rubka-compatible `@bot.middleware()` decorator syntax, backed by Webuka's ordered before-middleware manager
 - [x] Explicit plugin load/unload lifecycle
 - [ ] Context/dependency injection and automatic trusted plugin discovery
 
@@ -35,7 +36,7 @@ A method name alone is not proof of compatibility. Before marking a feature comp
 - [~] Reconnect policy is polling-only; webhook delivery retry remains the ASGI server/platform responsibility
 - [ ] Persistent delivery checkpoints with crash/replay guarantees
 - [~] Typed immutable message payload models and Update envelope added for messages, inline queries and pass-through unknown events; event-specific schemas remain
-- [x] Automatic context extraction for `NewMessage`, `UpdatedMessage` and `ReceiveQuery`: nested payload fields take precedence, missing values fall back to the outer Update; all other event handlers receive the complete original Update without manual field extraction
+- [x] `on_typed_update` delivers a typed `Update` for every update family, including generic events, messages and inline queries; common fields and event-specific `event_data` keys are available as attributes. `on_update` and `on_event` retain their legacy raw-dictionary behavior
 
 ## Messages and interactions
 
@@ -45,6 +46,7 @@ A method name alone is not proof of compatibility. Before marking a feature comp
 - [~] Message author, membership/admin/creator checks, copy and forward helpers; response schema tests remain
 - [~] `sendSticker`, `send_button_join`, `send_button_link`, `closePoll` and translation wrappers; external API contract still needs live verification
 - [x] Basic Message/InlineMessage context and raw payload access
+- [x] `Message.session` and `InlineMessage.session` share bounded per-chat state with configurable LRU capacity and inactivity TTL
 - [x] Public `SyncInlineMessage` wrapper export with blocking `reply()` / `answer()` methods
 - [~] Message file metadata, MIME/type-based media categories, formatting metadata, text/link/update predicates and local sender profile fields added; full author schema and remaining protocol variants still need verification
 - [x] Handler removal, event registration/removal and event dispatch
@@ -83,9 +85,11 @@ Webuka exposes additional group/member helpers (for example member/admin listing
 
 - [~] Generic dynamic API proxy can call future chat/member/admin methods without editing Webuka
 - [x] Ban/unban member convenience methods
-- [~] Typed convenience wrappers for chat info/type, names/usernames, member/admin lists and counts; API schema integration tests remain
+- [x] `get_name` and `get_username` derive values from `getChat`; `get_name` preserves Rubka's `null` fallback even on lookup errors, while `get_username` preserves the missing-key `None` fallback and propagates lookup errors
+- [~] Typed convenience wrappers for chat info/type, member/admin lists and counts; API schema integration tests remain
 - [~] Membership, admin and owner checks at bot and message-context level; permission response variations remain
 - [x] Membership/admin/creator checks and multi-chat JoinResult
+- [x] send_bulk_message preserves Rubka's {chat_id: result_or_None} result shape and per-recipient error isolation, while retaining bounded concurrency and recipient limits
 - [~] Add/restrict/promote/demote and bulk ban/unban wrappers; permissions and response schemas need integration tests
 - [~] Chat title/description/photo management wrappers; photo upload contract remains
 - [~] Pin/unpin messages and invite-link export/revoke wrappers; server API behavior remains to verify
@@ -126,3 +130,25 @@ Webuka exposes additional group/member helpers (for example member/admin listing
 - Do not retry non-idempotent sends blindly.
 - Do not claim a speed advantage without reproducible benchmarks on identical workloads.
 - Do not claim full Rubka parity until protocol tests, failure-path tests, docs and examples exist.
+
+
+- Bulk edit/delete preserve Rubka's gather-style ordered result list and per-item exception values; Webuka adds bounded concurrency and validates batch inputs.
+
+
+- Added `close()` as an async graceful-stop alias for Rubka compatibility. Webuka uses a Rust-owned transport whose resources follow native-client lifetime rather than an aiohttp session.
+- Added the legacy `geteToken()` spelling as a direct `get_me()` compatibility method; unlike Rubka's print-and-swallow behavior, Webuka returns the API result and lets errors propagate.
+
+
+### Sticker sending
+- `send_sticker(chat_id, sticker_id, chat_keypad=None, disable_notification=False, inline_keypad=None, reply_to_message_id=None, chat_keypad_type=None)` preserves Rubka positional argument order and forwards the same optional payload fields.
+
+
+### Media shortcut positional compatibility
+- `send_photo`, `send_video`, `send_document`, `send_music`, and `send_voice` accept Rubka's positional keypad, reply, notification, parse-mode, and metadata options. Formatting is converted to API metadata before the file-send request.
+
+
+### File, GIF, music and resend compatibility
+- `send_file` and `re_send` match Rubka's positional file-upload contract; when both a path and file ID are supplied, the local path takes precedence.
+- `send_gif` accepts all Rubka positional options and applies GIF filename rules.
+- `send_music` preserves supported audio extensions and defaults to FLAC naming when no extension is available.
+- `send_media` remains the lower-level explicit-source API and requires exactly one of `path` or `file_id`.

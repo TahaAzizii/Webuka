@@ -33,3 +33,36 @@ def test_formatters_reject_non_string_inputs_and_invalid_language():
         Markdown.bold(1)
     with pytest.raises(ValueError):
         Markdown.pre("code", "python\n<bad>")
+
+
+def test_parse_markdown_metadata_matches_rubika_wire_shape_and_utf16_offsets():
+    from webuka.formatting import GlyphWeaver
+
+    parsed = GlyphWeaver.parse("سلام **A😀** و __B__")
+    assert parsed == {
+        "text": "سلام A😀 و B",
+        "metadata": {"meta_data_parts": [
+            {"type": "Bold", "from_index": 5, "length": 3},
+            {"type": "Italic", "from_index": 11, "length": 1},
+        ]},
+    }
+
+
+def test_parse_html_to_rubika_metadata():
+    from webuka.formatting import parse_text_metadata
+
+    parsed = parse_text_metadata('<b>Hello</b> <a href="https://example.com">site</a>', "HTML")
+    assert parsed["text"] == "Hello site"
+    parts = parsed["metadata"]["meta_data_parts"]
+    assert parts[0] == {"type": "Bold", "from_index": 0, "length": 5}
+    assert parts[1] == {
+        "type": "Link", "from_index": 6, "length": 4,
+        "link_url": "https://example.com",
+    }
+
+
+def test_parse_metadata_rejects_unknown_mode():
+    from webuka.formatting import parse_text_metadata
+
+    with pytest.raises(ValueError):
+        parse_text_metadata("hello", "XML")

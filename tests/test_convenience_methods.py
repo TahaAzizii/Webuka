@@ -1,5 +1,7 @@
 import asyncio
 
+import pytest
+
 from webuka import Webot
 
 
@@ -73,6 +75,49 @@ def test_keypad_helpers_delegate_to_existing_api_methods():
     ]
 
 
+def test_edit_inline_keypad_accepts_rubka_optional_text_argument():
+    bot = Webot("test-token")
+    calls = []
+
+    async def edit_message_text(chat_id, message_id, text):
+        calls.append(("text", chat_id, message_id, text))
+        return {"text": True}
+
+    async def edit_message_keypad(chat_id, message_id, keypad):
+        calls.append(("keypad", chat_id, message_id, keypad))
+        return {"keypad": True}
+
+    bot.edit_message_text = edit_message_text
+    bot.edit_message_keypad = edit_message_keypad
+    result = asyncio.run(
+        bot.edit_inline_keypad("chat-1", "message-1", {}, text="Updated")
+    )
+    assert result == {"keypad": True}
+    assert calls == [
+        ("text", "chat-1", "message-1", "Updated"),
+        ("keypad", "chat-1", "message-1", {}),
+    ]
+
+
+def test_disable_inline_keyboard_uses_rubka_text_then_keypad_sequence():
+    bot = Webot("test-token")
+    calls = []
+
+    async def edit_inline_keypad(chat_id, message_id, keypad, text=None):
+        calls.append((chat_id, message_id, keypad, text))
+        return {"step": len(calls)}
+
+    bot.edit_inline_keypad = edit_inline_keypad
+    result = asyncio.run(
+        bot.disable_inline_keyboard("chat-1", "message-1", text="Done", delay=0)
+    )
+    assert result == {"step": 2}
+    assert calls == [
+        ("chat-1", "message-1", {}, "Done"),
+        ("chat-1", "message-1", {}, None),
+    ]
+
+
 def test_chat_management_methods_delegate_to_dynamic_api_proxy():
     bot = Webot("test-token")
     calls = []
@@ -136,6 +181,138 @@ def test_bot_identity_and_webhook_helpers_use_api_proxy():
         ("updateBotEndpoints", {"url": "https://example.test/hook", "type": "ReceiveUpdate"}),
         ("updateBotEndpoints", {"url": "https://example.test/hook", "type": "ReceiveInlineMessage"}),
         ("updateBotEndpoints", {"url": "https://example.test/hook", "type": "GetSelectionItem"}),
+    ]
+
+
+def test_chat_member_helpers_match_rubka_positional_signatures_and_endpoints():
+    bot = Webot("test-token")
+    calls = []
+
+    async def api_call(method, **params):
+        calls.append((method, params))
+        return {"method": method, "params": params}
+
+    bot.api_call = api_call
+
+    async def run():
+        await bot.get_chat_members("chat-1", "member-2")
+        await bot.get_chat_members("chat-1")
+        await bot.get_chat_member_count("chat-1")
+        await bot.get_chat_admins("chat-1")
+        await bot.get_admin_chat("chat-1")
+        await bot.get_chat_member("chat-1", "user-1")
+
+    asyncio.run(run())
+    assert calls == [
+        ("getChatMembers", {"chat_id": "chat-1", "start_id": "member-2"}),
+        ("getChatMembers", {"chat_id": "chat-1", "start_id": ""}),
+        ("getChatMemberCount", {"chat_id": "chat-1"}),
+        ("getChatAdmins", {"chat_id": "chat-1"}),
+        ("getChatAdministrators", {"chat_id": "chat-1"}),
+        ("getChatMember", {"chat_id": "chat-1", "user_id": "user-1"}),
+    ]
+
+
+def test_chat_member_mutation_helpers_match_rubka_positional_signatures():
+    bot = Webot("test-token")
+    calls = []
+
+    async def api_call(method, **params):
+        calls.append((method, params))
+        return {"method": method, "params": params}
+
+    bot.api_call = api_call
+
+    async def run():
+        await bot.add_member_chat("chat-1", ["user-1", "user-2"])
+        await bot.restrict_chat_member("chat-1", "user-1", 123456)
+        await bot.restrict_chat_member("chat-1", "user-2")
+        await bot.promote_chat_member("chat-1", "user-1", {"change_info": True})
+        await bot.demote_chat_member("chat-1", "user-1")
+
+    asyncio.run(run())
+    assert calls == [
+        ("addChatMembers", {"chat_id": "chat-1", "user_id": ["user-1", "user-2"]}),
+        ("restrictChatMember", {"chat_id": "chat-1", "user_id": "user-1", "until_date": 123456}),
+        ("restrictChatMember", {"chat_id": "chat-1", "user_id": "user-2", "until_date": 0}),
+        ("promoteChatMember", {"chat_id": "chat-1", "user_id": "user-1", "rights": {"change_info": True}}),
+        ("promoteChatMember", {"chat_id": "chat-1", "user_id": "user-1", "rights": {}}),
+    ]
+
+
+def test_chat_settings_pin_invite_and_creation_methods_match_rubka():
+    bot = Webot("test-token")
+    calls = []
+
+    async def api_call(method, **params):
+        calls.append((method, params))
+        return {"method": method, "params": params}
+
+    bot.api_call = api_call
+
+    async def run():
+        await bot.set_chat_title("c", "Title")
+        await bot.set_chat_description("c", "Description")
+        await bot.set_chat_photo("c", "file-1")
+        await bot.remove_chat_photo("c")
+        await bot.pin_chat_message("c", "m")
+        await bot.unpin_chat_message("c")
+        await bot.unpin_chat_message("c", "m")
+        await bot.export_chat_invite_link("c")
+        await bot.revoke_chat_invite_link("c", "https://invite.test/x")
+        await bot.create_group("Group", ["u1", "u2"])
+        await bot.create_channel("Channel")
+        await bot.create_channel("Channel", "About")
+        await bot.leave_chat("c")
+
+    asyncio.run(run())
+    assert calls == [
+        ("editChatTitle", {"chat_id": "c", "title": "Title"}),
+        ("editChatDescription", {"chat_id": "c", "description": "Description"}),
+        ("editChatPhoto", {"chat_id": "c", "file_id": "file-1"}),
+        ("editChatPhoto", {"chat_id": "c", "file_id": "Remove"}),
+        ("pinChatMessage", {"chat_id": "c", "message_id": "m"}),
+        ("unpinChatMessage", {"chat_id": "c", "message_id": ""}),
+        ("unpinChatMessage", {"chat_id": "c", "message_id": "m"}),
+        ("exportChatInviteLink", {"chat_id": "c"}),
+        ("revokeChatInviteLink", {"chat_id": "c", "invite_link": "https://invite.test/x"}),
+        ("createGroup", {"title": "Group", "user_ids": ["u1", "u2"]}),
+        ("createChannel", {"title": "Channel", "description": ""}),
+        ("createChannel", {"title": "Channel", "description": "About"}),
+        ("leaveChat", {"chat_id": "c"}),
+    ]
+
+
+def test_media_shortcuts_preserve_rubka_file_id_and_caption_arguments():
+    bot = Webot("test-token")
+    calls = []
+
+    async def send_media(chat_id, path=None, **kwargs):
+        calls.append((chat_id, path, kwargs))
+        return {"ok": True}
+
+    bot.send_media = send_media
+
+    async def run():
+        await bot.send_photo("c", photo="photo.jpg", caption="Photo caption", file_name="p.jpg")
+        await bot.send_photo("c", file_id="photo-id", caption="Existing photo")
+        await bot.send_photo("c", path="alias.jpg")
+        await bot.send_video("c", "video.mp4", text="Video caption", file_name="v.mp4")
+        await bot.send_video("c", file_id="video-id", text="Existing video")
+        await bot.send_document("c", file_id="doc-id", text="Document")
+        await bot.send_music("c", file_id="music-id")
+        await bot.send_voice("c", file_id="voice-id")
+
+    asyncio.run(run())
+    assert calls == [
+        ("c", "photo.jpg", {"file_id": None, "media_type": "Image", "file_name": "p.jpg", "text": "Photo caption"}),
+        ("c", None, {"file_id": "photo-id", "media_type": "Image", "file_name": None, "text": "Existing photo"}),
+        ("c", "alias.jpg", {"file_id": None, "media_type": "Image", "file_name": None}),
+        ("c", "video.mp4", {"file_id": None, "media_type": "Video", "text": "Video caption", "file_name": "v.mp4"}),
+        ("c", None, {"file_id": "video-id", "media_type": "Video", "text": "Existing video", "file_name": None}),
+        ("c", None, {"file_id": "doc-id", "media_type": "File", "text": "Document", "file_name": None}),
+        ("c", None, {"file_id": "music-id", "media_type": "Music", "text": None, "file_name": None}),
+        ("c", None, {"file_id": "voice-id", "media_type": "Voice", "text": None, "file_name": None}),
     ]
 
 
@@ -370,6 +547,73 @@ def test_send_location_serializes_coordinates_as_official_strings():
     ]
 
 
+def test_send_location_rubka_positional_options_are_forwarded():
+    bot = Webot("test-token")
+    calls = []
+
+    async def api_call(method, **params):
+        calls.append((method, params))
+        return {"ok": True}
+
+    bot.api_call = api_call
+
+    async def run():
+        await bot.send_location(
+            "chat-1", 35.7, 51.4, True, {"rows": []}, "message-1", "New"
+        )
+
+    asyncio.run(run())
+    assert calls == [("sendLocation", {
+        "chat_id": "chat-1", "latitude": "35.7", "longitude": "51.4",
+        "disable_notification": True, "inline_keypad": {"rows": []},
+        "reply_to_message_id": "message-1", "chat_keypad_type": "New",
+    })]
+
+
+def test_send_contact_rubka_positional_options_are_forwarded():
+    bot = Webot("test-token")
+    calls = []
+
+    async def api_call(method, **params):
+        calls.append((method, params))
+        return {"ok": True}
+
+    bot.api_call = api_call
+
+    async def run():
+        await bot.send_contact(
+            "chat-1", "Ada", "Lovelace", "+10000000000",
+            {"rows": []}, {"buttons": []}, "New",
+        )
+
+    asyncio.run(run())
+    assert calls == [("sendContact", {
+        "chat_id": "chat-1", "first_name": "Ada", "last_name": "Lovelace",
+        "phone_number": "+10000000000", "inline_keypad": {"rows": []},
+        "chat_keypad": {"buttons": []}, "chat_keypad_type": "New",
+    })]
+
+
+def test_forward_message_accepts_rubka_positional_notification_flag():
+    bot = Webot("test-token")
+    calls = []
+
+    async def api_call(method, **params):
+        calls.append((method, params))
+        return {"ok": True}
+
+    bot.api_call = api_call
+
+    async def run():
+        await bot.forward_message("from", "message", "to", True)
+
+    asyncio.run(run())
+    assert calls == [("forwardMessage", {
+        "from_chat_id": "from", "message_id": "message",
+        "to_chat_id": "to", "disable_notification": True,
+    })]
+
+
 def test_send_location_rejects_invalid_coordinates():
     bot = Webot("test-token")
 
@@ -441,8 +685,6 @@ def test_group_channel_and_member_helpers_route_through_native_api_proxy():
         ("get_admin_chat", {"chat_id": "chat-1"}, "getAdminChat"),
         ("get_chat_member", {"chat_id": "chat-1", "user_id": "user-1"}, "getChatMember"),
         ("get_admin_permissions", {"chat_id": "chat-1", "user_id": "user-1"}, "getAdminPermissions"),
-        ("get_name", {"chat_id": "chat-1"}, "getName"),
-        ("get_username", {"chat_id": "chat-1"}, "getUsername"),
         ("set_chat_title", {"chat_id": "chat-1", "title": "New title"}, "setChatTitle"),
         ("set_chat_description", {"chat_id": "chat-1", "description": "About"}, "setChatDescription"),
         ("set_chat_photo", {"chat_id": "chat-1", "file_id": "file-1"}, "setChatPhoto"),
@@ -470,6 +712,107 @@ def test_group_channel_and_member_helpers_route_through_native_api_proxy():
     asyncio.run(run())
     assert calls == [(method, params) for _name, params, method in cases]
 
+
+
+def test_get_name_and_username_match_rubka_chat_response_helpers():
+    bot = Webot("test-token")
+    chats = {
+        "user": {"chat_type": "User", "first_name": "Ada", "last_name": "Lovelace", "username": "ada"},
+        "group": {"chat_type": "Group", "title": "Developers", "username": "devs"},
+        "channel": {"chat_type": "Channel", "title": "News"},
+        "unknown": {"chat_type": "Bot"},
+        "empty": {},
+        "null_username": {"chat_type": "User", "username": None},
+    }
+
+    async def get_chat(chat_id):
+        return {"data": {"chat": chats[chat_id]}}
+
+    bot.get_chat = get_chat
+
+    async def run():
+        assert await bot.get_name("user") == "Ada Lovelace"
+        assert await bot.get_name("group") == "Developers"
+        assert await bot.get_name("channel") == "News"
+        assert await bot.get_name("unknown") == "null"
+        assert await bot.get_name("empty") == "null"
+        assert await bot.get_username("user") == "ada"
+        assert await bot.get_username("group") == "devs"
+        assert await bot.get_username("channel") == "None"
+        assert await bot.get_username("empty") == "None"
+        assert await bot.get_username("null_username") is None
+
+    asyncio.run(run())
+
+
+def test_send_bulk_message_matches_rubka_result_mapping_and_error_isolation():
+    bot = Webot("test-token")
+    calls = []
+
+    async def send_message(chat_id, text, **options):
+        calls.append((chat_id, text, options))
+        if chat_id == "bad":
+            raise RuntimeError("delivery failed")
+        return {"chat_id": chat_id, "text": text}
+
+    bot.send_message = send_message
+
+    async def run():
+        result = await bot.send_bulk_message(
+            ["one", "bad", "two"], "hello", 2, 0, False, disable_notification=True
+        )
+        assert result == {
+            "one": {"chat_id": "one", "text": "hello"},
+            "bad": None,
+            "two": {"chat_id": "two", "text": "hello"},
+        }
+        assert await bot.send_bulk_message([], "hello") == {}
+
+    asyncio.run(run())
+    assert calls == [
+        ("one", "hello", {"disable_notification": True}),
+        ("bad", "hello", {"disable_notification": True}),
+        ("two", "hello", {"disable_notification": True}),
+    ]
+
+
+def test_send_bulk_message_rejects_non_boolean_log_errors():
+    bot = Webot("test-token")
+
+    async def run():
+        try:
+            await bot.send_bulk_message(["chat-1"], "hello", log_errors=1)
+        except TypeError as exc:
+            assert "log_errors" in str(exc)
+        else:
+            raise AssertionError("log_errors must be a boolean")
+
+    asyncio.run(run())
+
+
+def test_get_name_preserves_rubka_fallback_when_get_chat_fails():
+    bot = Webot("test-token")
+
+    async def broken_get_chat(_chat_id):
+        raise RuntimeError("transport failed")
+
+    bot.get_chat = broken_get_chat
+    assert asyncio.run(bot.get_name("chat-1")) == "null"
+
+
+def test_get_name_and_username_validate_chat_id():
+    bot = Webot("test-token")
+
+    async def run():
+        for method in (bot.get_name, bot.get_username):
+            try:
+                await method(" ")
+            except ValueError as exc:
+                assert "chat_id" in str(exc)
+            else:
+                raise AssertionError("blank chat IDs must be rejected")
+
+    asyncio.run(run())
 
 def test_single_and_bulk_ban_member_helpers_use_documented_endpoints():
     bot = Webot("test-token")
@@ -569,3 +912,107 @@ def test_bulk_member_actions_validate_chat_and_user_ids():
                 raise AssertionError("invalid bulk member arguments must fail")
 
     asyncio.run(run())
+
+
+def test_send_message_parses_markdown_by_default_and_sends_metadata():
+    bot = Webot("test-token")
+    calls = []
+
+    async def api_call(method, **params):
+        calls.append((method, params))
+        return {"ok": True}
+
+    bot.api_call = api_call
+    asyncio.run(bot.send_message("chat-1", "**Hello** 😀"))
+    assert calls == [("sendMessage", {
+        "chat_id": "chat-1", "text": "Hello 😀",
+        "metadata": {"meta_data_parts": [
+            {"type": "Bold", "from_index": 0, "length": 5},
+        ]},
+    })]
+
+
+def test_send_message_allows_disabling_parse_mode_and_explicit_metadata():
+    bot = Webot("test-token")
+    calls = []
+
+    async def api_call(method, **params):
+        calls.append((method, params))
+        return {"ok": True}
+
+    bot.api_call = api_call
+    asyncio.run(bot.send_message("chat-1", "**literal**", parse_mode=None))
+    asyncio.run(bot.send_message("chat-1", "plain", meta_data={"meta_data_parts": []}))
+    assert calls == [
+        ("sendMessage", {"chat_id": "chat-1", "text": "**literal**"}),
+        ("sendMessage", {"chat_id": "chat-1", "text": "plain"}),
+    ]
+
+
+def test_edit_message_text_uses_same_markdown_metadata_pipeline():
+    bot = Webot("test-token")
+    calls = []
+
+    async def api_call(method, **params):
+        calls.append((method, params))
+        return {"ok": True}
+
+    bot.api_call = api_call
+    asyncio.run(bot.edit_message_text("chat-1", "msg-1", "__Edited__"))
+    assert calls == [("editMessageText", {
+        "chat_id": "chat-1", "message_id": "msg-1", "text": "Edited",
+        "metadata": {"meta_data_parts": [
+            {"type": "Italic", "from_index": 0, "length": 6},
+        ]},
+    })]
+
+
+def test_delete_bulk_message_is_bounded_and_preserves_input_order_and_errors():
+    bot = Webot("test-token", max_concurrent_requests=2)
+    calls = []
+
+    async def delete_message(chat_id, message_id):
+        calls.append((chat_id, message_id))
+        if message_id == "bad":
+            raise RuntimeError("delete failed")
+        return {"message_id": message_id}
+
+    bot.delete_message = delete_message
+    results = asyncio.run(bot.delete_bulk_message(
+        "chat-1", ["m1", "bad", "m2"], concurrency=2
+    ))
+    assert [r["message_id"] if isinstance(r, dict) else str(r) for r in results] == [
+        "m1", "delete failed", "m2"
+    ]
+    assert calls == [("chat-1", "m1"), ("chat-1", "bad"), ("chat-1", "m2")]
+
+
+def test_edit_bulk_message_returns_gather_style_results_and_formats_text():
+    bot = Webot("test-token", max_concurrent_requests=2)
+    calls = []
+
+    async def edit_message_text(chat_id, message_id, text):
+        calls.append((chat_id, message_id, text))
+        if message_id == "bad":
+            raise RuntimeError("edit failed")
+        return {"message_id": message_id, "text": text}
+
+    bot.edit_message_text = edit_message_text
+    results = asyncio.run(bot.edit_bulk_message(
+        "chat-1", {"m1": "one", "bad": "two", "m2": "three"}, concurrency=2
+    ))
+    assert results[0] == {"message_id": "m1", "text": "one"}
+    assert isinstance(results[1], RuntimeError)
+    assert results[2] == {"message_id": "m2", "text": "three"}
+    assert calls == [
+        ("chat-1", "m1", "one"), ("chat-1", "bad", "two"),
+        ("chat-1", "m2", "three"),
+    ]
+
+
+def test_edit_bulk_message_rejects_invalid_mapping_entries():
+    bot = Webot("test-token")
+    with pytest.raises(ValueError):
+        asyncio.run(bot.edit_bulk_message("chat-1", {"": "text"}))
+    with pytest.raises(TypeError):
+        asyncio.run(bot.edit_bulk_message("chat-1", {"m1": 123}))

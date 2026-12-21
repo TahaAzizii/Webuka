@@ -1,6 +1,6 @@
 import asyncio
 
-from webuka import InlineMessage
+from webuka import InlineMessage, Message, Webot
 
 
 class RecordingBot:
@@ -110,3 +110,56 @@ def test_inline_message_reply_requires_chat_context():
         assert "chat_id" in str(exc)
     else:
         raise AssertionError("reply without chat_id should fail")
+
+
+
+def test_inline_message_session_is_shared_with_message_for_same_chat():
+    bot = Webot("test-token")
+    message = Message(bot, {
+        "type": "NewMessage",
+        "new_message": {
+            "chat_id": "chat-session",
+            "message_id": "message-1",
+            "sender_id": "user-1",
+            "text": "hello",
+        },
+    })
+    inline = InlineMessage(bot, {
+        "chat_id": "chat-session",
+        "message_id": "message-2",
+        "sender_id": "user-2",
+    })
+
+    message.session["step"] = "confirmed"
+
+    assert inline.session is message.session
+    assert inline.session["step"] == "confirmed"
+
+
+def test_inline_message_session_requires_chat_context():
+    inline = InlineMessage(Webot("test-token"), {"message_id": "message-1"})
+
+    try:
+        _ = inline.session
+    except RuntimeError as exc:
+        assert "chat_id" in str(exc)
+    else:
+        raise AssertionError("session without chat_id should fail")
+
+
+
+def test_inline_message_answer_is_reply_alias_and_keeps_reply_context():
+    bot = RecordingBot()
+    message = InlineMessage(bot, {
+        "chat_id": "chat-answer",
+        "message_id": "message-answer",
+    })
+
+    result = asyncio.run(message.answer("Answer through alias"))
+
+    assert result == {"ok": True, "method": "send_message"}
+    assert bot.calls == [(
+        "send_message",
+        ("chat-answer", "Answer through alias"),
+        {"reply_to_message_id": "message-answer"},
+    )]

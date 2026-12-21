@@ -50,6 +50,43 @@ class MiddlewareManager:
         self._sequence = 0
         self._native_tables: dict[str, tuple[tuple[tuple[int, int], ...], NativeMiddlewareTable]] = {}
 
+    def __call__(self, priority=MiddlewarePriority.NORMAL):
+        """Register Rubka-style middleware accepting either (bot, message) or context too."""
+        def decorator(function):
+            try:
+                signature = inspect.signature(function)
+            except (TypeError, ValueError):
+                accepts_three = True
+                accepts_two = False
+            else:
+                marker = object()
+                try:
+                    signature.bind(marker, marker, marker)
+                    accepts_three = True
+                except TypeError:
+                    accepts_three = False
+                try:
+                    signature.bind(marker, marker)
+                    accepts_two = True
+                except TypeError:
+                    accepts_two = False
+                if not accepts_three and not accepts_two:
+                    raise TypeError(
+                        "middleware must accept (bot, message) or "
+                        "(bot, message, context)"
+                    )
+
+
+            async def compatible(bot, message, context):
+                args = (bot, message, context) if accepts_three else (bot, message)
+                return await _call(function, *args)
+
+            compatible.__wrapped__ = function
+            self.add_before_middleware(compatible, priority)
+            return function
+
+        return decorator
+
     def _add(self, phase, bucket, function, priority):
         if not callable(function):
             raise TypeError("middleware must be callable")
@@ -86,7 +123,10 @@ class MiddlewareManager:
         removed = False
         for phase, bucket in (("before", self._before), ("after", self._after), ("error", self._error)):
             old_size = len(bucket)
-            bucket[:] = [item for item in bucket if item[2] != function]
+            bucket[:] = [
+                item for item in bucket
+                if item[2] != function and getattr(item[2], "__wrapped__", None) != function
+            ]
             if len(bucket) != old_size:
                 self._native_tables.pop(phase, None)
                 removed = True

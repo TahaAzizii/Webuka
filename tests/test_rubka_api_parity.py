@@ -209,3 +209,195 @@ def test_update_bot_endpoints_rejects_invalid_or_unsafe_urls(url):
             await bot.update_bot_endpoints(url, "ReceiveUpdate")
 
     asyncio.run(run())
+
+
+def test_close_is_a_graceful_stop_alias():
+    bot = Webot("test-token")
+    calls = []
+
+    async def stop():
+        calls.append("stop")
+
+    bot.stop = stop
+    asyncio.run(bot.close())
+    assert calls == ["stop"]
+
+
+def test_rubka_getetoken_compatibility_method_returns_get_me_response():
+    bot = Webot("test-token")
+    calls = []
+
+    async def get_me():
+        calls.append(True)
+        return {"status": "OK", "data": {"user_id": "bot-1"}}
+
+    bot.get_me = get_me
+    assert asyncio.run(bot.geteToken()) == {
+        "status": "OK", "data": {"user_id": "bot-1"}
+    }
+    assert calls == [True]
+
+
+
+def test_send_message_accepts_rubka_positional_arguments_and_schedules_delete():
+    bot = Webot("test-token")
+    calls = []
+
+    async def api_call(method, **params):
+        calls.append((method, params))
+        return {"data": {"message_id": "sent-1"}}
+
+    async def delete_after(chat_id, message_id, *, delay):
+        calls.append(("delete_after", (chat_id, message_id, delay)))
+        return {"ok": True}
+
+    bot.api_call = api_call
+    bot.delete_after = delete_after
+    bot.add_task = lambda awaitable: asyncio.create_task(awaitable)
+
+    async def run():
+        await bot.send_message(
+            "chat-1", "**hello**", {"rows": []}, {"buttons": []},
+            True, "reply-1", "New", 5, "Markdown", None,
+        )
+        await asyncio.sleep(0)
+
+    asyncio.run(run())
+    assert calls[0] == ("sendMessage", {
+        "chat_id": "chat-1", "text": "hello", "disable_notification": True,
+        "metadata": {"meta_data_parts": [{"type": "Bold", "from_index": 0, "length": 5}]},
+        "chat_keypad": {"rows": []}, "chat_keypad_type": "New",
+        "inline_keypad": {"buttons": []}, "reply_to_message_id": "reply-1",
+    })
+    assert calls[1] == ("delete_after", ("chat-1", "sent-1", 5))
+
+
+def test_send_message_empty_explicit_metadata_uses_default_parser_like_rubka():
+    bot = Webot("test-token")
+    calls = []
+
+    async def api_call(method, **params):
+        calls.append(params)
+        return {"ok": True}
+
+    bot.api_call = api_call
+    asyncio.run(bot.send_message("chat-1", "**hello**", meta_data={}))
+    assert calls[0]["text"] == "hello"
+    assert calls[0]["metadata"]["meta_data_parts"][0]["type"] == "Bold"
+
+
+def test_send_sticker_accepts_rubka_positional_options():
+    bot = Webot("test-token")
+    calls = []
+
+    async def api_call(method, **params):
+        calls.append((method, params))
+        return {"ok": True}
+
+    bot.api_call = api_call
+    asyncio.run(bot.send_sticker(
+        "chat-1", "sticker-1", {"rows": []}, True,
+        {"buttons": []}, "reply-1", "New",
+    ))
+    assert calls == [("sendSticker", {
+        "chat_id": "chat-1",
+        "sticker_id": "sticker-1",
+        "chat_keypad": {"rows": []},
+        "disable_notification": True,
+        "inline_keypad": {"buttons": []},
+        "reply_to_message_id": "reply-1",
+        "chat_keypad_type": "New",
+    })]
+
+
+def test_send_sticker_preserves_rubka_optional_none_fields():
+    bot = Webot("test-token")
+    calls = []
+
+    async def api_call(method, **params):
+        calls.append(params)
+        return {"ok": True}
+
+    bot.api_call = api_call
+    asyncio.run(bot.send_sticker("chat-1", "sticker-1"))
+    assert calls[0] == {
+        "chat_id": "chat-1",
+        "sticker_id": "sticker-1",
+        "chat_keypad": None,
+        "disable_notification": False,
+        "inline_keypad": None,
+        "reply_to_message_id": None,
+        "chat_keypad_type": None,
+    }
+
+
+@pytest.mark.parametrize("method,media_type", [
+    ("send_video", "Video"),
+    ("send_document", "File"),
+    ("send_music", "Music"),
+    ("send_voice", "Voice"),
+])
+def test_media_shortcuts_accept_rubka_positional_options(method, media_type):
+    bot = Webot("test-token")
+    captured = {}
+
+    async def send_media(chat_id, path, **kwargs):
+        captured.update(chat_id=chat_id, path=path, **kwargs)
+        return {"ok": True}
+
+    bot.send_media = send_media
+    asyncio.run(getattr(bot, method)(
+        "chat-1", "media.bin", "file-1", "caption",
+        "upload.bin", {"inline": []}, {"chat": []},
+        "reply-1", True, "New", "Markdown", None,
+    ))
+    assert captured == {
+        "chat_id": "chat-1",
+        "path": "media.bin",
+        "file_id": "file-1",
+        "media_type": media_type,
+        "text": "caption",
+        "file_name": "upload.bin",
+        "inline_keypad": {"inline": []},
+        "chat_keypad": {"chat": []},
+        "reply_to_message_id": "reply-1",
+        "disable_notification": True,
+        "chat_keypad_type": "New",
+        "parse_mode": "Markdown",
+        "meta_data": None,
+    }
+
+
+def test_send_photo_accepts_rubka_positional_options_and_path_alias():
+    bot = Webot("test-token")
+    captured = {}
+
+    async def send_media(chat_id, path, **kwargs):
+        captured.update(chat_id=chat_id, path=path, **kwargs)
+        return {"ok": True}
+
+    bot.send_media = send_media
+    asyncio.run(bot.send_photo(
+        "chat-1", "photo.jpg", "file-1", "caption",
+        "photo.jpg", {"inline": []}, {"chat": []},
+        "reply-1", True, "New", "HTML", None,
+    ))
+    assert captured["path"] == "photo.jpg"
+    assert captured["media_type"] == "Image"
+    assert captured["text"] == "caption"
+    assert captured["parse_mode"] == "HTML"
+
+
+def test_send_file_shortcut_uses_path_before_file_id():
+    bot = Webot("test-token")
+    captured = {}
+
+    async def send_media(chat_id, path, **kwargs):
+        captured.update(chat_id=chat_id, path=path, **kwargs)
+        return {"status": "OK"}
+
+    bot.send_media = send_media
+    asyncio.run(bot.send_file("chat-1", "file.bin", "existing-id", "caption"))
+    assert captured["path"] == "file.bin"
+    assert captured["file_id"] is None
+    assert captured["text"] == "caption"
