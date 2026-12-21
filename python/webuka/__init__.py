@@ -2279,6 +2279,8 @@ class Webot:
                     async with self._polling_dedup_lock:
                         self._polling_seen_updates[state_key] = time.monotonic()
                         self._polling_seen_updates.move_to_end(state_key)
+                        while len(self._polling_seen_updates) > 10_000:
+                            self._polling_seen_updates.popitem(last=False)
                     return
 
             await self._dispatch_update(update)
