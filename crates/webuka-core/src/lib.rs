@@ -3008,6 +3008,53 @@ mod redirect_policy_tests {
     }
 
     #[test]
+    fn publication_permission_error_preserves_kind_and_cleans_temporary_file() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("Tokio test runtime must build");
+        let nonce = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let stem = format!("webuka-publish-permission-{}-{nonce}", std::process::id());
+        let temporary = std::env::temp_dir().join(format!("{stem}.part"));
+        let destination = std::env::temp_dir().join(format!("{stem}.bin"));
+        let mut guard = TemporaryDownloadFile::new(temporary.clone());
+        let mut file = guard.create_new().expect("temporary file must be created");
+        std::io::Write::write_all(&mut file, b"permission-error-payload")
+            .expect("temporary payload must be written");
+        drop(file);
+
+        let result = runtime.block_on(publish_download_file_with(
+            temporary.clone(),
+            destination.clone(),
+            guard,
+            |_, _| {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "injected destination permission failure",
+                ))
+            },
+            None,
+        ));
+
+        let error = result.expect_err("permission failure must be returned");
+        assert_eq!(
+            error.kind(),
+            std::io::ErrorKind::PermissionDenied,
+            "publication must preserve the original filesystem error kind"
+        );
+        assert!(
+            !temporary.exists(),
+            "failed publication must release the worker-owned temporary file"
+        );
+        assert!(
+            !destination.exists(),
+            "permission failure must not leave a destination behind"
+        );
+    }
+
+    #[test]
     fn download_publication_collision_preserves_destination_and_cleans_temp() {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
