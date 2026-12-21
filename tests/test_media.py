@@ -962,7 +962,7 @@ def test_native_download_cleans_partial_file_after_chunked_disconnect(tmp_path):
             self.send_response(200)
             self.send_header("Transfer-Encoding", "chunked")
             self.end_headers()
-            self.wfile.write(b"5\\r\\nshort\\r\\n")
+            self.wfile.write(b"5\r\nshort\r\n")
             self.wfile.flush()
             self.close_connection = True
 
