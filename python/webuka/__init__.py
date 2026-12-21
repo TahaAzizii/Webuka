@@ -535,20 +535,27 @@ class Webot:
             params["startId"] = start_id
         return await self.api_call("getChatAllMembers", **params)
 
-    async def get_chat_members(self, **params: Any) -> dict[str, Any]:
-        return await self.api.get_chat_members(**params)
+    async def get_chat_members(
+        self, chat_id: str, start_id: str = ""
+    ) -> dict[str, Any]:
+        """Get chat members; positional arguments match Rubka."""
+        return await self.api_call(
+            "getChatMembers", chat_id=chat_id, start_id=start_id
+        )
 
-    async def get_chat_member_count(self, **params: Any) -> dict[str, Any]:
-        return await self.api.get_chat_member_count(**params)
+    async def get_chat_member_count(self, chat_id: str) -> dict[str, Any]:
+        return await self.api_call("getChatMemberCount", chat_id=chat_id)
 
-    async def get_chat_admins(self, **params: Any) -> dict[str, Any]:
-        return await self.api.get_chat_admins(**params)
+    async def get_chat_admins(self, chat_id: str) -> dict[str, Any]:
+        return await self.api_call("getChatAdmins", chat_id=chat_id)
 
-    async def get_admin_chat(self, **params: Any) -> dict[str, Any]:
-        return await self.api.get_admin_chat(**params)
+    async def get_admin_chat(self, chat_id: str) -> dict[str, Any]:
+        return await self.api_call("getChatAdministrators", chat_id=chat_id)
 
-    async def get_chat_member(self, **params: Any) -> dict[str, Any]:
-        return await self.api.get_chat_member(**params)
+    async def get_chat_member(self, chat_id: str, user_id: str) -> dict[str, Any]:
+        return await self.api_call(
+            "getChatMember", chat_id=chat_id, user_id=user_id
+        )
 
     async def is_joined(self, chat_id: str, user_id: str) -> bool:
         if not isinstance(chat_id, str) or not chat_id.strip():
