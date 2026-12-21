@@ -209,3 +209,30 @@ def test_update_bot_endpoints_rejects_invalid_or_unsafe_urls(url):
             await bot.update_bot_endpoints(url, "ReceiveUpdate")
 
     asyncio.run(run())
+
+
+def test_close_is_a_graceful_stop_alias():
+    bot = Webot("test-token")
+    calls = []
+
+    async def stop():
+        calls.append("stop")
+
+    bot.stop = stop
+    asyncio.run(bot.close())
+    assert calls == ["stop"]
+
+
+def test_rubka_getetoken_compatibility_method_returns_get_me_response():
+    bot = Webot("test-token")
+    calls = []
+
+    async def get_me():
+        calls.append(True)
+        return {"status": "OK", "data": {"user_id": "bot-1"}}
+
+    bot.get_me = get_me
+    assert asyncio.run(bot.geteToken()) == {
+        "status": "OK", "data": {"user_id": "bot-1"}
+    }
+    assert calls == [True]
