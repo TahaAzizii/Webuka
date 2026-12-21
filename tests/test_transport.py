@@ -2,6 +2,7 @@ import asyncio
 import json
 from email.utils import formatdate
 import threading
+import socket
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -16,6 +17,19 @@ class MockRubikaHandler(BaseHTTPRequestHandler):
         payload = self.rfile.read(length)
         self.server.last_request = (self.path, json.loads(payload or b"{}"))
         self.server.request_counts[self.path] = self.server.request_counts.get(self.path, 0) + 1
+
+        if (
+            self.server.drop_method == self.path.rsplit("/", 1)[-1]
+            and self.server.drop_remaining > 0
+        ):
+            self.server.drop_remaining -= 1
+            self.close_connection = True
+            try:
+                self.connection.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            self.connection.close()
+            return
 
         if (
             self.server.retry_method == self.path.rsplit("/", 1)[-1]
@@ -74,6 +88,8 @@ def mock_api():
     server.retry_status = 503
     server.retry_after = "0"
     server.failures_remaining = 0
+    server.drop_method = None
+    server.drop_remaining = 0
     server.truncate_method = None
     server.truncate_remaining = 0
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -278,6 +294,32 @@ def test_safe_read_method_honors_retry_after_seconds(mock_api):
     assert result["status"] == "OK"
     assert elapsed >= 0.95
     assert server.request_counts["/v3/local-token/getMe"] == 2
+
+
+def test_side_effecting_method_is_not_retried_after_connection_drops(mock_api):
+    base_url, server = mock_api
+    server.drop_method = "sendMessage"
+    server.drop_remaining = 1
+    bot = Webot("local-token", base_url=base_url)
+
+    with pytest.raises(RuntimeError, match="transport error"):
+        asyncio.run(bot.api_call("sendMessage", chat_id="chat-1", text="hello"))
+
+    # The server received the side-effecting request before the connection was
+    # dropped. Replaying it automatically could duplicate the operation.
+    assert server.request_counts["/v3/local-token/sendMessage"] == 1
+
+
+def test_safe_read_method_retries_after_connection_drops(mock_api):
+    base_url, server = mock_api
+    server.drop_method = "getChat"
+    server.drop_remaining = 1
+    bot = Webot("local-token", base_url=base_url)
+
+    result = asyncio.run(bot.api_call("getChat", chat_id="chat-1"))
+
+    assert result == {"status": "OK", "data": {"accepted": True}}
+    assert server.request_counts["/v3/local-token/getChat"] == 2
 
 
 def test_side_effecting_method_is_not_retried_on_server_error(mock_api):
