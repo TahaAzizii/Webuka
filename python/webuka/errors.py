@@ -165,7 +165,7 @@ class TransferError(WebukaError):
     color = "\033[33m"
 
 
-class TransferLimitError(WebukaError):
+class TransferLimitError(TransferError):
     """A file exceeded the configured transfer-size boundary."""
     code = "TRANSFER_TOO_LARGE"
     color = "\033[33m"
@@ -191,6 +191,28 @@ def translate_native_error(exc: RuntimeError) -> WebukaError:
         match = re.search(r"HTTP error:\s*(\d{3})", message)
         status_code = int(match.group(1)) if match else None
         metadata = {"status_code": status_code}
+        is_upload = "upload" in lowered
+        is_download = "download" in lowered
+        if is_upload or is_download:
+            retryable = (
+                is_download and status_code in (408, 425, 429)
+                or is_download and status_code is not None and 500 <= status_code <= 599
+            )
+            if status_code == 401:
+                hint = "Check that the transfer URL or authorization credentials are valid."
+            elif status_code == 403:
+                hint = "Check access permissions for the remote file or endpoint."
+            elif status_code == 404:
+                hint = "Check that the remote file or upload endpoint exists."
+            elif status_code == 413:
+                hint = "The remote service rejected the transfer size; check its upload/download limits."
+            elif retryable:
+                hint = "A download is read-only and may be retried with bounded backoff; uploads are never retried automatically."
+            else:
+                hint = "Check the remote transfer endpoint and its response; Webuka will not automatically repeat an upload."
+            return TransferHTTPError(
+                message, **metadata, retryable=retryable, hint=hint,
+            )
         if status_code in (401,):
             return AuthenticationError(
                 message, **metadata,
