@@ -32,7 +32,7 @@ A method name alone is not proof of compatibility. Before marking a feature comp
 - [~] Offset persistence is durable only when the supplied backend is durable (for example SQLite)
 - [~] Framework-independent ASGI webhook receiver with secret header, body cap, bounded concurrency and duplicate suppression
 - [~] `updateBotEndpoints` wrapper accepts all five Rubika endpoint types (`ReceiveUpdate`, `ReceiveInlineMessage`, `ReceiveQuery`, `GetSelectionItem`, `SearchSelectionItems`) with HTTPS URL validation; selection endpoint request/response processing and full webhook lifecycle remain unverified
-- [x] Polling retry for transport failures and transient HTTP statuses (408, 425, 429, 5xx), with capped exponential backoff
+- [x] Polling retry for transport failures, transient HTTP statuses (408, 425, 429, 5xx), and explicitly retryable API errors, with capped exponential backoff; permanent API errors propagate
 - [~] Reconnect policy is polling-only; webhook delivery retry remains the ASGI server/platform responsibility
 - [ ] Persistent delivery checkpoints with crash/replay guarantees
 - [~] Typed immutable message payload models and Update envelope added for messages, inline queries and pass-through unknown events; event-specific schemas remain
