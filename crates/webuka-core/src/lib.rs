@@ -2431,6 +2431,40 @@ mod redirect_policy_tests {
     }
 
     #[test]
+    fn api_retry_allowlist_is_fail_closed_for_side_effecting_methods() {
+        for method in [
+            "getMe",
+            "getChat",
+            "getChatMember",
+            "getChatMembers",
+            "getChatAdmins",
+            "getChatMemberCount",
+            "getFile",
+        ] {
+            assert!(is_safe_read_method(method), "expected read-only method: {method}");
+        }
+
+        for method in [
+            "sendMessage",
+            "sendFile",
+            "editMessage",
+            "deleteMessage",
+            "banChatMember",
+            "unbanChatMember",
+            "createGroup",
+            "setWebhook",
+            "getUpdates",
+            "",
+            "GETME",
+        ] {
+            assert!(
+                !is_safe_read_method(method),
+                "method must not be retried automatically: {method}"
+            );
+        }
+    }
+
+    #[test]
     fn upload_mime_inference_handles_common_extensions_and_unknown_files() {
         assert_eq!(infer_content_type(Path::new("photo.JPG")), "image/jpeg");
         assert_eq!(infer_content_type(Path::new("archive.tar.gz")), "application/gzip");
