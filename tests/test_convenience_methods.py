@@ -238,6 +238,49 @@ def test_chat_member_mutation_helpers_match_rubka_positional_signatures():
     ]
 
 
+def test_chat_settings_pin_invite_and_creation_methods_match_rubka():
+    bot = Webot("test-token")
+    calls = []
+
+    async def api_call(method, **params):
+        calls.append((method, params))
+        return {"method": method, "params": params}
+
+    bot.api_call = api_call
+
+    async def run():
+        await bot.set_chat_title("c", "Title")
+        await bot.set_chat_description("c", "Description")
+        await bot.set_chat_photo("c", "file-1")
+        await bot.remove_chat_photo("c")
+        await bot.pin_chat_message("c", "m")
+        await bot.unpin_chat_message("c")
+        await bot.unpin_chat_message("c", "m")
+        await bot.export_chat_invite_link("c")
+        await bot.revoke_chat_invite_link("c", "https://invite.test/x")
+        await bot.create_group("Group", ["u1", "u2"])
+        await bot.create_channel("Channel")
+        await bot.create_channel("Channel", "About")
+        await bot.leave_chat("c")
+
+    asyncio.run(run())
+    assert calls == [
+        ("editChatTitle", {"chat_id": "c", "title": "Title"}),
+        ("editChatDescription", {"chat_id": "c", "description": "Description"}),
+        ("editChatPhoto", {"chat_id": "c", "file_id": "file-1"}),
+        ("editChatPhoto", {"chat_id": "c", "file_id": "Remove"}),
+        ("pinChatMessage", {"chat_id": "c", "message_id": "m"}),
+        ("unpinChatMessage", {"chat_id": "c", "message_id": ""}),
+        ("unpinChatMessage", {"chat_id": "c", "message_id": "m"}),
+        ("exportChatInviteLink", {"chat_id": "c"}),
+        ("revokeChatInviteLink", {"chat_id": "c", "invite_link": "https://invite.test/x"}),
+        ("createGroup", {"title": "Group", "user_ids": ["u1", "u2"]}),
+        ("createChannel", {"title": "Channel", "description": ""}),
+        ("createChannel", {"title": "Channel", "description": "About"}),
+        ("leaveChat", {"chat_id": "c"}),
+    ]
+
+
 def test_bot_membership_and_permission_helpers():
     bot = Webot("test-token")
 
