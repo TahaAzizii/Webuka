@@ -18,6 +18,8 @@ import uuid
 from urllib.parse import urlsplit
 from typing import Any, Iterable
 
+_DEFAULT_PARSE_MODE = object()
+
 from ._native import NativeClient, NativePollScheduler, NativePollingOffset, NativeRetryPolicy, NativeUpdateQueue, match_handler_indices, parse_poll_response, version
 from .models import (
     AuxDataInfo, ContactInfo, FileInfo, ForwardedFromInfo, InlineMessage, JoinResult,
@@ -430,15 +432,63 @@ class Webot:
         parsed = parse_text_metadata(text, mode)
         return parsed["text"], parsed.get("metadata")
 
-    async def send_message(self, chat_id: str, text: str, **options: Any) -> dict[str, Any]:
-        parse_mode = options.pop("parse_mode", self.parse_mode)
-        meta_data = options.pop("meta_data", None)
+    async def send_message(
+        self,
+        chat_id: str,
+        text: str,
+        chat_keypad: dict[str, Any] | None = None,
+        inline_keypad: dict[str, Any] | None = None,
+        disable_notification: bool = False,
+        reply_to_message_id: str | None = None,
+        chat_keypad_type: str | None = None,
+        delete_after: int | float | None = None,
+        parse_mode: str | None | object = _DEFAULT_PARSE_MODE,
+        meta_data: dict[str, Any] | None = None,
+        **options: Any,
+    ) -> dict[str, Any]:
+        """Send a message with Rubka-compatible positional options and formatting."""
+        if not isinstance(chat_id, str) or not chat_id:
+            raise ValueError("chat_id must be a non-empty string")
+        if not isinstance(text, str):
+            raise TypeError("text must be a string")
+        if not isinstance(disable_notification, bool):
+            raise TypeError("disable_notification must be a boolean")
+        if delete_after is not None:
+            delete_after = _finite_number(delete_after, "delete_after")
+            if delete_after < 0:
+                raise ValueError("delete_after must be non-negative")
+        selected_parse_mode = self.parse_mode if parse_mode is _DEFAULT_PARSE_MODE else parse_mode
         text, metadata = await self._format_message_text(
-            text, parse_mode=parse_mode, meta_data=meta_data
+            text, parse_mode=selected_parse_mode, meta_data=meta_data
         )
-        if metadata:
-            options["metadata"] = metadata
-        return await self.api_call("sendMessage", chat_id=chat_id, text=text, **options)
+        payload: dict[str, Any] = {
+            "chat_id": chat_id,
+            "text": text,
+            "disable_notification": disable_notification,
+        }
+        if metadata is not None:
+            payload["metadata"] = metadata
+        if chat_keypad:
+            payload["chat_keypad"] = chat_keypad
+            payload["chat_keypad_type"] = chat_keypad_type or "New"
+        if inline_keypad:
+            payload["inline_keypad"] = inline_keypad
+        if reply_to_message_id:
+            payload["reply_to_message_id"] = reply_to_message_id
+        payload.update(options)
+        result = await self.api_call("sendMessage", **payload)
+        if delete_after:
+            data = result.get("data") if isinstance(result, dict) else None
+            message_id = (
+                data.get("message_id") if isinstance(data, dict)
+                else result.get("message_id") if isinstance(result, dict)
+                else None
+            )
+            if message_id:
+                self.add_task(
+                    self.delete_after(chat_id, str(message_id), delay=delete_after)
+                )
+        return result
 
     async def send_button_join(
         self, chat_id: str, text: str, button_text: str, username: str,
