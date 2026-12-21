@@ -706,19 +706,29 @@ def test_native_download_cancellation_removes_temporary_file(tmp_path):
 def test_native_upload_cancellation_preserves_source_file(tmp_path):
     received = threading.Event()
     release = threading.Event()
-    disconnected = threading.Event()
+    upload_incomplete = threading.Event()
+    bytes_received = []
 
     class SlowUploadHandler(BaseHTTPRequestHandler):
         def do_POST(self):
+            expected = int(self.headers.get("Content-Length", "0"))
             received.set()
+            total = 0
             try:
-                self.rfile.read(1)
+                first = self.rfile.read(1)
+                total += len(first)
                 release.wait(timeout=2)
-                while self.rfile.read(64 * 1024):
-                    pass
+                while True:
+                    chunk = self.rfile.read(64 * 1024)
+                    if not chunk:
+                        break
+                    total += len(chunk)
             except (BrokenPipeError, ConnectionResetError, OSError):
-                disconnected.set()
+                pass
             finally:
+                bytes_received.append(total)
+                if expected and total < expected:
+                    upload_incomplete.set()
                 self.close_connection = True
 
         def log_message(self, format, *args):
@@ -759,6 +769,8 @@ def test_native_upload_cancellation_preserves_source_file(tmp_path):
 
     try:
         asyncio.run(run())
+        assert upload_incomplete.wait(2), "server did not observe an interrupted upload"
+        assert bytes_received and bytes_received[0] < len(original) + 1024 * 1024
     finally:
         release.set()
         server.shutdown()
