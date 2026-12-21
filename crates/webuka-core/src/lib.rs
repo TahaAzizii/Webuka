@@ -389,40 +389,11 @@ impl NativeClient {
             let retry_safe = is_safe_read_method(&method);
             let mut attempts = 0_u8;
             let mut backoff = Duration::from_millis(500);
-            let response = loop {
+            let (response_body, status) = loop {
                 wait_for_rate_slot(&rate_gate, rate_limit_interval).await;
 
-                match client.post(url.clone()).json(&body).send().await {
-                    Ok(response) => {
-                        let status = response.status();
-                        if status.is_success() {
-                            break response;
-                        }
-
-                        let retryable_status = matches!(
-                            status.as_u16(),
-                            408 | 425 | 429
-                        ) || status.is_server_error();
-
-                        if retry_safe && retryable_status && attempts < 3 {
-                            let retry_after = response
-                                .headers()
-                                .get(reqwest::header::RETRY_AFTER)
-                                .and_then(|value| value.to_str().ok())
-                                .and_then(|value| value.trim().parse::<u64>().ok())
-                                .filter(|seconds| *seconds <= 30)
-                                .map(Duration::from_secs);
-                            drop(response);
-                            tokio::time::sleep(retry_after.unwrap_or(backoff)).await;
-                            attempts += 1;
-                            backoff = (backoff * 2).min(Duration::from_secs(8));
-                            continue;
-                        }
-
-                        return Err(PyRuntimeError::new_err(format!(
-                            "Rubika API HTTP error: {status}"
-                        )));
-                    }
+                let response = match client.post(url.clone()).json(&body).send().await {
+                    Ok(response) => response,
                     Err(err) => {
                         let transient_transport = err.is_timeout() || err.is_connect();
                         if retry_safe && transient_transport && attempts < 3 {
@@ -436,35 +407,77 @@ impl NativeClient {
                             err.without_url()
                         )));
                     }
+                };
+
+                let status = response.status();
+                if !status.is_success() {
+                    let retryable_status = matches!(status.as_u16(), 408 | 425 | 429)
+                        || status.is_server_error();
+
+                    if retry_safe && retryable_status && attempts < 3 {
+                        let retry_after = response
+                            .headers()
+                            .get(reqwest::header::RETRY_AFTER)
+                            .and_then(|value| value.to_str().ok())
+                            .and_then(|value| value.trim().parse::<u64>().ok())
+                            .filter(|seconds| *seconds <= 30)
+                            .map(Duration::from_secs);
+                        drop(response);
+                        tokio::time::sleep(retry_after.unwrap_or(backoff)).await;
+                        attempts += 1;
+                        backoff = (backoff * 2).min(Duration::from_secs(8));
+                        continue;
+                    }
+
+                    return Err(PyRuntimeError::new_err(format!(
+                        "Rubika API HTTP error: {status}"
+                    )));
                 }
-            };
 
-            let status = response.status();
-            if response
-                .content_length()
-                .is_some_and(|length| length > max_response_bytes as u64)
-            {
-                return Err(PyRuntimeError::new_err(format!(
-                    "Rubika API response exceeded configured limit of {max_response_bytes} bytes"
-                )));
-            }
-
-            let mut stream = response.bytes_stream();
-            let mut response_body = Vec::with_capacity(16 * 1024);
-            while let Some(chunk) = stream.next().await {
-                let chunk = chunk.map_err(|err| {
-                    PyRuntimeError::new_err(format!(
-                        "Rubika API response stream failed: {}",
-                        err.without_url()
-                    ))
-                })?;
-                if response_body.len().saturating_add(chunk.len()) > max_response_bytes {
+                if response
+                    .content_length()
+                    .is_some_and(|length| length > max_response_bytes as u64)
+                {
                     return Err(PyRuntimeError::new_err(format!(
                         "Rubika API response exceeded configured limit of {max_response_bytes} bytes"
                     )));
                 }
-                response_body.extend_from_slice(&chunk);
-            }
+
+                let mut stream = response.bytes_stream();
+                let mut response_body = Vec::with_capacity(16 * 1024);
+                let mut stream_failed = None;
+                while let Some(chunk) = stream.next().await {
+                    match chunk {
+                        Ok(chunk) => {
+                            if response_body.len().saturating_add(chunk.len()) > max_response_bytes {
+                                return Err(PyRuntimeError::new_err(format!(
+                                    "Rubika API response exceeded configured limit of {max_response_bytes} bytes"
+                                )));
+                            }
+                            response_body.extend_from_slice(&chunk);
+                        }
+                        Err(err) => {
+                            stream_failed = Some(err);
+                            break;
+                        }
+                    }
+                }
+
+                if let Some(err) = stream_failed {
+                    if retry_safe && attempts < 3 {
+                        tokio::time::sleep(backoff).await;
+                        attempts += 1;
+                        backoff = (backoff * 2).min(Duration::from_secs(8));
+                        continue;
+                    }
+                    return Err(PyRuntimeError::new_err(format!(
+                        "Rubika API response stream failed: {}",
+                        err.without_url()
+                    )));
+                }
+
+                break (response_body, status);
+            };
 
             let value: Value = serde_json::from_slice(&response_body).map_err(|err| {
                 PyRuntimeError::new_err(format!(
