@@ -227,6 +227,7 @@ class Webot:
             if not callable(getattr(self.state, required_method, None)):
                 raise TypeError(f"state_store must implement {required_method}()")
         self._running = False
+        self._polling_task: asyncio.Task[Any] | None = None
         self._stop_event: asyncio.Event | None = None
         self._created_at = time.monotonic()
         self._started_at: float | None = None
@@ -2533,6 +2534,8 @@ class Webot:
         # Native bounded FIFO ingress buffer. The public handler API remains Python.
         update_queue = NativeUpdateQueue(capacity=max(1024, update_limit))
         self._running = True
+        current_task = asyncio.current_task()
+        self._polling_task = current_task
         self._started_at = time.monotonic()
         poll_scheduler = NativePollScheduler(
             poll_interval, retry_initial_delay, retry_max_delay
@@ -2744,6 +2747,8 @@ class Webot:
                     shutdown_error = exc
             finally:
                 self._stop_event = None
+            if self._polling_task is current_task:
+                self._polling_task = None
             if shutdown_error is not None and not active_exception:
                 raise shutdown_error
 
@@ -2757,8 +2762,15 @@ class Webot:
         self._request_stop()
 
     async def close(self) -> None:
-        """Rubka-compatible graceful close for the Rust-backed client."""
-        await self.stop()
+        """Request shutdown and wait for the active polling lifecycle to finish.
+
+        When called from a handler/startup/shutdown callback running inside the
+        polling task, this behaves as a stop request to avoid self-await deadlock.
+        """
+        self._request_stop()
+        task = self._polling_task
+        if task is not None and task is not asyncio.current_task():
+            await asyncio.shield(task)
 
     async def geteToken(self) -> dict[str, Any]:
         """Compatibility spelling for checking the configured bot token."""
