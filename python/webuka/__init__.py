@@ -1716,6 +1716,11 @@ class Webot:
         if len(messages) > 1000:
             raise ValueError("edit_bulk_message is limited to 1000 messages per call")
         items = list(messages.items())
+        for message_id, message_text in items:
+            if not isinstance(message_id, str) or not message_id:
+                raise ValueError("every message ID must be a non-empty string")
+            if not isinstance(message_text, str):
+                raise TypeError("every message text must be a string")
         async def edit(item):
             message_id, text = item
             return await self.edit_message_text(chat_id, message_id, text)
