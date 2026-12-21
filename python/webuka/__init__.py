@@ -1455,7 +1455,13 @@ class Webot:
         return extension or ""
 
     async def get_file(self, file_id: str) -> dict[str, Any]:
-        return await self.api_call("getFile", file_id=file_id)
+        """Return provider file metadata; use get_url_file() for its download URL."""
+        if not isinstance(file_id, str) or not file_id.strip():
+            raise ValueError("file_id must be a non-empty string")
+        result = await self.api_call("getFile", file_id=file_id)
+        if not isinstance(result, dict):
+            raise ProtocolError("getFile response must be an object")
+        return result
 
     async def _send_uploaded_file(
         self, chat_id: str, file_id: str, **params: Any
