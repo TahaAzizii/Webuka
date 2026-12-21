@@ -194,11 +194,11 @@ def test_resend_aliases_validate_file_id_and_reuse_send_file():
     bot = Webot("test-token")
     calls = []
 
-    async def fake_send_file(chat_id, file_id, **params):
-        calls.append((chat_id, file_id, params))
+    async def fake_send_media(chat_id, path, **params):
+        calls.append((chat_id, params.get("file_id"), params))
         return {"status": "OK"}
 
-    bot.send_file = fake_send_file
+    bot.send_media = fake_send_media
 
     async def run():
         await bot.re_send("chat-2", file_id="file-2", caption="again")
