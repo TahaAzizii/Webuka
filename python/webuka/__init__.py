@@ -627,8 +627,13 @@ class Webot:
     async def remove_chat_photo(self, **params: Any) -> dict[str, Any]:
         return await self.api.remove_chat_photo(**params)
 
-    async def add_member_chat(self, **params: Any) -> dict[str, Any]:
-        return await self.api.add_member_chat(**params)
+    async def add_member_chat(
+        self, chat_id: str, user_ids: list[str]
+    ) -> dict[str, Any]:
+        """Add one or more members using Rubka's positional argument order."""
+        return await self.api_call(
+            "addChatMembers", chat_id=chat_id, user_id=user_ids
+        )
 
     async def _run_bounded_member_actions(
         self,
@@ -674,14 +679,32 @@ class Webot:
             self.unban_chat_member, chat_id, user_ids
         )
 
-    async def restrict_chat_member(self, **params: Any) -> dict[str, Any]:
-        return await self.api.restrict_chat_member(**params)
+    async def restrict_chat_member(
+        self, chat_id: str, user_id: str, until: int = 0
+    ) -> dict[str, Any]:
+        return await self.api_call(
+            "restrictChatMember",
+            chat_id=chat_id,
+            user_id=user_id,
+            until_date=until,
+        )
 
-    async def promote_chat_member(self, **params: Any) -> dict[str, Any]:
-        return await self.api.promote_chat_member(**params)
+    async def promote_chat_member(
+        self, chat_id: str, user_id: str, rights: dict[str, Any]
+    ) -> dict[str, Any]:
+        return await self.api_call(
+            "promoteChatMember",
+            chat_id=chat_id,
+            user_id=user_id,
+            rights=rights,
+        )
 
-    async def demote_chat_member(self, **params: Any) -> dict[str, Any]:
-        return await self.api.demote_chat_member(**params)
+    async def demote_chat_member(
+        self, chat_id: str, user_id: str
+    ) -> dict[str, Any]:
+        return await self.api_call(
+            "promoteChatMember", chat_id=chat_id, user_id=user_id, rights={}
+        )
 
     async def pin_chat_message(self, **params: Any) -> dict[str, Any]:
         return await self.api.pin_chat_message(**params)
