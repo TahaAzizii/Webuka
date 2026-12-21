@@ -484,6 +484,31 @@ def test_safe_read_method_retries_transient_server_error(mock_api):
     assert server.request_counts["/v3/local-token/getChat"] == 2
 
 
+
+def test_rate_limiter_applies_between_429_retry_attempts(mock_api):
+    base_url, server = mock_api
+    server.retry_method = "getMe"
+    server.retry_status = 429
+    server.retry_after = "0"
+    server.failures_remaining = 1
+    bot = Webot(
+        "local-token",
+        base_url=base_url,
+        max_requests_per_second=5,
+        api_max_retries=1,
+    )
+
+    result = asyncio.run(bot.api_call("getMe"))
+
+    assert result == {"status": "OK", "data": {"accepted": True}}
+    timestamps = server.request_times
+    assert len(timestamps) == 2
+    gap = timestamps[1] - timestamps[0]
+    assert gap >= 0.15, (
+        "a 429 retry must pass through the global rate limiter; "
+        f"observed only {gap:.3f}s between attempts"
+    )
+
 def test_safe_read_method_honors_retry_after_seconds(mock_api):
     base_url, server = mock_api
     server.retry_method = "getMe"
