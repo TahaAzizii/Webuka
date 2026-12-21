@@ -2237,7 +2237,7 @@ class Webot:
     async def _dispatch_polling_update(self, update: dict[str, Any]) -> None:
         """Dispatch once per stable provider update_id, with bounded local and optional durable dedup."""
         raw_update_id = update.get("update_id")
-        if raw_update_id is None or isinstance(raw_update_id, (dict, list, bool)):
+        if raw_update_id is None or isinstance(raw_update_id, bool) or not isinstance(raw_update_id, (str, int)):
             await self._dispatch_update(update)
             return
         update_id = str(raw_update_id)
