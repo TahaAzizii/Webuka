@@ -76,6 +76,62 @@ def test_native_download_streams_to_destination(tmp_path):
         server.server_close()
 
 
+def test_file_transfers_use_transfer_timeout_not_api_timeout(tmp_path):
+    class DelayedTransferHandler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            self.rfile.read(length)
+            time.sleep(0.25)
+            body = b'{"status":"OK","data":{"file_id":"delayed-upload"}}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            time.sleep(0.25)
+            body = b"delayed-download-body"
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), DelayedTransferHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address
+    bot = Webot("test-token", base_url=f"http://{host}:{port}/v3", timeout=0.05)
+    source = tmp_path / "small-upload.bin"
+    source.write_bytes(b"small-upload-payload")
+    destination = tmp_path / "delayed-download.bin"
+
+    try:
+        async def run():
+            uploaded = await bot._client.upload_file(
+                f"http://{host}:{port}/upload",
+                str(source),
+                None,
+                "application/octet-stream",
+                None,
+            )
+            assert uploaded["data"]["file_id"] == "delayed-upload"
+            downloaded = await bot._client.download_file(
+                f"http://{host}:{port}/download", str(destination), None
+            )
+            assert downloaded == str(destination)
+
+        asyncio.run(run())
+        assert destination.read_bytes() == b"delayed-download-body"
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+
+
 def test_upload_size_limit_is_validated(tmp_path):
     source = tmp_path / "large.bin"
     source.write_bytes(b"0123456789")
