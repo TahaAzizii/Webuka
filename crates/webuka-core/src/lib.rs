@@ -212,6 +212,19 @@ async fn wait_for_rate_slot(rate_gate: &Arc<Mutex<Instant>>, interval: Option<Du
 }
 
 #[pyclass]
+fn is_safe_read_method(method: &str) -> bool {
+    matches!(
+        method,
+        "getMe"
+            | "getChat"
+            | "getChatMember"
+            | "getChatMembers"
+            | "getChatAdmins"
+            | "getChatMemberCount"
+            | "getFile"
+    )
+}
+
 struct NativeClient {
     base_url: Url,
     token: String,
@@ -373,21 +386,60 @@ impl NativeClient {
         pyo3_async_runtimes::tokio::future_into_py(py, async move {
             let _permit = permit;
 
-            wait_for_rate_slot(&rate_gate, rate_limit_interval).await;
+            let retry_safe = is_safe_read_method(&method);
+            let mut attempts = 0_u8;
+            let mut backoff = Duration::from_millis(500);
+            let response = loop {
+                wait_for_rate_slot(&rate_gate, rate_limit_interval).await;
 
-            let response = client.post(url).json(&body).send().await.map_err(|err| {
-                PyRuntimeError::new_err(format!(
-                    "Rubika API transport error: {}",
-                    err.without_url()
-                ))
-            })?;
+                match client.post(url.clone()).json(&body).send().await {
+                    Ok(response) => {
+                        let status = response.status();
+                        if status.is_success() {
+                            break response;
+                        }
+
+                        let retryable_status = matches!(
+                            status.as_u16(),
+                            408 | 425 | 429
+                        ) || status.is_server_error();
+
+                        if retry_safe && retryable_status && attempts < 3 {
+                            let retry_after = response
+                                .headers()
+                                .get(reqwest::header::RETRY_AFTER)
+                                .and_then(|value| value.to_str().ok())
+                                .and_then(|value| value.trim().parse::<f64>().ok())
+                                .filter(|seconds| seconds.is_finite() && *seconds >= 0.0 && *seconds <= 30.0)
+                                .map(Duration::from_secs_f64);
+                            drop(response);
+                            tokio::time::sleep(retry_after.unwrap_or(backoff)).await;
+                            attempts += 1;
+                            backoff = (backoff * 2).min(Duration::from_secs(8));
+                            continue;
+                        }
+
+                        return Err(PyRuntimeError::new_err(format!(
+                            "Rubika API HTTP error: {status}"
+                        )));
+                    }
+                    Err(err) => {
+                        let transient_transport = err.is_timeout() || err.is_connect();
+                        if retry_safe && transient_transport && attempts < 3 {
+                            tokio::time::sleep(backoff).await;
+                            attempts += 1;
+                            backoff = (backoff * 2).min(Duration::from_secs(8));
+                            continue;
+                        }
+                        return Err(PyRuntimeError::new_err(format!(
+                            "Rubika API transport error: {}",
+                            err.without_url()
+                        )));
+                    }
+                }
+            };
 
             let status = response.status();
-            if !status.is_success() {
-                return Err(PyRuntimeError::new_err(format!(
-                    "Rubika API HTTP error: {status}"
-                )));
-            }
             if response
                 .content_length()
                 .is_some_and(|length| length > max_response_bytes as u64)
