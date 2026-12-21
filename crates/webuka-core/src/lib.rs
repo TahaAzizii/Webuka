@@ -3044,6 +3044,11 @@ mod redirect_policy_tests {
             std::io::ErrorKind::PermissionDenied,
             "publication must preserve the original filesystem error kind"
         );
+        assert_eq!(
+            error.to_string(),
+            "injected destination permission failure",
+            "publication must preserve the underlying filesystem diagnostic"
+        );
         assert!(
             !temporary.exists(),
             "failed publication must release the worker-owned temporary file"
