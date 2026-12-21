@@ -1,5 +1,6 @@
 import asyncio
 import json
+from email.utils import formatdate
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -328,3 +329,20 @@ def test_safe_read_method_retries_interrupted_response_body(mock_api):
 
     assert result == {"status": "OK", "data": {"accepted": True}}
     assert server.request_counts["/v3/local-token/getChat"] == 2
+
+
+def test_safe_read_method_honors_http_date_retry_after(mock_api):
+    base_url, server = mock_api
+    server.retry_method = "getMe"
+    server.retry_status = 429
+    server.retry_after = formatdate(time.time() + 2, usegmt=True)
+    server.failures_remaining = 1
+    bot = Webot("local-token", base_url=base_url)
+
+    started = time.monotonic()
+    result = asyncio.run(bot.api_call("getMe"))
+    elapsed = time.monotonic() - started
+
+    assert result["status"] == "OK"
+    assert elapsed >= 1.0
+    assert server.request_counts["/v3/local-token/getMe"] == 2
