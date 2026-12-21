@@ -141,3 +141,7 @@ Webuka exposes additional group/member helpers (for example member/admin listing
 
 ### Sticker sending
 - `send_sticker(chat_id, sticker_id, chat_keypad=None, disable_notification=False, inline_keypad=None, reply_to_message_id=None, chat_keypad_type=None)` preserves Rubka positional argument order and forwards the same optional payload fields.
+
+
+### Media shortcut positional compatibility
+- `send_photo`, `send_video`, `send_document`, `send_music`, and `send_voice` accept Rubka's positional keypad, reply, notification, parse-mode, and metadata options. Formatting is converted to API metadata before the file-send request.
