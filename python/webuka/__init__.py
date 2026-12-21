@@ -2541,9 +2541,13 @@ class Webot:
                 await asyncio.gather(stop_task, return_exceptions=True)
                 try:
                     response = request_task.result()
-                except (TransportError, HTTPError) as exc:
+                except (TransportError, HTTPError, APIError) as exc:
+                    # getUpdates is read-only. Retry API-level failures only when
+                    # the structured error taxonomy explicitly marks them transient.
+                    if isinstance(exc, APIError) and not exc.retryable:
+                        raise
                     retry_delay = poll_scheduler.on_failure(
-                        isinstance(exc, TransportError),
+                        isinstance(exc, (TransportError, APIError)),
                         exc.status_code if isinstance(exc, HTTPError) else None,
                     )
                     if retry_delay is None:
