@@ -130,3 +130,6 @@ Webuka exposes additional group/member helpers (for example member/admin listing
 - Do not retry non-idempotent sends blindly.
 - Do not claim a speed advantage without reproducible benchmarks on identical workloads.
 - Do not claim full Rubka parity until protocol tests, failure-path tests, docs and examples exist.
+
+
+- Bulk edit/delete preserve Rubka's gather-style ordered result list and per-item exception values; Webuka adds bounded concurrency and validates batch inputs.
