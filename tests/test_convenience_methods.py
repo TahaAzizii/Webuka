@@ -545,6 +545,73 @@ def test_send_location_serializes_coordinates_as_official_strings():
     ]
 
 
+def test_send_location_rubka_positional_options_are_forwarded():
+    bot = Webot("test-token")
+    calls = []
+
+    async def api_call(method, **params):
+        calls.append((method, params))
+        return {"ok": True}
+
+    bot.api_call = api_call
+
+    async def run():
+        await bot.send_location(
+            "chat-1", 35.7, 51.4, True, {"rows": []}, "message-1", "New"
+        )
+
+    asyncio.run(run())
+    assert calls == [("sendLocation", {
+        "chat_id": "chat-1", "latitude": "35.7", "longitude": "51.4",
+        "disable_notification": True, "inline_keypad": {"rows": []},
+        "reply_to_message_id": "message-1", "chat_keypad_type": "New",
+    })]
+
+
+def test_send_contact_rubka_positional_options_are_forwarded():
+    bot = Webot("test-token")
+    calls = []
+
+    async def api_call(method, **params):
+        calls.append((method, params))
+        return {"ok": True}
+
+    bot.api_call = api_call
+
+    async def run():
+        await bot.send_contact(
+            "chat-1", "Ada", "Lovelace", "+10000000000",
+            {"rows": []}, {"buttons": []}, "New",
+        )
+
+    asyncio.run(run())
+    assert calls == [("sendContact", {
+        "chat_id": "chat-1", "first_name": "Ada", "last_name": "Lovelace",
+        "phone_number": "+10000000000", "inline_keypad": {"rows": []},
+        "chat_keypad": {"buttons": []}, "chat_keypad_type": "New",
+    })]
+
+
+def test_forward_message_accepts_rubka_positional_notification_flag():
+    bot = Webot("test-token")
+    calls = []
+
+    async def api_call(method, **params):
+        calls.append((method, params))
+        return {"ok": True}
+
+    bot.api_call = api_call
+
+    async def run():
+        await bot.forward_message("from", "message", "to", True)
+
+    asyncio.run(run())
+    assert calls == [("forwardMessage", {
+        "from_chat_id": "from", "message_id": "message",
+        "to_chat_id": "to", "disable_notification": True,
+    })]
+
+
 def test_send_location_rejects_invalid_coordinates():
     bot = Webot("test-token")
 
