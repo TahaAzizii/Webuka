@@ -177,6 +177,85 @@ def test_cancelled_api_retry_wait_releases_capacity_and_stops_retrying(mock_api)
     asyncio.run(run())
 
 
+
+def test_cancelled_api_response_stream_releases_capacity_and_stops_reading():
+    chunk_sent = threading.Event()
+    release = threading.Event()
+
+    class StreamingHandler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            self.rfile.read(length)
+            self.server.request_counts[self.path] = self.server.request_counts.get(self.path, 0) + 1
+            if self.path.endswith("/getMe"):
+                body = b'{"status":"OK","data":{"accepted":true}}'
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body[:10])
+                self.wfile.flush()
+                chunk_sent.set()
+                release.wait(timeout=5)
+                try:
+                    self.wfile.write(body[10:])
+                    self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+                return
+
+            body = b'{"status":"OK","data":{"accepted":true}}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), StreamingHandler)
+    server.request_counts = {}
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address
+    bot = Webot(
+        "local-token",
+        base_url=f"http://{host}:{port}/v3",
+        max_concurrent_requests=1,
+        api_max_retries=2,
+    )
+
+    async def run():
+        first = asyncio.create_task(bot.api_call("getMe"))
+        try:
+            assert await asyncio.to_thread(chunk_sent.wait, 3)
+            first.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await first
+
+            # The response stream is still incomplete, but cancellation must
+            # close its future and release the only request slot immediately.
+            result = await bot.api_call("echo")
+            assert result == {"status": "OK", "data": {"accepted": True}}
+            assert server.request_counts.get("/v3/local-token/getMe", 0) == 1
+        finally:
+            release.set()
+            if not first.done():
+                first.cancel()
+                try:
+                    await first
+                except asyncio.CancelledError:
+                    pass
+
+    try:
+        asyncio.run(run())
+    finally:
+        release.set()
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+
 def test_request_capacity_rejects_overload_without_queueing(mock_api):
     base_url, server = mock_api
     bot = Webot("local-token", base_url=base_url, max_concurrent_requests=1)
