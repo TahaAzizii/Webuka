@@ -1095,7 +1095,7 @@ class Webot:
             if not isinstance(resolved_file_id, str) or not resolved_file_id:
                 raise ProtocolError("Upload response did not contain file_id")
         if text is not None:
-            parse_mode = options.pop("parse_mode", self.parse_mode)
+            parse_mode = options.pop("parse_mode", None) or self.parse_mode
             meta_data = options.pop("meta_data", None)
             formatted_text, metadata = await self._format_message_text(
                 text, parse_mode=parse_mode, meta_data=meta_data
