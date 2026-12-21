@@ -150,10 +150,10 @@ class Webot:
         message_session_ttl = _finite_number(message_session_ttl, "message_session_ttl")
         if not 1 <= message_session_ttl <= 2_592_000:
             raise ValueError("message_session_ttl must be between 1 second and 30 days")
-        if parse_mode is not None and parse_mode.upper() not in {"MARKDOWN", "HTML"}:
-            raise ValueError("parse_mode must be None, 'Markdown', or 'HTML'")
         if parse_mode is not None and not isinstance(parse_mode, str):
             raise TypeError("parse_mode must be None or a string")
+        if parse_mode is not None and parse_mode.upper() not in {"MARKDOWN", "HTML"}:
+            raise ValueError("parse_mode must be None, 'Markdown', or 'HTML'")
         self.parse_mode = parse_mode
         self.max_message_sessions = max_message_sessions
         self.message_session_ttl = message_session_ttl
@@ -423,7 +423,7 @@ class Webot:
             if not isinstance(meta_data, dict):
                 raise TypeError("meta_data must be a dictionary or None")
             return text, meta_data
-        mode = self.parse_mode if parse_mode is None else parse_mode
+        mode = parse_mode
         if mode is None:
             return text, None
         from .formatting import parse_text_metadata
@@ -431,7 +431,7 @@ class Webot:
         return parsed["text"], parsed.get("metadata")
 
     async def send_message(self, chat_id: str, text: str, **options: Any) -> dict[str, Any]:
-        parse_mode = options.pop("parse_mode", None)
+        parse_mode = options.pop("parse_mode", self.parse_mode)
         meta_data = options.pop("meta_data", None)
         text, metadata = await self._format_message_text(
             text, parse_mode=parse_mode, meta_data=meta_data
@@ -818,7 +818,7 @@ class Webot:
     async def edit_message_text(
         self, chat_id: str, message_id: str, text: str, **params: Any
     ) -> dict[str, Any]:
-        parse_mode = params.pop("parse_mode", None)
+        parse_mode = params.pop("parse_mode", self.parse_mode)
         meta_data = params.pop("meta_data", None)
         text, metadata = await self._format_message_text(
             text, parse_mode=parse_mode, meta_data=meta_data
