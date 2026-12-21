@@ -182,6 +182,35 @@ def test_bot_identity_and_webhook_helpers_use_api_proxy():
     ]
 
 
+def test_chat_member_helpers_match_rubka_positional_signatures_and_endpoints():
+    bot = Webot("test-token")
+    calls = []
+
+    async def api_call(method, **params):
+        calls.append((method, params))
+        return {"method": method, "params": params}
+
+    bot.api_call = api_call
+
+    async def run():
+        await bot.get_chat_members("chat-1", "member-2")
+        await bot.get_chat_members("chat-1")
+        await bot.get_chat_member_count("chat-1")
+        await bot.get_chat_admins("chat-1")
+        await bot.get_admin_chat("chat-1")
+        await bot.get_chat_member("chat-1", "user-1")
+
+    asyncio.run(run())
+    assert calls == [
+        ("getChatMembers", {"chat_id": "chat-1", "start_id": "member-2"}),
+        ("getChatMembers", {"chat_id": "chat-1", "start_id": ""}),
+        ("getChatMemberCount", {"chat_id": "chat-1"}),
+        ("getChatAdmins", {"chat_id": "chat-1"}),
+        ("getChatAdministrators", {"chat_id": "chat-1"}),
+        ("getChatMember", {"chat_id": "chat-1", "user_id": "user-1"}),
+    ]
+
+
 def test_bot_membership_and_permission_helpers():
     bot = Webot("test-token")
 
