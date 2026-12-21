@@ -132,10 +132,10 @@ def test_error_format_is_structured_readable_and_does_not_require_color():
     assert "[REMOTE_SERVER_ERROR]" in rendered
     assert "HTTP status: 502" in rendered
     assert "Hint:" in rendered
-    assert "Retry may succeed" in rendered
+    assert "operation outcome may be unknown" in rendered
     payload = error.to_dict()
     assert payload["type"] == "ServerError"
-    assert payload["retryable"] is True
+    assert payload["retryable"] is False
 
 
 
