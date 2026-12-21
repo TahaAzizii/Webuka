@@ -114,8 +114,8 @@ Webuka exposes additional group/member helpers (for example member/admin listing
 - [x] Extended `on_message_group` filters (chat/sender and media exclusions) with matching ID validation
 - [x] Bulk send/edit/delete with bounded concurrency
 - [x] Async scheduled send, delayed edit/delete and Sync scheduled task handle
-- [x] Typed API/HTTP/transport/capacity/protocol/transfer errors
-- [~] Error strings and secret redaction; structured logging/trace context remain
+- [x] Typed API/HTTP/transport/capacity/protocol/transfer errors with status-specific subclasses, structured `to_dict()` metadata, retryability hints and readable terminal formatting
+- [~] Structured error taxonomy and secret-safe messages added; native request retries, Retry-After header propagation, structured logging and trace context remain
 - [x] Retry classification for idempotent `getUpdates` polling only
 - [ ] Idempotency keys and safe retries for side-effecting API calls
 - [ ] Metrics/tracing hooks and performance benchmark suite
