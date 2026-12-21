@@ -2250,14 +2250,15 @@ class Webot:
         now = time.monotonic()
         leader = False
         async with self._polling_dedup_lock:
-            while self._polling_seen_updates:
-                oldest_key, oldest_seen = next(iter(self._polling_seen_updates.items()))
-                if now - oldest_seen < self._polling_dedup_ttl and len(self._polling_seen_updates) < 10_000:
-                    break
-                self._polling_seen_updates.pop(oldest_key, None)
-            if state_key in self._polling_seen_updates:
-                self._polling_seen_updates.move_to_end(state_key)
-                return
+            seen_at = self._polling_seen_updates.get(state_key)
+            if seen_at is not None:
+                if now - seen_at < self._polling_dedup_ttl:
+                    self._polling_seen_updates.move_to_end(state_key)
+                    return
+                # Check the requested key's own timestamp. LRU order is not
+                # chronological after hits, so the oldest LRU entry cannot
+                # safely be used as a global TTL-expiration boundary.
+                self._polling_seen_updates.pop(state_key, None)
             event = self._polling_inflight_updates.get(state_key)
             if event is None:
                 event = asyncio.Event()
