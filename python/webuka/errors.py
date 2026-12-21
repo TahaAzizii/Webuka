@@ -137,6 +137,16 @@ class NetworkConnectionError(TransportError):
     code = "NETWORK_CONNECTION_ERROR"
 
 
+class NetworkDNSError(TransportError):
+    """DNS resolution failed; check the hostname and resolver configuration."""
+    code = "NETWORK_DNS_ERROR"
+
+
+class NetworkTLSError(TransportError):
+    """TLS negotiation or certificate validation failed."""
+    code = "NETWORK_TLS_ERROR"
+
+
 class CapacityError(WebukaError):
     """The configured in-flight request limit has been reached."""
     code = "CAPACITY_LIMIT"
@@ -232,10 +242,28 @@ def translate_native_error(exc: RuntimeError) -> WebukaError:
             hint="Check connectivity and timeout settings; retry only safe operations.",
         )
 
+    if any(term in lowered for term in (
+        "certificate verify failed", "invalid certificate", "certificate has expired",
+        "tls handshake", "tls error", "ssl error",
+    )):
+        return NetworkTLSError(
+            message,
+            hint="Check the server certificate, system clock, trusted CA bundle and TLS configuration.",
+        )
+
+    if any(term in lowered for term in (
+        "dns error", "failed to lookup address", "name or service not known",
+        "temporary failure in name resolution", "no such host",
+    )):
+        return NetworkDNSError(
+            message,
+            hint="Check the hostname, DNS resolver and network configuration before retrying.",
+        )
+
     if "transport error" in lowered or "response stream failed" in lowered:
         return NetworkConnectionError(
             message, retryable=True,
-            hint="Check network connectivity, DNS, TLS and proxy settings.",
+            hint="Check connectivity, firewall and proxy settings; transient connection failures may succeed on a bounded retry.",
         )
 
     if "response exceeded configured limit" in lowered:
