@@ -615,17 +615,29 @@ class Webot:
         chat_info = await self.get_chat(chat_id)
         return chat_info.get("data", {}).get("chat", {}).get("username", "None")
 
-    async def set_chat_title(self, **params: Any) -> dict[str, Any]:
-        return await self.api.set_chat_title(**params)
+    async def set_chat_title(
+        self, chat_id: str, title: str
+    ) -> dict[str, Any]:
+        return await self.api_call("editChatTitle", chat_id=chat_id, title=title)
 
-    async def set_chat_description(self, **params: Any) -> dict[str, Any]:
-        return await self.api.set_chat_description(**params)
+    async def set_chat_description(
+        self, chat_id: str, description: str
+    ) -> dict[str, Any]:
+        return await self.api_call(
+            "editChatDescription", chat_id=chat_id, description=description
+        )
 
-    async def set_chat_photo(self, **params: Any) -> dict[str, Any]:
-        return await self.api.set_chat_photo(**params)
+    async def set_chat_photo(
+        self, chat_id: str, file_id: str
+    ) -> dict[str, Any]:
+        return await self.api_call(
+            "editChatPhoto", chat_id=chat_id, file_id=file_id
+        )
 
-    async def remove_chat_photo(self, **params: Any) -> dict[str, Any]:
-        return await self.api.remove_chat_photo(**params)
+    async def remove_chat_photo(self, chat_id: str) -> dict[str, Any]:
+        return await self.api_call(
+            "editChatPhoto", chat_id=chat_id, file_id="Remove"
+        )
 
     async def add_member_chat(
         self, chat_id: str, user_ids: list[str]
@@ -706,26 +718,46 @@ class Webot:
             "promoteChatMember", chat_id=chat_id, user_id=user_id, rights={}
         )
 
-    async def pin_chat_message(self, **params: Any) -> dict[str, Any]:
-        return await self.api.pin_chat_message(**params)
+    async def pin_chat_message(
+        self, chat_id: str, message_id: str
+    ) -> dict[str, Any]:
+        return await self.api_call(
+            "pinChatMessage", chat_id=chat_id, message_id=message_id
+        )
 
-    async def unpin_chat_message(self, **params: Any) -> dict[str, Any]:
-        return await self.api.unpin_chat_message(**params)
+    async def unpin_chat_message(
+        self, chat_id: str, message_id: str = ""
+    ) -> dict[str, Any]:
+        return await self.api_call(
+            "unpinChatMessage", chat_id=chat_id, message_id=message_id
+        )
 
-    async def export_chat_invite_link(self, **params: Any) -> dict[str, Any]:
-        return await self.api.export_chat_invite_link(**params)
+    async def export_chat_invite_link(self, chat_id: str) -> dict[str, Any]:
+        return await self.api_call("exportChatInviteLink", chat_id=chat_id)
 
-    async def revoke_chat_invite_link(self, **params: Any) -> dict[str, Any]:
-        return await self.api.revoke_chat_invite_link(**params)
+    async def revoke_chat_invite_link(
+        self, chat_id: str, link: str
+    ) -> dict[str, Any]:
+        return await self.api_call(
+            "revokeChatInviteLink", chat_id=chat_id, invite_link=link
+        )
 
-    async def create_group(self, **params: Any) -> dict[str, Any]:
-        return await self.api.create_group(**params)
+    async def create_group(
+        self, title: str, user_ids: list[str]
+    ) -> dict[str, Any]:
+        return await self.api_call(
+            "createGroup", title=title, user_ids=user_ids
+        )
 
-    async def create_channel(self, **params: Any) -> dict[str, Any]:
-        return await self.api.create_channel(**params)
+    async def create_channel(
+        self, title: str, description: str = ""
+    ) -> dict[str, Any]:
+        return await self.api_call(
+            "createChannel", title=title, description=description
+        )
 
-    async def leave_chat(self, **params: Any) -> dict[str, Any]:
-        return await self.api.leave_chat(**params)
+    async def leave_chat(self, chat_id: str) -> dict[str, Any]:
+        return await self.api_call("leaveChat", chat_id=chat_id)
 
     async def forward_message(
         self, from_chat_id: str, message_id: str, to_chat_id: str, **params: Any
