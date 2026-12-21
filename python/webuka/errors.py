@@ -11,7 +11,7 @@ class WebukaError(RuntimeError):
     """Base class for expected Webuka runtime failures."""
 
     code = "WEBUKA_ERROR"
-    color = "\\033[31m"
+    color = "\033[31m"
 
     def __init__(
         self,
@@ -72,13 +72,13 @@ class WebukaError(RuntimeError):
             if self.retry_after is not None:
                 advice = f"Retry may succeed after {self.retry_after:g} seconds."
             lines.append(advice)
-        rendered = "\\n".join(lines)
+        rendered = "\n".join(lines)
         if (
             getattr(sys.stderr, "isatty", lambda: False)()
             and "NO_COLOR" not in os.environ
             and os.environ.get("TERM") != "dumb"
         ):
-            return f"{self.color}{rendered}\\033[0m"
+            return f"{self.color}{rendered}\033[0m"
         return rendered
 
 
@@ -126,7 +126,7 @@ class ClientHTTPError(HTTPError):
 class TransportError(WebukaError):
     """A network connection or response stream failed."""
     code = "TRANSPORT_ERROR"
-    color = "\\033[33m"
+    color = "\033[33m"
 
 
 class NetworkTimeoutError(TransportError):
@@ -140,31 +140,31 @@ class NetworkConnectionError(TransportError):
 class CapacityError(WebukaError):
     """The configured in-flight request limit has been reached."""
     code = "CAPACITY_LIMIT"
-    color = "\\033[33m"
+    color = "\033[33m"
 
 
 class ResponseLimitError(WebukaError):
     """A response exceeded the configured memory boundary."""
     code = "RESPONSE_TOO_LARGE"
-    color = "\\033[33m"
+    color = "\033[33m"
 
 
 class TransferError(WebukaError):
     """A local or remote file transfer failed."""
     code = "FILE_TRANSFER_ERROR"
-    color = "\\033[33m"
+    color = "\033[33m"
 
 
 class TransferLimitError(WebukaError):
     """A file exceeded the configured transfer-size boundary."""
     code = "TRANSFER_TOO_LARGE"
-    color = "\\033[33m"
+    color = "\033[33m"
 
 
 class ProtocolError(WebukaError):
     """The remote service returned data Webuka could not decode."""
     code = "PROTOCOL_ERROR"
-    color = "\\033[35m"
+    color = "\033[35m"
 
 
 def translate_native_error(exc: RuntimeError) -> WebukaError:
@@ -178,7 +178,7 @@ def translate_native_error(exc: RuntimeError) -> WebukaError:
         )
 
     if "HTTP error:" in message:
-        match = re.search(r"HTTP error:\\s*(\\d{3})", message)
+        match = re.search(r"HTTP error:\s*(\d{3})", message)
         status_code = int(match.group(1)) if match else None
         metadata = {"status_code": status_code}
         if status_code in (401,):
@@ -217,7 +217,7 @@ def translate_native_error(exc: RuntimeError) -> WebukaError:
         )
 
     if message.startswith("Rubika API error"):
-        api_code = re.search(r"Rubika API error \\(([^)]+)\\)", message)
+        api_code = re.search(r"Rubika API error \(([^)]+)\)", message)
         code = api_code.group(1).upper() if api_code else ""
         retryable = any(word in code for word in ("RATE", "TEMPORARY", "UNAVAILABLE"))
         return APIError(
