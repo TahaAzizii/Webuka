@@ -1050,3 +1050,46 @@ def test_delete_message_rejects_empty_identifiers_before_api_call():
 
     asyncio.run(run())
     assert calls == [("deleteMessage", {"chat_id": "chat-1", "message_id": "message-1"})]
+
+
+
+def test_get_file_validates_id_and_preserves_metadata_response():
+    bot = Webot("test-token")
+    calls = []
+
+    async def api_call(method, **params):
+        calls.append((method, params))
+        return {"data": {"download_url": "https://files.example.test/file.bin"}}
+
+    bot.api_call = api_call
+
+    async def run():
+        for invalid in ("", "   ", None, 123):
+            try:
+                await bot.get_file(invalid)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("invalid file_id must be rejected")
+
+        metadata = await bot.get_file("file-1")
+        assert metadata == {"data": {"download_url": "https://files.example.test/file.bin"}}
+        assert await bot.get_url_file("file-1") == "https://files.example.test/file.bin"
+
+    asyncio.run(run())
+    assert calls == [
+        ("getFile", {"file_id": "file-1"}),
+        ("getFile", {"file_id": "file-1"}),
+    ]
+
+
+def test_get_file_rejects_non_object_provider_response():
+    bot = Webot("test-token")
+
+    async def api_call(method, **params):
+        return ["not", "an", "object"]
+
+    bot.api_call = api_call
+
+    with pytest.raises(ProtocolError):
+        asyncio.run(bot.get_file("file-1"))
