@@ -10,7 +10,7 @@ use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::sync::{Mutex, Semaphore};
 use tokio::time::Instant;
@@ -419,9 +419,17 @@ impl NativeClient {
                             .headers()
                             .get(reqwest::header::RETRY_AFTER)
                             .and_then(|value| value.to_str().ok())
-                            .and_then(|value| value.trim().parse::<u64>().ok())
-                            .filter(|seconds| *seconds <= 30)
-                            .map(Duration::from_secs);
+                            .and_then(|value| {
+                                let value = value.trim();
+                                if let Ok(seconds) = value.parse::<u64>() {
+                                    return (seconds <= 30).then(|| Duration::from_secs(seconds));
+                                }
+
+                                httpdate::parse_http_date(value)
+                                    .ok()
+                                    .and_then(|deadline| deadline.duration_since(SystemTime::now()).ok())
+                                    .map(|delay| delay.min(Duration::from_secs(30)))
+                            });
                         drop(response);
                         tokio::time::sleep(retry_after.unwrap_or(backoff)).await;
                         attempts += 1;
