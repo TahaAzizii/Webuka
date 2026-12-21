@@ -85,7 +85,7 @@ Webuka exposes additional group/member helpers (for example member/admin listing
 
 - [~] Generic dynamic API proxy can call future chat/member/admin methods without editing Webuka
 - [x] Ban/unban member convenience methods
-- [x] `get_name` and `get_username` derive display-name/username strings from `getChat`, matching Rubka's return shape and fallback values; transport errors remain visible instead of being silently swallowed
+- [x] `get_name` and `get_username` derive values from `getChat`; `get_name` preserves Rubka's `null` fallback even on lookup errors, while `get_username` preserves the missing-key `None` fallback and propagates lookup errors
 - [~] Typed convenience wrappers for chat info/type, member/admin lists and counts; API schema integration tests remain
 - [~] Membership, admin and owner checks at bot and message-context level; permission response variations remain
 - [x] Membership/admin/creator checks and multi-chat JoinResult
