@@ -931,3 +931,47 @@ def test_native_upload_cancellation_preserves_source_file(tmp_path):
         server.shutdown()
         thread.join(timeout=2)
         server.server_close()
+
+def test_native_upload_does_not_replay_file_to_redirect_target(tmp_path):
+    class RedirectUploadHandler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            self.rfile.read(length)
+            self.server.request_paths.append(self.path)
+            if self.path == "/upload":
+                self.send_response(307)
+                self.send_header("Location", "/collect")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, format, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), RedirectUploadHandler)
+    server.request_paths = []
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address
+    bot = Webot("test-token", base_url=f"http://{host}:{port}/v3")
+    source = tmp_path / "redirect-upload.bin"
+    source.write_bytes(b"must-not-be-replayed")
+
+    try:
+        with pytest.raises(RuntimeError, match=r"HTTP error: 307"):
+            asyncio.run(
+                bot.upload_media_file(
+                    f"http://{host}:{port}/upload",
+                    str(source),
+                    content_type="application/octet-stream",
+                )
+            )
+        assert server.request_paths == ["/upload"]
+        assert source.read_bytes() == b"must-not-be-replayed"
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
