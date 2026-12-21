@@ -1240,9 +1240,35 @@ class Webot:
             "sendFile", chat_id=chat_id, file_id=file_id, **params
         )
 
-    async def send_sticker(self, chat_id: str, sticker_id: str, **params: Any) -> dict[str, Any]:
-        """Send a sticker by its sticker ID using the dedicated API method."""
-        return await self.api_call("sendSticker", chat_id=chat_id, sticker_id=sticker_id, **params)
+    async def send_sticker(
+        self,
+        chat_id: str,
+        sticker_id: str,
+        chat_keypad: dict[str, Any] | None = None,
+        disable_notification: bool = False,
+        inline_keypad: dict[str, Any] | None = None,
+        reply_to_message_id: str | None = None,
+        chat_keypad_type: str | None = None,
+        **params: Any,
+    ) -> dict[str, Any]:
+        """Send a sticker with Rubka-compatible positional options."""
+        if not isinstance(chat_id, str) or not chat_id:
+            raise ValueError("chat_id must be a non-empty string")
+        if not isinstance(sticker_id, str) or not sticker_id:
+            raise ValueError("sticker_id must be a non-empty string")
+        if not isinstance(disable_notification, bool):
+            raise TypeError("disable_notification must be a boolean")
+        payload = {
+            "chat_id": chat_id,
+            "sticker_id": sticker_id,
+            "chat_keypad": chat_keypad,
+            "disable_notification": disable_notification,
+            "inline_keypad": inline_keypad,
+            "reply_to_message_id": reply_to_message_id,
+            "chat_keypad_type": chat_keypad_type,
+        }
+        payload.update(params)
+        return await self.api_call("sendSticker", **payload)
 
     async def ban_chat_member(self, chat_id: str, user_id: str, **params: Any) -> dict[str, Any]:
         return await self.api_call(
