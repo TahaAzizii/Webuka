@@ -72,6 +72,33 @@ def test_polling_does_not_deduplicate_unstable_update_id_types():
     assert len(calls) == 8
 
 
+def test_polling_dedup_expires_each_id_independently_of_lru_order(monkeypatch):
+    import webuka
+
+    now = [100.0]
+    monkeypatch.setattr(webuka.time, "monotonic", lambda: now[0])
+    bot = Webot("test-token")
+    calls = []
+
+    async def record(update):
+        calls.append(update["update_id"])
+
+    bot._dispatch_update = record
+
+    async def run():
+        await bot._dispatch_polling_update({"update_id": "old-a"})
+        await bot._dispatch_polling_update({"update_id": "old-b"})
+        now[0] += bot._polling_dedup_ttl / 2
+        await bot._dispatch_polling_update({"update_id": "fresh-c"})
+        # Move old-a to the LRU tail without refreshing its original expiry.
+        await bot._dispatch_polling_update({"update_id": "old-a"})
+        now[0] += bot._polling_dedup_ttl / 2 + 1
+        await bot._dispatch_polling_update({"update_id": "old-a"})
+
+    asyncio.run(run())
+    assert calls == ["old-a", "old-b", "fresh-c", "old-a"]
+
+
 def test_polling_failed_dispatch_is_not_marked_as_processed(tmp_path):
     database = str(tmp_path / "polling-dedup-retry.sqlite3")
     bot = Webot(
