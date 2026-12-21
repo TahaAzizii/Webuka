@@ -202,17 +202,15 @@ def test_http_error_status_wins_over_response_body_size_limit(mock_api):
 
 
 
-def test_api_client_follows_same_origin_redirects(mock_api):
+def test_api_client_does_not_replay_request_on_same_origin_redirect(mock_api):
     base_url, server = mock_api
     bot = Webot("local-token", base_url=base_url)
 
-    result = asyncio.run(bot.api_call("redirect", value="safe"))
+    with pytest.raises(RuntimeError, match=r"HTTP error: 307"):
+        asyncio.run(bot.api_call("redirect", value="side-effect"))
 
-    assert result == {"status": "OK", "data": {"accepted": True}}
-    assert server.last_request == (
-        "/v3/local-token/echo",
-        {"value": "safe"},
-    )
+    assert server.request_counts["/v3/local-token/redirect"] == 1
+    assert server.request_counts.get("/v3/local-token/echo", 0) == 0
 
 
 def test_api_client_does_not_forward_payload_to_cross_origin_redirect():
