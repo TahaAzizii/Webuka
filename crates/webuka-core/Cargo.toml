@@ -9,8 +9,6 @@ rust-version.workspace = true
 name = "_native"
 crate-type = ["cdylib"]
 
-[features]
-extension-module = ["pyo3/extension-module"]
 
 [dependencies]
 pyo3.workspace = true
