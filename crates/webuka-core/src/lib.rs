@@ -67,8 +67,7 @@ fn jittered_retry_delay(base: Duration) -> Duration {
     value ^= value >> 12;
     value ^= value << 25;
     value ^= value >> 27;
-    let fraction = (value.wrapping_mul(0x2545_F491_4F6C_DD1D) % 500_001) as f64
-        / 1_000_000.0;
+    let fraction = (value.wrapping_mul(0x2545_F491_4F6C_DD1D) % 500_001) as f64 / 1_000_000.0;
     base.mul_f64(0.5 + fraction)
 }
 
@@ -218,8 +217,8 @@ fn build_http_client(
             // API calls and uploads are never redirected: even a same-origin
             // 307/308 can replay a side-effecting request after ambiguous delivery.
             // Only downloads may follow the explicitly constrained HTTPS CDN policy.
-            let allowed = allow_cross_origin_https
-                && redirect_is_allowed(attempt.previous(), attempt.url());
+            let allowed =
+                allow_cross_origin_https && redirect_is_allowed(attempt.previous(), attempt.url());
             if allowed {
                 attempt.follow()
             } else {
@@ -347,7 +346,9 @@ impl NativeClient {
             ));
         }
         if api_max_retries > 10 {
-            return Err(PyValueError::new_err("api_max_retries must be between 0 and 10"));
+            return Err(PyValueError::new_err(
+                "api_max_retries must be between 0 and 10",
+            ));
         }
         if !api_retry_initial_delay.is_finite()
             || api_retry_initial_delay <= 0.0
@@ -507,19 +508,23 @@ impl NativeClient {
 
                 let status = response.status();
                 if !status.is_success() {
-                    let retryable_status = matches!(status.as_u16(), 408 | 425 | 429)
-                        || status.is_server_error();
+                    let retryable_status =
+                        matches!(status.as_u16(), 408 | 425 | 429) || status.is_server_error();
                     let retry_after_header = response
                         .headers()
                         .get(reqwest::header::RETRY_AFTER)
                         .and_then(|value| value.to_str().ok())
                         .map(str::trim);
                     let retry_delay = retry_after_header.and_then(|value| {
-                        value.parse::<u64>().ok().map(Duration::from_secs).or_else(|| {
-                            httpdate::parse_http_date(value)
-                                .ok()
-                                .and_then(|deadline| deadline.duration_since(SystemTime::now()).ok())
-                        })
+                        value
+                            .parse::<u64>()
+                            .ok()
+                            .map(Duration::from_secs)
+                            .or_else(|| {
+                                httpdate::parse_http_date(value).ok().and_then(|deadline| {
+                                    deadline.duration_since(SystemTime::now()).ok()
+                                })
+                            })
                     });
                     let retry_after_metadata = retry_delay.map(|delay| {
                         format!("; Retry-After-Seconds: {:.3}", delay.as_secs_f64())
@@ -534,7 +539,10 @@ impl NativeClient {
                             )));
                         }
                         drop(response);
-                        tokio::time::sleep(retry_delay.unwrap_or_else(|| jittered_retry_delay(backoff))).await;
+                        tokio::time::sleep(
+                            retry_delay.unwrap_or_else(|| jittered_retry_delay(backoff)),
+                        )
+                        .await;
                         attempts += 1;
                         backoff = (backoff * 2).min(api_retry_max_delay);
                         continue;
@@ -560,7 +568,8 @@ impl NativeClient {
                 while let Some(chunk) = stream.next().await {
                     match chunk {
                         Ok(chunk) => {
-                            if response_body.len().saturating_add(chunk.len()) > max_response_bytes {
+                            if response_body.len().saturating_add(chunk.len()) > max_response_bytes
+                            {
                                 return Err(PyRuntimeError::new_err(format!(
                                     "Rubika API response exceeded configured limit of {max_response_bytes} bytes"
                                 )));
@@ -697,9 +706,11 @@ impl NativeClient {
             let header_len = file.read(&mut header).await.map_err(|err| {
                 PyRuntimeError::new_err(format!("Could not inspect upload file signature: {err}"))
             })?;
-            file.seek(std::io::SeekFrom::Start(0)).await.map_err(|err| {
-                PyRuntimeError::new_err(format!("Could not rewind upload file: {err}"))
-            })?;
+            file.seek(std::io::SeekFrom::Start(0))
+                .await
+                .map_err(|err| {
+                    PyRuntimeError::new_err(format!("Could not rewind upload file: {err}"))
+                })?;
             let detected_content_type = infer_upload_content_type(&path, &header[..header_len]);
             let content_type = content_type.unwrap_or_else(|| detected_content_type.to_owned());
             let mut uploaded = 0_u64;
