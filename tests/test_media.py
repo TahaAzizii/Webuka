@@ -76,6 +76,62 @@ def test_native_download_streams_to_destination(tmp_path):
         server.server_close()
 
 
+def test_file_transfers_use_transfer_timeout_not_api_timeout(tmp_path):
+    class DelayedTransferHandler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            self.rfile.read(length)
+            time.sleep(0.25)
+            body = b'{"status":"OK","data":{"file_id":"delayed-upload"}}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            time.sleep(0.25)
+            body = b"delayed-download-body"
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), DelayedTransferHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address
+    bot = Webot("test-token", base_url=f"http://{host}:{port}/v3", timeout=0.05)
+    source = tmp_path / "small-upload.bin"
+    source.write_bytes(b"small-upload-payload")
+    destination = tmp_path / "delayed-download.bin"
+
+    try:
+        async def run():
+            uploaded = await bot._client.upload_file(
+                f"http://{host}:{port}/upload",
+                str(source),
+                None,
+                "application/octet-stream",
+                None,
+            )
+            assert uploaded["data"]["file_id"] == "delayed-upload"
+            downloaded = await bot._client.download_file(
+                f"http://{host}:{port}/download", str(destination), None
+            )
+            assert downloaded == str(destination)
+
+        asyncio.run(run())
+        assert destination.read_bytes() == b"delayed-download-body"
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+
+
 def test_upload_size_limit_is_validated(tmp_path):
     source = tmp_path / "large.bin"
     source.write_bytes(b"0123456789")
@@ -334,6 +390,48 @@ def test_upload_reports_native_progress_in_monotonic_order(tmp_path):
         server.server_close()
 
 
+def test_upload_callback_failure_is_reported_as_callback_error(tmp_path):
+    from webuka.errors import CallbackError, translate_native_error
+
+    class CallbackFailureHandler(TransferHandler):
+        def do_POST(self):
+            self.server.expected_upload_length = int(self.headers.get("Content-Length", "0"))
+            self.server.upload_body = self.rfile.read(self.server.expected_upload_length)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), CallbackFailureHandler)
+    server.download_body = b""
+    server.expected_upload_length = 0
+    server.upload_body = b""
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address
+    bot = Webot("test-token", base_url=f"http://{host}:{port}/v3")
+    source = tmp_path / "callback-failure.bin"
+    original = b"upload-source-must-remain-unchanged" * 8192
+    source.write_bytes(original)
+
+    def fail_callback(sent, total):
+        raise ValueError("progress observer failed")
+
+    try:
+        with pytest.raises(RuntimeError, match="Upload progress callback failed") as caught:
+            asyncio.run(
+                bot.upload_media_file(
+                    f"http://{host}:{port}/upload",
+                    str(source),
+                    progress_callback=fail_callback,
+                )
+            )
+        assert isinstance(translate_native_error(caught.value), CallbackError)
+        assert source.read_bytes() == original
+        assert server.expected_upload_length > 0
+        assert len(server.upload_body) < server.expected_upload_length
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+
+
 def test_download_reports_native_progress_and_callback_errors_preserve_destination(tmp_path):
     server = ThreadingHTTPServer(("127.0.0.1", 0), TransferHandler)
     server.download_body = b"download-progress" * 8192
@@ -575,6 +673,42 @@ def test_download_options_reject_async_progress_callback_before_request(tmp_path
 
 
 
+
+def test_download_preflight_failure_does_not_consume_rate_slot(tmp_path):
+    server = ThreadingHTTPServer(("127.0.0.1", 0), TransferHandler)
+    server.download_body = b"unused-download"
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address
+    bot = Webot(
+        "test-token",
+        base_url=f"http://{host}:{port}/v3",
+        max_requests_per_second=1,
+    )
+    destination = tmp_path / "already-there.bin"
+    destination.write_bytes(b"preserve-me")
+
+    try:
+        async def run():
+            await bot.api_call("echo")
+            started = time.monotonic()
+            with pytest.raises(RuntimeError, match="already exists"):
+                await bot._client.download_file(
+                    f"http://{host}:{port}/download", str(destination), None
+                )
+            elapsed = time.monotonic() - started
+            assert elapsed < 0.3, (
+                "local destination validation should happen before waiting "
+                f"for a network rate slot (elapsed {elapsed:.3f}s)"
+            )
+            assert destination.read_bytes() == b"preserve-me"
+
+        asyncio.run(run())
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+
 def test_native_download_never_replaces_existing_destination(tmp_path):
     server = ThreadingHTTPServer(("127.0.0.1", 0), TransferHandler)
     server.download_body = b"replacement-content"
@@ -604,6 +738,105 @@ def test_native_download_never_replaces_existing_destination(tmp_path):
         thread.join(timeout=2)
         server.server_close()
 
+
+
+def test_native_download_never_overwrites_destination_created_mid_transfer(tmp_path):
+    started = threading.Event()
+    release = threading.Event()
+
+    class RacingDownloadHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = b"new-download-content"
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body[:5])
+            self.wfile.flush()
+            started.set()
+            release.wait(timeout=5)
+            try:
+                self.wfile.write(body[5:])
+                self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+        def log_message(self, format, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), RacingDownloadHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address
+    bot = Webot("test-token", base_url=f"http://{host}:{port}/v3")
+    destination = tmp_path / "racing-destination.bin"
+    original = b"created-by-another-process"
+
+    try:
+        async def download():
+            task = asyncio.create_task(
+                bot._client.download_file(
+                    f"http://{host}:{port}/download", str(destination), None
+                )
+            )
+            assert await asyncio.to_thread(started.wait, 3)
+            destination.write_bytes(original)
+            release.set()
+            with pytest.raises(RuntimeError, match="finalize|already exists|File exists"):
+                await task
+
+        asyncio.run(download())
+        assert destination.read_bytes() == original
+        assert not list(tmp_path.glob(".racing-destination.bin.webuka-*.part"))
+    finally:
+        release.set()
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+
+
+def test_native_download_enforces_limit_without_content_length(tmp_path):
+    class ChunkedHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            for chunk in (b"1234", b"5678", b"90ab"):
+                try:
+                    self.wfile.write(f"{len(chunk):X}\r\n".encode("ascii"))
+                    self.wfile.write(chunk + b"\r\n")
+                    self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError):
+                    return
+            self.wfile.write(b"0\r\n\r\n")
+            self.wfile.flush()
+
+        def log_message(self, format, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), ChunkedHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address
+    bot = Webot("test-token", base_url=f"http://{host}:{port}/v3")
+    destination = tmp_path / "chunked-over-limit.bin"
+
+    try:
+        async def download():
+            with pytest.raises(RuntimeError, match="configured limit"):
+                await bot._client.download_file(
+                    f"http://{host}:{port}/download",
+                    str(destination),
+                    8,
+                    None,
+                )
+
+        asyncio.run(download())
+        assert not destination.exists()
+        assert not list(tmp_path.glob(".chunked-over-limit.bin.webuka-*.part"))
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
 
 
 def test_native_download_rejects_truncated_content_length_response(tmp_path):
@@ -696,6 +929,217 @@ def test_native_download_cancellation_removes_temporary_file(tmp_path):
 
     try:
         asyncio.run(run())
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+
+
+
+def test_cancelled_download_releases_request_and_transfer_capacity(tmp_path):
+    started = threading.Event()
+    release = threading.Event()
+    request_count = []
+    count_lock = threading.Lock()
+    expected_body = b"second-download-completed"
+
+    class CapacityAfterCancelHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            with count_lock:
+                request_count.append(self.path)
+                number = len(request_count)
+            if number == 1:
+                body = b"x" * 4096
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body[:16])
+                self.wfile.flush()
+                started.set()
+                release.wait(timeout=2)
+                try:
+                    self.wfile.write(body[16:])
+                    self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    pass
+                return
+
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(expected_body)))
+            self.end_headers()
+            self.wfile.write(expected_body)
+
+        def log_message(self, format, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), CapacityAfterCancelHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address
+    bot = Webot(
+        "test-token",
+        base_url=f"http://{host}:{port}/v3",
+        max_concurrent_requests=1,
+        max_concurrent_transfers=1,
+    )
+    cancelled_destination = tmp_path / "cancelled-capacity.bin"
+    completed_destination = tmp_path / "completed-after-cancel.bin"
+
+    async def run():
+        task = asyncio.create_task(
+            bot._client.download_file(
+                f"http://{host}:{port}/first",
+                str(cancelled_destination),
+                None,
+            )
+        )
+        try:
+            assert await asyncio.to_thread(started.wait, 2)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            release.set()
+
+            result = await bot._client.download_file(
+                f"http://{host}:{port}/second",
+                str(completed_destination),
+                None,
+            )
+            assert result == str(completed_destination)
+            assert completed_destination.read_bytes() == expected_body
+            assert not cancelled_destination.exists()
+        finally:
+            release.set()
+            if not task.done():
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+
+    try:
+        asyncio.run(run())
+        assert request_count == ["/first", "/second"]
+    finally:
+        release.set()
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+
+
+def test_native_upload_cancellation_preserves_source_file(tmp_path):
+    received = threading.Event()
+    release = threading.Event()
+    upload_incomplete = threading.Event()
+    bytes_received = []
+
+    class SlowUploadHandler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            expected = int(self.headers.get("Content-Length", "0"))
+            received.set()
+            total = 0
+            try:
+                first = self.rfile.read(1)
+                total += len(first)
+                release.wait(timeout=2)
+                while True:
+                    chunk = self.rfile.read(64 * 1024)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                pass
+            finally:
+                bytes_received.append(total)
+                if expected and total < expected:
+                    upload_incomplete.set()
+                self.close_connection = True
+
+        def log_message(self, format, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), SlowUploadHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address
+    bot = Webot("test-token", base_url=f"http://{host}:{port}/v3")
+    source = tmp_path / "source.bin"
+    original = b"upload-source-data-" * (512 * 1024)
+    source.write_bytes(original)
+
+    async def run():
+        task = asyncio.create_task(
+            bot.upload_media_file(
+                f"http://{host}:{port}/upload",
+                str(source),
+                content_type="application/octet-stream",
+            )
+        )
+        try:
+            assert await asyncio.to_thread(received.wait, 2)
+            await asyncio.sleep(0.05)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert source.read_bytes() == original
+        finally:
+            release.set()
+            if not task.done():
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+
+    try:
+        asyncio.run(run())
+        assert upload_incomplete.wait(2), "server did not observe an interrupted upload"
+        assert bytes_received and bytes_received[0] < len(original) + 1024 * 1024
+    finally:
+        release.set()
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+
+def test_native_upload_does_not_replay_file_to_redirect_target(tmp_path):
+    class RedirectUploadHandler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            self.rfile.read(length)
+            self.server.request_paths.append(self.path)
+            if self.path == "/upload":
+                self.send_response(307)
+                self.send_header("Location", "/collect")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, format, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), RedirectUploadHandler)
+    server.request_paths = []
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address
+    bot = Webot("test-token", base_url=f"http://{host}:{port}/v3")
+    source = tmp_path / "redirect-upload.bin"
+    source.write_bytes(b"must-not-be-replayed")
+
+    try:
+        with pytest.raises(RuntimeError, match=r"HTTP error: 307"):
+            asyncio.run(
+                bot.upload_media_file(
+                    f"http://{host}:{port}/upload",
+                    str(source),
+                    content_type="application/octet-stream",
+                )
+            )
+        assert server.request_paths == ["/upload"]
+        assert source.read_bytes() == b"must-not-be-replayed"
     finally:
         server.shutdown()
         thread.join(timeout=2)
