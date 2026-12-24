@@ -11,6 +11,7 @@ on:
 
 jobs:
   test:
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -26,7 +27,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install build and test tools
-        run: python -m pip install --upgrade pip maturin pytest
+        run: python -m pip install --upgrade pip maturin pytest pytest-timeout
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Check Rust workspace
@@ -41,4 +42,4 @@ jobs:
           assert wheels, 'No wheel was produced';
           subprocess.check_call([sys.executable, '-m', 'pip', 'install', *wheels])"
       - name: Run Python smoke tests
-        run: python -m pytest -q
+        run: python -m pytest -q --timeout=90
