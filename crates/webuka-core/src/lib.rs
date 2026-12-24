@@ -2694,6 +2694,32 @@ mod redirect_policy_tests {
     }
 
     #[test]
+    fn safe_dns_resolver_resolves_localhost_to_loopback_addresses() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("Tokio test runtime should initialize");
+        let name = "localhost"
+            .parse::<Name>()
+            .expect("localhost should be a valid DNS name");
+        let addresses = runtime.block_on(async {
+            SafeDnsResolver
+                .resolve(name)
+                .await
+                .expect("localhost resolution should be allowed")
+                .collect::<Vec<_>>()
+        });
+
+        assert!(!addresses.is_empty(), "localhost must resolve");
+        assert!(
+            addresses
+                .iter()
+                .all(|address| rune_ip::is_loopback(address.ip())),
+            "resolver must return loopback addresses only: {addresses:?}"
+        );
+    }
+
+    #[test]
     fn direct_ip_url_policy_rejects_non_public_literals() {
         for value in [
             "https://10.0.0.1/file",
