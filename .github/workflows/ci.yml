@@ -5,8 +5,10 @@ concurrency:
   cancel-in-progress: true
 
 on:
+  # Feature branches are validated by pull_request; running both events
+  # for every PR commit duplicates the entire OS/Python matrix.
   push:
-    branches: ["**"]
+    branches: ["main"]
   pull_request:
 
 jobs:
