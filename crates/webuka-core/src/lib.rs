@@ -187,7 +187,17 @@ fn infer_upload_content_type(path: &Path, header: &[u8]) -> &'static str {
 }
 
 fn is_loopback_host(url: &Url) -> bool {
-    matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
+    url.host_str().is_some_and(is_explicit_local_host)
+}
+
+fn url_ip_literal_is_allowed(url: &Url) -> bool {
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    match parse_ip_literal(host) {
+        Some(ip) => rune_ip::is_global(ip) || rune_ip::is_loopback(ip),
+        None => true, // Hostnames are validated by SafeDnsResolver at connect time.
+    }
 }
 
 fn parse_ip_literal(host: &str) -> Option<IpAddr> {
@@ -258,7 +268,10 @@ impl Resolve for SafeDnsResolver {
 }
 
 fn redirect_is_allowed(previous: &[Url], next: &Url) -> bool {
-    if !next.username().is_empty() || next.password().is_some() {
+    if !next.username().is_empty()
+        || next.password().is_some()
+        || !url_ip_literal_is_allowed(next)
+    {
         return false;
     }
     if next.scheme() == "https" {
@@ -451,6 +464,9 @@ impl NativeClient {
 
         let mut base = Url::parse(base_url)
             .map_err(|_| PyValueError::new_err("base_url must be a valid absolute URL"))?;
+        if !url_ip_literal_is_allowed(&base) {
+            return Err(PyValueError::new_err("base_url must not target a non-public IP address"));
+        }
         let local_http = is_loopback_host(&base);
         if base.scheme() != "https" && !(base.scheme() == "http" && local_http) {
             return Err(PyValueError::new_err(
@@ -713,6 +729,9 @@ impl NativeClient {
     ) -> PyResult<Bound<'py, PyAny>> {
         let url = Url::parse(&upload_url)
             .map_err(|_| PyValueError::new_err("upload_url must be a valid absolute URL"))?;
+        if !url_ip_literal_is_allowed(&url) {
+            return Err(PyValueError::new_err("URL must not target a non-public IP address"));
+        }
         let local_http = is_loopback_host(&url);
         if url.scheme() != "https" && !(url.scheme() == "http" && local_http) {
             return Err(PyValueError::new_err("upload_url must use HTTPS"));
@@ -906,6 +925,9 @@ impl NativeClient {
     ) -> PyResult<Bound<'py, PyAny>> {
         let url = Url::parse(&download_url)
             .map_err(|_| PyValueError::new_err("download_url must be a valid absolute URL"))?;
+        if !url_ip_literal_is_allowed(&url) {
+            return Err(PyValueError::new_err("URL must not target a non-public IP address"));
+        }
         let local_http = is_loopback_host(&url);
         if url.scheme() != "https" && !(url.scheme() == "http" && local_http) {
             return Err(PyValueError::new_err("download_url must use HTTPS"));
@@ -2660,6 +2682,51 @@ mod redirect_policy_tests {
             .iter()
             .map(|value| SocketAddr::new(value.parse().expect("valid test IP"), 0))
             .collect()
+    }
+
+    #[test]
+    fn direct_ip_url_policy_rejects_non_public_literals() {
+        for value in [
+            "https://10.0.0.1/file",
+            "https://127.0.0.2/file",
+            "https://169.254.169.254/file",
+            "https://[::1]/file",
+            "https://[fd00::1]/file",
+            "https://[::ffff:192.168.1.1]/file",
+        ] {
+            let url = Url::parse(value).unwrap();
+            assert!(!url_ip_literal_is_allowed(&url), "{value}");
+        }
+        for value in [
+            "https://1.1.1.1/file",
+            "https://[2606:4700:4700::1111]/file",
+            "http://127.0.0.1/file",
+            "http://[::1]/file",
+        ] {
+            let url = Url::parse(value).unwrap();
+            assert!(url_ip_literal_is_allowed(&url), "{value}");
+        }
+        let hostname = Url::parse("https://cdn.example/file").unwrap();
+        assert!(url_ip_literal_is_allowed(&hostname));
+    }
+
+    #[test]
+    fn redirect_policy_rejects_private_ip_literal_destinations() {
+        let initial = parse("https://cdn.example/file");
+        for destination in [
+            "https://10.0.0.1/next",
+            "https://169.254.169.254/next",
+            "https://[fd00::1]/next",
+        ] {
+            assert!(!redirect_is_allowed(
+                std::slice::from_ref(&initial),
+                &parse(destination)
+            ));
+        }
+        assert!(redirect_is_allowed(
+            std::slice::from_ref(&initial),
+            &parse("https://1.1.1.1/next")
+        ));
     }
 
     #[test]
