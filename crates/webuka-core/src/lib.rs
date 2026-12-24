@@ -253,6 +253,7 @@ fn is_safe_read_method(method: &str) -> bool {
     )
 }
 
+#[pyclass]
 struct NativeClient {
     base_url: Url,
     token: String,
