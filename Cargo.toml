@@ -9,7 +9,7 @@ license = "LicenseRef-Webuka-Proprietary-1.0"
 rust-version = "1.85"
 
 [workspace.dependencies]
-pyo3 = { version = "0.30", features = ["extension-module"] }
+pyo3 = "0.30"
 pyo3-async-runtimes = { version = "0.30", features = ["tokio-runtime"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "http2", "stream", "multipart"] }
 serde = { version = "1", features = ["derive"] }
