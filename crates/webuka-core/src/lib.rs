@@ -526,9 +526,9 @@ impl NativeClient {
                                 })
                             })
                     });
-                    let retry_after_metadata = retry_delay.map(|delay| {
-                        format!("; Retry-After-Seconds: {:.3}", delay.as_secs_f64())
-                    }).unwrap_or_default();
+                    let retry_after_metadata = retry_delay
+                        .map(|delay| format!("; Retry-After-Seconds: {:.3}", delay.as_secs_f64()))
+                        .unwrap_or_default();
 
                     if retry_safe && retryable_status && attempts < api_max_retries {
                         // Never retry earlier than a valid server-provided Retry-After.
