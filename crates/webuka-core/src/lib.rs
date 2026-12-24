@@ -599,9 +599,9 @@ impl NativeClient {
                                 })
                             })
                     });
-                    let retry_after_metadata = retry_delay.map(|delay| {
-                        format!("; Retry-After-Seconds: {:.3}", delay.as_secs_f64())
-                    }).unwrap_or_default();
+                    let retry_after_metadata = retry_delay
+                        .map(|delay| format!("; Retry-After-Seconds: {:.3}", delay.as_secs_f64()))
+                        .unwrap_or_default();
 
                     if retry_safe && retryable_status && attempts < api_max_retries {
                         // Never retry earlier than a valid server-provided Retry-After.
@@ -1964,7 +1964,6 @@ impl NativeMemoryStateStore {
         Self::compact_expirations(&mut state);
         Ok(())
     }
-
 }
 
 #[pymethods]
@@ -2890,7 +2889,8 @@ mod redirect_policy_tests {
         let payload = b"complete-download-payload";
         let mut guard = TemporaryDownloadFile::new(temporary.clone());
         let mut file = guard.create_new().expect("temporary file must be created");
-        std::io::Write::write_all(&mut file, payload).expect("temporary payload must be written");
+        std::io::Write::write_all(&mut file, payload)
+            .expect("temporary payload must be written");
         drop(file);
 
         runtime
@@ -3236,5 +3236,4 @@ mod redirect_policy_tests {
         std::fs::remove_file(&destination).expect("symlink fixture must be removed");
         std::fs::remove_file(&target).expect("target fixture must be removed");
     }
-
 }
