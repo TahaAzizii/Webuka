@@ -42,4 +42,4 @@ jobs:
           assert wheels, 'No wheel was produced';
           subprocess.check_call([sys.executable, '-m', 'pip', 'install', *wheels])"
       - name: Run Python smoke tests
-        run: python -m pytest -q --timeout=90
+        run: python -m pytest -vv --tb=short --timeout=90
