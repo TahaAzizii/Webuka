@@ -284,20 +284,29 @@ def test_cancelled_rate_limit_wait_does_not_consume_future_slot(mock_api):
         # First call uses the immediately available slot.
         await bot.api_call("echo")
 
-        # This call waits for the next rate slot and is cancelled.
-        cancelled = asyncio.create_task(bot.api_call("echo"))
-        await asyncio.sleep(0.08)
-        cancelled.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await cancelled
+        # The first waiter owns the rate-gate lock while sleeping for slot 2.
+        first_waiter = asyncio.create_task(bot.api_call("echo"))
+        await asyncio.sleep(0.05)
 
-        # A cancelled waiter must not reserve an additional future interval.
-        started = time.monotonic()
+        # Queue a second waiter behind it, then cancel that queued waiter.
+        cancelled_waiter = asyncio.create_task(bot.api_call("echo"))
+        await asyncio.sleep(0.05)
+        cancelled_waiter.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await cancelled_waiter
+
+        # The next live request should use slot 3, not a phantom slot 4.
+        await first_waiter
         await bot.api_call("echo")
-        elapsed = time.monotonic() - started
-        assert elapsed < 0.75, f"cancelled rate slot caused an extra delay: {elapsed:.3f}s"
 
     asyncio.run(run())
+    timestamps = sorted(server.request_times)
+    assert len(timestamps) == 3
+    gap_after_first_waiter = timestamps[2] - timestamps[1]
+    assert gap_after_first_waiter < 0.75, (
+        "a cancelled queued waiter consumed a future rate slot; "
+        f"observed gap was {gap_after_first_waiter:.3f}s"
+    )
 
 
 def test_concurrent_api_calls_respect_global_rate_spacing(mock_api):
