@@ -2,11 +2,13 @@ use futures_util::StreamExt;
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyDict, PyList};
+use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::multipart::{Form, Part};
 use reqwest::{Body, Client, Url};
 use serde_json::Value;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -185,11 +187,96 @@ fn infer_upload_content_type(path: &Path, header: &[u8]) -> &'static str {
 }
 
 fn is_loopback_host(url: &Url) -> bool {
-    matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
+    url.host_str().is_some_and(is_explicit_local_host)
+}
+
+fn url_ip_literal_is_allowed(url: &Url) -> bool {
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    match parse_ip_literal(host) {
+        Some(ip) if rune_ip::is_global(ip) => true,
+        Some(ip) => {
+            url.scheme() == "http" && rune_ip::is_loopback(ip) && is_explicit_local_host(host)
+        }
+        None => {
+            // Localhost is reserved for explicit plain-HTTP test endpoints;
+            // HTTPS localhost must not be used to reach local services.
+            !(url.scheme() == "https" && is_explicit_local_host(host))
+        }
+    }
+}
+
+fn parse_ip_literal(host: &str) -> Option<IpAddr> {
+    let candidate = host
+        .strip_prefix('[')
+        .and_then(|value| value.strip_suffix(']'))
+        .unwrap_or(host);
+    candidate.parse::<IpAddr>().ok()
+}
+
+fn is_explicit_local_host(host: &str) -> bool {
+    let normalized = host.strip_suffix('.').unwrap_or(host);
+    normalized.eq_ignore_ascii_case("localhost")
+        || parse_ip_literal(host).is_some_and(rune_ip::is_loopback)
+}
+
+fn validate_dns_addresses(
+    host: &str,
+    addresses: Vec<SocketAddr>,
+) -> std::io::Result<Vec<SocketAddr>> {
+    if addresses.is_empty() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "DNS resolution returned no addresses",
+        ));
+    }
+
+    // Local test endpoints are allowed only when the requested host itself is
+    // localhost or a loopback IP literal. A public hostname resolving to a
+    // loopback address is always rejected.
+    let local_host = is_explicit_local_host(host);
+    let allowed = addresses.iter().all(|address| {
+        if local_host {
+            rune_ip::is_loopback(address.ip())
+        } else {
+            rune_ip::is_global(address.ip())
+        }
+    });
+
+    if !allowed {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "DNS resolution returned a non-public or disallowed address",
+        ));
+    }
+
+    Ok(addresses)
+}
+
+#[derive(Clone, Copy)]
+struct SafeDnsResolver;
+
+impl Resolve for SafeDnsResolver {
+    fn resolve(&self, name: Name) -> Resolving {
+        let host = name.as_str().to_owned();
+        Box::pin(async move {
+            let addresses = if let Some(ip) = parse_ip_literal(&host) {
+                vec![SocketAddr::new(ip, 0)]
+            } else {
+                tokio::net::lookup_host((host.as_str(), 0))
+                    .await?
+                    .collect::<Vec<_>>()
+            };
+            let addresses = validate_dns_addresses(&host, addresses)?;
+            Ok(Box::new(addresses.into_iter()) as Addrs)
+        })
+    }
 }
 
 fn redirect_is_allowed(previous: &[Url], next: &Url) -> bool {
-    if !next.username().is_empty() || next.password().is_some() {
+    if !next.username().is_empty() || next.password().is_some() || !url_ip_literal_is_allowed(next)
+    {
         return false;
     }
     if next.scheme() == "https" {
@@ -210,6 +297,10 @@ fn build_http_client(
     allow_cross_origin_https: bool,
 ) -> PyResult<Client> {
     Client::builder()
+        // Environment proxies resolve destinations outside this process and
+        // would bypass the address validation performed by SafeDnsResolver.
+        .no_proxy()
+        .dns_resolver2(SafeDnsResolver)
         .redirect(reqwest::redirect::Policy::custom(move |attempt| {
             if attempt.previous().len() >= 10 {
                 return attempt.stop();
@@ -378,6 +469,11 @@ impl NativeClient {
 
         let mut base = Url::parse(base_url)
             .map_err(|_| PyValueError::new_err("base_url must be a valid absolute URL"))?;
+        if !url_ip_literal_is_allowed(&base) {
+            return Err(PyValueError::new_err(
+                "base_url must not target a non-public IP address",
+            ));
+        }
         let local_http = is_loopback_host(&base);
         if base.scheme() != "https" && !(base.scheme() == "http" && local_http) {
             return Err(PyValueError::new_err(
@@ -640,6 +736,11 @@ impl NativeClient {
     ) -> PyResult<Bound<'py, PyAny>> {
         let url = Url::parse(&upload_url)
             .map_err(|_| PyValueError::new_err("upload_url must be a valid absolute URL"))?;
+        if !url_ip_literal_is_allowed(&url) {
+            return Err(PyValueError::new_err(
+                "URL must not target a non-public IP address",
+            ));
+        }
         let local_http = is_loopback_host(&url);
         if url.scheme() != "https" && !(url.scheme() == "http" && local_http) {
             return Err(PyValueError::new_err("upload_url must use HTTPS"));
@@ -833,6 +934,11 @@ impl NativeClient {
     ) -> PyResult<Bound<'py, PyAny>> {
         let url = Url::parse(&download_url)
             .map_err(|_| PyValueError::new_err("download_url must be a valid absolute URL"))?;
+        if !url_ip_literal_is_allowed(&url) {
+            return Err(PyValueError::new_err(
+                "URL must not target a non-public IP address",
+            ));
+        }
         let local_http = is_loopback_host(&url);
         if url.scheme() != "https" && !(url.scheme() == "http" && local_http) {
             return Err(PyValueError::new_err("download_url must use HTTPS"));
@@ -2580,6 +2686,214 @@ mod redirect_policy_tests {
             &previous,
             &parse("http://example.com/next")
         ));
+    }
+
+    fn socket_addresses(values: &[&str]) -> Vec<SocketAddr> {
+        values
+            .iter()
+            .map(|value| SocketAddr::new(value.parse().expect("valid test IP"), 0))
+            .collect()
+    }
+
+    #[test]
+    fn http_client_uses_safe_dns_resolver_for_localhost_requests() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("Tokio test runtime should initialize");
+
+        runtime.block_on(async {
+            let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+                .await
+                .expect("local test listener should bind");
+            let port = listener
+                .local_addr()
+                .expect("listener should expose its address")
+                .port();
+            // localhost may resolve to either address family, depending on OS
+            // resolver ordering. Listen on both loopback families to keep this
+            // integration test deterministic across CI platforms.
+            let listener_v6 = tokio::net::TcpListener::bind(("::1", port))
+                .await
+                .expect("IPv6 loopback test listener should bind");
+
+            let server = tokio::spawn(async move {
+                let (mut stream, _) = tokio::select! {
+                    accepted = listener.accept() => accepted.expect("IPv4 localhost request should connect"),
+                    accepted = listener_v6.accept() => accepted.expect("IPv6 localhost request should connect"),
+                };
+                let mut request = [0_u8; 1024];
+                let _ = stream.read(&mut request).await;
+                stream
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                    )
+                    .await
+                    .expect("test response should be written");
+            });
+
+            let client = build_http_client(5.0, 1, false)
+                .expect("HTTP client with SafeDnsResolver should build");
+            let response = client
+                .get(format!("http://localhost:{port}/"))
+                .send()
+                .await
+                .expect("localhost request should pass the safe resolver");
+
+            assert!(response.status().is_success());
+            assert_eq!(response.text().await.unwrap(), "ok");
+            server.await.expect("local HTTP server task should finish");
+        });
+    }
+
+    #[test]
+    fn safe_dns_resolver_resolves_localhost_to_loopback_addresses() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("Tokio test runtime should initialize");
+        let name = "localhost"
+            .parse::<Name>()
+            .expect("localhost should be a valid DNS name");
+        let addresses = runtime.block_on(async {
+            SafeDnsResolver
+                .resolve(name)
+                .await
+                .expect("localhost resolution should be allowed")
+                .collect::<Vec<_>>()
+        });
+
+        assert!(!addresses.is_empty(), "localhost must resolve");
+        assert!(
+            addresses
+                .iter()
+                .all(|address| rune_ip::is_loopback(address.ip())),
+            "resolver must return loopback addresses only: {addresses:?}"
+        );
+    }
+
+    #[test]
+    fn direct_ip_url_policy_rejects_non_public_literals() {
+        for value in [
+            "https://10.0.0.1/file",
+            "https://127.0.0.2/file",
+            "https://169.254.169.254/file",
+            "https://[::1]/file",
+            "https://[fd00::1]/file",
+            "https://[::ffff:192.168.1.1]/file",
+        ] {
+            let url = Url::parse(value).unwrap();
+            assert!(!url_ip_literal_is_allowed(&url), "{value}");
+        }
+        for value in [
+            "https://1.1.1.1/file",
+            "https://[2606:4700:4700::1111]/file",
+            "http://127.0.0.1/file",
+            "http://[::1]/file",
+        ] {
+            let url = Url::parse(value).unwrap();
+            assert!(url_ip_literal_is_allowed(&url), "{value}");
+        }
+        for value in [
+            "https://127.0.0.1/file",
+            "https://[::1]/file",
+            "https://localhost/file",
+        ] {
+            let url = Url::parse(value).unwrap();
+            assert!(!url_ip_literal_is_allowed(&url), "{value}");
+        }
+        let https_localhost = Url::parse("https://localhost/file").unwrap();
+        assert!(!url_ip_literal_is_allowed(&https_localhost));
+        let http_localhost = Url::parse("http://localhost/file").unwrap();
+        assert!(url_ip_literal_is_allowed(&http_localhost));
+
+        let hostname = Url::parse("https://cdn.example/file").unwrap();
+        assert!(url_ip_literal_is_allowed(&hostname));
+    }
+
+    #[test]
+    fn redirect_policy_rejects_private_ip_literal_destinations() {
+        let initial = parse("https://cdn.example/file");
+        for destination in [
+            "https://10.0.0.1/next",
+            "https://169.254.169.254/next",
+            "https://[fd00::1]/next",
+        ] {
+            assert!(!redirect_is_allowed(
+                std::slice::from_ref(&initial),
+                &parse(destination)
+            ));
+        }
+        assert!(redirect_is_allowed(
+            std::slice::from_ref(&initial),
+            &parse("https://1.1.1.1/next")
+        ));
+    }
+
+    #[test]
+    fn dns_policy_accepts_only_public_unicast_for_remote_hosts() {
+        assert!(validate_dns_addresses(
+            "cdn.example",
+            socket_addresses(&["1.1.1.1", "2606:4700::1111"])
+        )
+        .is_ok());
+
+        for blocked in [
+            "0.0.0.0",
+            "10.0.0.1",
+            "100.64.0.1",
+            "127.0.0.1",
+            "169.254.169.254",
+            "192.168.1.1",
+            "192.0.2.1",
+            "224.0.0.1",
+            "240.0.0.1",
+            "::",
+            "::1",
+            "::ffff:192.168.1.1",
+            "fd00::1",
+            "fe80::1",
+            "2001:db8::1",
+            "64:ff9b::a9fe:a9fe",
+        ] {
+            assert!(
+                validate_dns_addresses("cdn.example", socket_addresses(&[blocked])).is_err(),
+                "address must be rejected: {blocked}"
+            );
+        }
+    }
+
+    #[test]
+    fn dns_policy_rejects_empty_resolution_results() {
+        assert!(
+            validate_dns_addresses("cdn.example", Vec::new()).is_err(),
+            "an empty DNS answer must fail closed"
+        );
+    }
+
+    #[test]
+    fn dns_policy_rejects_mixed_public_and_private_answers() {
+        assert!(
+            validate_dns_addresses("cdn.example", socket_addresses(&["1.1.1.1", "10.0.0.8"]))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn dns_policy_allows_loopback_only_for_explicit_local_test_hosts() {
+        assert!(
+            validate_dns_addresses("localhost", socket_addresses(&["127.0.0.1", "::1"])).is_ok()
+        );
+        assert!(validate_dns_addresses("127.0.0.1", socket_addresses(&["127.0.0.1"])).is_ok());
+        assert!(validate_dns_addresses("[::1]", socket_addresses(&["::1"])).is_ok());
+        assert!(
+            validate_dns_addresses("localhost.", socket_addresses(&["127.0.0.1", "::1"])).is_ok()
+        );
+        assert!(
+            validate_dns_addresses("localhost", socket_addresses(&["127.0.0.1", "1.1.1.1"]))
+                .is_err()
+        );
+        assert!(validate_dns_addresses("cdn.example", socket_addresses(&["127.0.0.1"])).is_err());
     }
 
     #[test]

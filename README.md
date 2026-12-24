@@ -42,6 +42,18 @@ await bot.start(
 
 Permanent HTTP errors and Rubika API rejections are surfaced immediately. Webuka does not blindly retry message sends or other side-effecting operations.
 
+### Outbound destination safety
+
+The native HTTP clients enforce a destination policy before connecting:
+
+- HTTPS is required for remote API, upload and download URLs. Plain HTTP is reserved for explicit loopback test endpoints.
+- DNS answers for remote hostnames are accepted only when every returned address is globally routable. Empty answers and mixed public/private answers fail closed.
+- Download redirects are limited to HTTPS destinations (or a loopback-only HTTP test chain), reject embedded credentials, and pass through the same DNS/IP checks as initial requests. API and upload requests do not follow redirects.
+- System and environment proxies are disabled because a proxy could resolve the destination outside Webuka's validated resolver. Proxy-based deployments are not currently supported by this transport policy.
+- IPv4-embedded IPv6 checks cover IPv4-mapped/compatible forms, the well-known NAT64 prefix, 6to4 and Teredo. Network-specific NAT64 prefixes cannot be inferred generically; deployments using a custom NAT64 prefix must enforce equivalent destination restrictions at their network egress boundary.
+
+This policy reduces SSRF exposure; it is not a substitute for application-level authorization or careful handling of user-supplied URLs.
+
 ## Default behavior (no extra configuration required)
 
 A normal bot should work with only its token. Webuka chooses bounded defaults for common workloads; advanced constructor options are overrides, not setup requirements.
