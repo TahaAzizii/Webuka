@@ -190,6 +190,20 @@ fn is_loopback_host(url: &Url) -> bool {
     matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
 }
 
+fn parse_ip_literal(host: &str) -> Option<IpAddr> {
+    let candidate = host
+        .strip_prefix('[')
+        .and_then(|value| value.strip_suffix(']'))
+        .unwrap_or(host);
+    candidate.parse::<IpAddr>().ok()
+}
+
+fn is_explicit_local_host(host: &str) -> bool {
+    let normalized = host.strip_suffix('.').unwrap_or(host);
+    normalized.eq_ignore_ascii_case("localhost")
+        || parse_ip_literal(host).is_some_and(rune_ip::is_loopback)
+}
+
 fn validate_dns_addresses(
     host: &str,
     addresses: Vec<SocketAddr>,
@@ -204,10 +218,7 @@ fn validate_dns_addresses(
     // Local test endpoints are allowed only when the requested host itself is
     // localhost or a loopback IP literal. A public hostname resolving to a
     // loopback address is always rejected.
-    let local_host = host.eq_ignore_ascii_case("localhost")
-        || host
-            .parse::<IpAddr>()
-            .is_ok_and(rune_ip::is_loopback);
+    let local_host = is_explicit_local_host(host);
     let allowed = addresses.iter().all(|address| {
         if local_host {
             rune_ip::is_loopback(address.ip())
@@ -233,7 +244,7 @@ impl Resolve for SafeDnsResolver {
     fn resolve(&self, name: Name) -> Resolving {
         let host = name.as_str().to_owned();
         Box::pin(async move {
-            let addresses = if let Ok(ip) = host.parse::<IpAddr>() {
+            let addresses = if let Some(ip) = parse_ip_literal(&host) {
                 vec![SocketAddr::new(ip, 0)]
             } else {
                 tokio::net::lookup_host((host.as_str(), 0))
@@ -2703,6 +2714,16 @@ mod redirect_policy_tests {
         assert!(validate_dns_addresses(
             "127.0.0.1",
             socket_addresses(&["127.0.0.1"])
+        )
+        .is_ok());
+        assert!(validate_dns_addresses(
+            "[::1]",
+            socket_addresses(&["::1"])
+        )
+        .is_ok());
+        assert!(validate_dns_addresses(
+            "localhost.",
+            socket_addresses(&["127.0.0.1", "::1"])
         )
         .is_ok());
         assert!(validate_dns_addresses(
