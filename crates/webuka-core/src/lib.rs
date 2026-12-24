@@ -2,11 +2,13 @@ use futures_util::StreamExt;
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyDict, PyList};
+use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::multipart::{Form, Part};
 use reqwest::{Body, Client, Url};
 use serde_json::Value;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -188,6 +190,62 @@ fn is_loopback_host(url: &Url) -> bool {
     matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
 }
 
+fn validate_dns_addresses(
+    host: &str,
+    addresses: Vec<SocketAddr>,
+) -> std::io::Result<Vec<SocketAddr>> {
+    if addresses.is_empty() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "DNS resolution returned no addresses",
+        ));
+    }
+
+    // Local test endpoints are allowed only when the requested host itself is
+    // localhost or a loopback IP literal. A public hostname resolving to a
+    // loopback address is always rejected.
+    let local_host = host.eq_ignore_ascii_case("localhost")
+        || host
+            .parse::<IpAddr>()
+            .is_ok_and(rune_ip::is_loopback);
+    let allowed = addresses.iter().all(|address| {
+        if local_host {
+            rune_ip::is_loopback(address.ip())
+        } else {
+            rune_ip::is_global(address.ip())
+        }
+    });
+
+    if !allowed {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "DNS resolution returned a non-public or disallowed address",
+        ));
+    }
+
+    Ok(addresses)
+}
+
+#[derive(Clone, Copy)]
+struct SafeDnsResolver;
+
+impl Resolve for SafeDnsResolver {
+    fn resolve(&self, name: Name) -> Resolving {
+        let host = name.as_str().to_owned();
+        Box::pin(async move {
+            let addresses = if let Ok(ip) = host.parse::<IpAddr>() {
+                vec![SocketAddr::new(ip, 0)]
+            } else {
+                tokio::net::lookup_host((host.as_str(), 0))
+                    .await?
+                    .collect::<Vec<_>>()
+            };
+            let addresses = validate_dns_addresses(&host, addresses)?;
+            Ok(Box::new(addresses.into_iter()) as Addrs)
+        })
+    }
+}
+
 fn redirect_is_allowed(previous: &[Url], next: &Url) -> bool {
     if !next.username().is_empty() || next.password().is_some() {
         return false;
@@ -210,6 +268,10 @@ fn build_http_client(
     allow_cross_origin_https: bool,
 ) -> PyResult<Client> {
     Client::builder()
+        // Environment proxies resolve destinations outside this process and
+        // would bypass the address validation performed by SafeDnsResolver.
+        .no_proxy()
+        .dns_resolver2(SafeDnsResolver)
         .redirect(reqwest::redirect::Policy::custom(move |attempt| {
             if attempt.previous().len() >= 10 {
                 return attempt.stop();
@@ -2580,6 +2642,79 @@ mod redirect_policy_tests {
             &previous,
             &parse("http://example.com/next")
         ));
+    }
+
+    fn socket_addresses(values: &[&str]) -> Vec<SocketAddr> {
+        values
+            .iter()
+            .map(|value| SocketAddr::new(value.parse().expect("valid test IP"), 0))
+            .collect()
+    }
+
+    #[test]
+    fn dns_policy_accepts_only_public_unicast_for_remote_hosts() {
+        assert!(validate_dns_addresses(
+            "cdn.example",
+            socket_addresses(&["1.1.1.1", "2606:4700::1111"])
+        )
+        .is_ok());
+
+        for blocked in [
+            "0.0.0.0",
+            "10.0.0.1",
+            "100.64.0.1",
+            "127.0.0.1",
+            "169.254.169.254",
+            "192.168.1.1",
+            "192.0.2.1",
+            "224.0.0.1",
+            "240.0.0.1",
+            "::",
+            "::1",
+            "::ffff:192.168.1.1",
+            "fd00::1",
+            "fe80::1",
+            "2001:db8::1",
+            "64:ff9b::a9fe:a9fe",
+        ] {
+            assert!(
+                validate_dns_addresses("cdn.example", socket_addresses(&[blocked])).is_err(),
+                "address must be rejected: {blocked}"
+            );
+        }
+    }
+
+    #[test]
+    fn dns_policy_rejects_mixed_public_and_private_answers() {
+        assert!(validate_dns_addresses(
+            "cdn.example",
+            socket_addresses(&["1.1.1.1", "10.0.0.8"])
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn dns_policy_allows_loopback_only_for_explicit_local_test_hosts() {
+        assert!(validate_dns_addresses(
+            "localhost",
+            socket_addresses(&["127.0.0.1", "::1"])
+        )
+        .is_ok());
+        assert!(validate_dns_addresses(
+            "127.0.0.1",
+            socket_addresses(&["127.0.0.1"])
+        )
+        .is_ok());
+        assert!(validate_dns_addresses(
+            "localhost",
+            socket_addresses(&["127.0.0.1", "1.1.1.1"])
+        )
+        .is_err());
+        assert!(validate_dns_addresses(
+            "cdn.example",
+            socket_addresses(&["127.0.0.1"])
+        )
+        .is_err());
     }
 
     #[test]
