@@ -2856,6 +2856,14 @@ mod redirect_policy_tests {
     }
 
     #[test]
+    fn dns_policy_rejects_empty_resolution_results() {
+        assert!(
+            validate_dns_addresses("cdn.example", Vec::new()).is_err(),
+            "an empty DNS answer must fail closed"
+        );
+    }
+
+    #[test]
     fn dns_policy_rejects_mixed_public_and_private_answers() {
         assert!(validate_dns_addresses(
             "cdn.example",
