@@ -2694,6 +2694,51 @@ mod redirect_policy_tests {
     }
 
     #[test]
+    fn http_client_uses_safe_dns_resolver_for_localhost_requests() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("Tokio test runtime should initialize");
+
+        runtime.block_on(async {
+            let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+                .await
+                .expect("local test listener should bind");
+            let port = listener
+                .local_addr()
+                .expect("listener should expose its address")
+                .port();
+
+            let server = tokio::spawn(async move {
+                let (mut stream, _) = listener
+                    .accept()
+                    .await
+                    .expect("local HTTP request should connect");
+                let mut request = [0_u8; 1024];
+                let _ = stream.read(&mut request).await;
+                stream
+                    .write_all(
+                        b"HTTP/1.1 200 OK\\r\\nContent-Length: 2\\r\\nConnection: close\\r\\n\\r\\nok",
+                    )
+                    .await
+                    .expect("test response should be written");
+            });
+
+            let client = build_http_client(5.0, 1, false)
+                .expect("HTTP client with SafeDnsResolver should build");
+            let response = client
+                .get(format!("http://localhost:{port}/"))
+                .send()
+                .await
+                .expect("localhost request should pass the safe resolver");
+
+            assert!(response.status().is_success());
+            assert_eq!(response.text().await.unwrap(), "ok");
+            server.await.expect("local HTTP server task should finish");
+        });
+    }
+
+    #[test]
     fn safe_dns_resolver_resolves_localhost_to_loopback_addresses() {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
