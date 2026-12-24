@@ -2708,12 +2708,18 @@ mod redirect_policy_tests {
                 .local_addr()
                 .expect("listener should expose its address")
                 .port();
+            // localhost may resolve to either address family, depending on OS
+            // resolver ordering. Listen on both loopback families to keep this
+            // integration test deterministic across CI platforms.
+            let listener_v6 = tokio::net::TcpListener::bind(("::1", port))
+                .await
+                .expect("IPv6 loopback test listener should bind");
 
             let server = tokio::spawn(async move {
-                let (mut stream, _) = listener
-                    .accept()
-                    .await
-                    .expect("local HTTP request should connect");
+                let (mut stream, _) = tokio::select! {
+                    accepted = listener.accept() => accepted.expect("IPv4 localhost request should connect"),
+                    accepted = listener_v6.accept() => accepted.expect("IPv6 localhost request should connect"),
+                };
                 let mut request = [0_u8; 1024];
                 let _ = stream.read(&mut request).await;
                 stream
