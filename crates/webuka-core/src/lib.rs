@@ -201,7 +201,11 @@ fn url_ip_literal_is_allowed(url: &Url) -> bool {
                 && rune_ip::is_loopback(ip)
                 && is_explicit_local_host(host)
         }
-        None => true, // Hostnames are validated by SafeDnsResolver at connect time.
+        None => {
+            // Localhost is reserved for explicit plain-HTTP test endpoints;
+            // HTTPS localhost must not be used to reach local services.
+            !(url.scheme() == "https" && is_explicit_local_host(host))
+        }
     }
 }
 
@@ -2719,6 +2723,11 @@ mod redirect_policy_tests {
             let url = Url::parse(value).unwrap();
             assert!(!url_ip_literal_is_allowed(&url), "{value}");
         }
+        let https_localhost = Url::parse("https://localhost/file").unwrap();
+        assert!(!url_ip_literal_is_allowed(&https_localhost));
+        let http_localhost = Url::parse("http://localhost/file").unwrap();
+        assert!(url_ip_literal_is_allowed(&http_localhost));
+
         let hostname = Url::parse("https://cdn.example/file").unwrap();
         assert!(url_ip_literal_is_allowed(&hostname));
     }
