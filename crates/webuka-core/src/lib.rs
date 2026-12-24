@@ -705,8 +705,8 @@ impl NativeClient {
             let mut uploaded = 0_u64;
             let callback_failure = Arc::new(std::sync::Mutex::new(None::<String>));
             let stream_callback_failure = Arc::clone(&callback_failure);
-            let progress_stream = ReaderStream::new(file.take(size)).map(move |chunk| {
-                match chunk {
+            let progress_stream =
+                ReaderStream::new(file.take(size)).map(move |chunk| match chunk {
                     Ok(bytes) => {
                         uploaded = uploaded.saturating_add(bytes.len() as u64);
                         if let Some(callback) = progress_callback.as_ref() {
@@ -726,8 +726,7 @@ impl NativeClient {
                         Ok(bytes)
                     }
                     Err(err) => Err(err),
-                }
-            });
+                });
             let body = Body::wrap_stream(progress_stream);
             let part = Part::stream_with_length(body, size)
                 .file_name(name)
@@ -1843,33 +1842,42 @@ impl NativeMemoryStateStore {
                 })?)
             }
         };
-        let mut state = self.state.lock().map_err(|_| {
-            PyRuntimeError::new_err("memory state store lock is poisoned")
-        })?;
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| PyRuntimeError::new_err("memory state store lock is poisoned"))?;
         Self::purge_expired(&mut state, Instant::now());
         let identity = (namespace.clone(), key.clone());
         if !state.entries.contains_key(&identity) && state.entries.len() >= self.capacity {
             return Err(PyRuntimeError::new_err(format!(
-                "Memory state capacity reached ({} entries)", self.capacity
+                "Memory state capacity reached ({} entries)",
+                self.capacity
             )));
         }
-        state.next_generation = state.next_generation.checked_add(1).ok_or_else(|| {
-            PyRuntimeError::new_err("memory state generation counter exhausted")
-        })?;
+        state.next_generation = state
+            .next_generation
+            .checked_add(1)
+            .ok_or_else(|| PyRuntimeError::new_err("memory state generation counter exhausted"))?;
         let generation = state.next_generation;
         if let Some(expires_at) = expires_at {
             state.expirations.push(Reverse((
-                expires_at, generation, namespace.clone(), key.clone(),
+                expires_at,
+                generation,
+                namespace.clone(),
+                key.clone(),
             )));
         }
         state.entries.insert(
             identity,
-            MemoryStateEntry { expires_at, generation, value },
+            MemoryStateEntry {
+                expires_at,
+                generation,
+                value,
+            },
         );
         Self::compact_expirations(&mut state);
         Ok(())
     }
-
 }
 
 #[pymethods]
@@ -2448,7 +2456,10 @@ mod redirect_policy_tests {
             "getChatMemberCount",
             "getFile",
         ] {
-            assert!(is_safe_read_method(method), "expected read-only method: {method}");
+            assert!(
+                is_safe_read_method(method),
+                "expected read-only method: {method}"
+            );
         }
 
         for method in [
@@ -2474,7 +2485,10 @@ mod redirect_policy_tests {
     #[test]
     fn upload_mime_inference_handles_common_extensions_and_unknown_files() {
         assert_eq!(infer_content_type(Path::new("photo.JPG")), "image/jpeg");
-        assert_eq!(infer_content_type(Path::new("archive.tar.gz")), "application/gzip");
+        assert_eq!(
+            infer_content_type(Path::new("archive.tar.gz")),
+            "application/gzip"
+        );
         assert_eq!(infer_content_type(Path::new("voice.opus")), "audio/opus");
         assert_eq!(infer_content_type(Path::new("clip.mp4")), "video/mp4");
         assert_eq!(
@@ -2587,5 +2601,4 @@ mod redirect_policy_tests {
         drop(owned_guard);
         assert!(!path.exists());
     }
-
 }
