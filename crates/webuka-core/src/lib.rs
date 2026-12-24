@@ -195,7 +195,12 @@ fn url_ip_literal_is_allowed(url: &Url) -> bool {
         return false;
     };
     match parse_ip_literal(host) {
-        Some(ip) => rune_ip::is_global(ip) || rune_ip::is_loopback(ip),
+        Some(ip) if rune_ip::is_global(ip) => true,
+        Some(ip) => {
+            url.scheme() == "http"
+                && rune_ip::is_loopback(ip)
+                && is_explicit_local_host(host)
+        }
         None => true, // Hostnames are validated by SafeDnsResolver at connect time.
     }
 }
@@ -2705,6 +2710,14 @@ mod redirect_policy_tests {
         ] {
             let url = Url::parse(value).unwrap();
             assert!(url_ip_literal_is_allowed(&url), "{value}");
+        }
+        for value in [
+            "https://127.0.0.1/file",
+            "https://[::1]/file",
+            "https://localhost/file",
+        ] {
+            let url = Url::parse(value).unwrap();
+            assert!(!url_ip_literal_is_allowed(&url), "{value}");
         }
         let hostname = Url::parse("https://cdn.example/file").unwrap();
         assert!(url_ip_literal_is_allowed(&hostname));
