@@ -5,8 +5,10 @@ concurrency:
   cancel-in-progress: true
 
 on:
+  # Pull requests validate feature branches; push CI is reserved for main to
+  # avoid running the same full matrix twice for every pull-request commit.
   push:
-    branches: ["**"]
+    branches: ["main"]
   pull_request:
 
 jobs:
@@ -14,6 +16,8 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
+      # Keep the compatibility matrix broad while limiting runner contention.
+      max-parallel: 3
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         python-version: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
