@@ -577,7 +577,7 @@ def test_polling_loop_deduplicates_same_and_repeated_batches():
                     "next_offset_id": "cursor-1",
                 }
             }
-        bot.stop()
+        await bot.stop()
         return {
             "data": {
                 "updates": [dict(update)],

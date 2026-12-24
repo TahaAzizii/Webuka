@@ -640,3 +640,63 @@ def test_native_download_rejects_truncated_content_length_response(tmp_path):
         server.shutdown()
         thread.join(timeout=2)
         server.server_close()
+
+
+
+def test_native_download_cancellation_removes_temporary_file(tmp_path):
+    started = threading.Event()
+
+    class SlowDownloadHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = b"x" * 1024
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body[:16])
+            self.wfile.flush()
+            started.set()
+            time.sleep(0.5)
+            try:
+                self.wfile.write(body[16:])
+                self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+        def log_message(self, format, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), SlowDownloadHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address
+    bot = Webot("test-token", base_url=f"http://{host}:{port}/v3")
+    destination = tmp_path / "cancelled.bin"
+
+    async def run():
+        task = asyncio.create_task(
+            bot._client.download_file(
+                f"http://{host}:{port}/download", str(destination), None
+            )
+        )
+        try:
+            assert await asyncio.to_thread(started.wait, 2)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            await asyncio.sleep(0.05)
+            assert not destination.exists()
+            assert not list(tmp_path.glob(".cancelled.bin.webuka-*.part"))
+        finally:
+            if not task.done():
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+
+    try:
+        asyncio.run(run())
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()

@@ -16,6 +16,16 @@ use tokio::sync::{Mutex, Semaphore};
 use tokio::time::Instant;
 use tokio_util::io::ReaderStream;
 
+struct TemporaryDownloadFile(PathBuf);
+
+impl Drop for TemporaryDownloadFile {
+    fn drop(&mut self) {
+        // This runs even when the enclosing Tokio future is cancelled/dropped.
+        // The temporary path is unique and never points at the published destination.
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 static TEMP_FILE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 static RETRY_JITTER_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -33,8 +43,7 @@ fn jittered_retry_delay(base: Duration) -> Duration {
     value ^= value >> 12;
     value ^= value << 25;
     value ^= value >> 27;
-    let fraction = (value.wrapping_mul(0x2545_F491_4F6C_DD1D) % 500_001) as f64
-        / 1_000_000.0;
+    let fraction = (value.wrapping_mul(0x2545_F491_4F6C_DD1D) % 500_001) as f64 / 1_000_000.0;
     base.mul_f64(0.5 + fraction)
 }
 
@@ -244,6 +253,7 @@ fn is_safe_read_method(method: &str) -> bool {
     )
 }
 
+#[pyclass]
 struct NativeClient {
     base_url: Url,
     token: String,
@@ -323,7 +333,9 @@ impl NativeClient {
             ));
         }
         if api_max_retries > 10 {
-            return Err(PyValueError::new_err("api_max_retries must be between 0 and 10"));
+            return Err(PyValueError::new_err(
+                "api_max_retries must be between 0 and 10",
+            ));
         }
         if !api_retry_initial_delay.is_finite()
             || api_retry_initial_delay <= 0.0
@@ -473,8 +485,8 @@ impl NativeClient {
 
                 let status = response.status();
                 if !status.is_success() {
-                    let retryable_status = matches!(status.as_u16(), 408 | 425 | 429)
-                        || status.is_server_error();
+                    let retryable_status =
+                        matches!(status.as_u16(), 408 | 425 | 429) || status.is_server_error();
 
                     if retry_safe && retryable_status && attempts < api_max_retries {
                         let retry_after_header = response
@@ -483,11 +495,15 @@ impl NativeClient {
                             .and_then(|value| value.to_str().ok())
                             .map(str::trim);
                         let retry_delay = retry_after_header.and_then(|value| {
-                            value.parse::<u64>().ok().map(Duration::from_secs).or_else(|| {
-                                httpdate::parse_http_date(value)
-                                    .ok()
-                                    .and_then(|deadline| deadline.duration_since(SystemTime::now()).ok())
-                            })
+                            value
+                                .parse::<u64>()
+                                .ok()
+                                .map(Duration::from_secs)
+                                .or_else(|| {
+                                    httpdate::parse_http_date(value).ok().and_then(|deadline| {
+                                        deadline.duration_since(SystemTime::now()).ok()
+                                    })
+                                })
                         });
                         // Never retry earlier than a valid server-provided Retry-After.
                         // If it exceeds our configured wait budget, return the HTTP error.
@@ -497,7 +513,10 @@ impl NativeClient {
                             )));
                         }
                         drop(response);
-                        tokio::time::sleep(retry_delay.unwrap_or_else(|| jittered_retry_delay(backoff))).await;
+                        tokio::time::sleep(
+                            retry_delay.unwrap_or_else(|| jittered_retry_delay(backoff)),
+                        )
+                        .await;
                         attempts += 1;
                         backoff = (backoff * 2).min(api_retry_max_delay);
                         continue;
@@ -523,7 +542,8 @@ impl NativeClient {
                 while let Some(chunk) = stream.next().await {
                     match chunk {
                         Ok(chunk) => {
-                            if response_body.len().saturating_add(chunk.len()) > max_response_bytes {
+                            if response_body.len().saturating_add(chunk.len()) > max_response_bytes
+                            {
                                 return Err(PyRuntimeError::new_err(format!(
                                     "Rubika API response exceeded configured limit of {max_response_bytes} bytes"
                                 )));
@@ -661,14 +681,16 @@ impl NativeClient {
             let header_len = file.read(&mut header).await.map_err(|err| {
                 PyRuntimeError::new_err(format!("Could not inspect upload file signature: {err}"))
             })?;
-            file.seek(std::io::SeekFrom::Start(0)).await.map_err(|err| {
-                PyRuntimeError::new_err(format!("Could not rewind upload file: {err}"))
-            })?;
+            file.seek(std::io::SeekFrom::Start(0))
+                .await
+                .map_err(|err| {
+                    PyRuntimeError::new_err(format!("Could not rewind upload file: {err}"))
+                })?;
             let detected_content_type = infer_upload_content_type(&path, &header[..header_len]);
             let content_type = content_type.unwrap_or_else(|| detected_content_type.to_owned());
             let mut uploaded = 0_u64;
-            let progress_stream = ReaderStream::new(file.take(size)).map(move |chunk| {
-                match chunk {
+            let progress_stream =
+                ReaderStream::new(file.take(size)).map(move |chunk| match chunk {
                     Ok(bytes) => {
                         uploaded = uploaded.saturating_add(bytes.len() as u64);
                         if let Some(callback) = progress_callback.as_ref() {
@@ -684,8 +706,7 @@ impl NativeClient {
                         Ok(bytes)
                     }
                     Err(err) => Err(err),
-                }
-            });
+                });
             let body = Body::wrap_stream(progress_stream);
             let part = Part::stream_with_length(body, size)
                 .file_name(name)
@@ -826,6 +847,9 @@ impl NativeClient {
                 std::process::id()
             ));
 
+            // RAII cleanup is required because cancellation drops this future before
+            // the normal async error-cleanup path can run.
+            let _temporary_guard = TemporaryDownloadFile(temporary.clone());
             let result: PyResult<String> = async {
                 let response = client.get(url).send().await.map_err(|err| {
                     PyRuntimeError::new_err(format!(
@@ -879,7 +903,8 @@ impl NativeClient {
                     if let Some(callback) = progress_callback.as_ref() {
                         Python::attach(|py| {
                             callback.call1(py, (written as u64, total)).map(|_| ())
-                        }).map_err(|err| {
+                        })
+                        .map_err(|err| {
                             PyRuntimeError::new_err(format!(
                                 "Download progress callback failed: {err}"
                             ))
@@ -1769,33 +1794,42 @@ impl NativeMemoryStateStore {
                 })?)
             }
         };
-        let mut state = self.state.lock().map_err(|_| {
-            PyRuntimeError::new_err("memory state store lock is poisoned")
-        })?;
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| PyRuntimeError::new_err("memory state store lock is poisoned"))?;
         Self::purge_expired(&mut state, Instant::now());
         let identity = (namespace.clone(), key.clone());
         if !state.entries.contains_key(&identity) && state.entries.len() >= self.capacity {
             return Err(PyRuntimeError::new_err(format!(
-                "Memory state capacity reached ({} entries)", self.capacity
+                "Memory state capacity reached ({} entries)",
+                self.capacity
             )));
         }
-        state.next_generation = state.next_generation.checked_add(1).ok_or_else(|| {
-            PyRuntimeError::new_err("memory state generation counter exhausted")
-        })?;
+        state.next_generation = state
+            .next_generation
+            .checked_add(1)
+            .ok_or_else(|| PyRuntimeError::new_err("memory state generation counter exhausted"))?;
         let generation = state.next_generation;
         if let Some(expires_at) = expires_at {
             state.expirations.push(Reverse((
-                expires_at, generation, namespace.clone(), key.clone(),
+                expires_at,
+                generation,
+                namespace.clone(),
+                key.clone(),
             )));
         }
         state.entries.insert(
             identity,
-            MemoryStateEntry { expires_at, generation, value },
+            MemoryStateEntry {
+                expires_at,
+                generation,
+                value,
+            },
         );
         Self::compact_expirations(&mut state);
         Ok(())
     }
-
 }
 
 #[pymethods]
@@ -2366,7 +2400,10 @@ mod redirect_policy_tests {
     #[test]
     fn upload_mime_inference_handles_common_extensions_and_unknown_files() {
         assert_eq!(infer_content_type(Path::new("photo.JPG")), "image/jpeg");
-        assert_eq!(infer_content_type(Path::new("archive.tar.gz")), "application/gzip");
+        assert_eq!(
+            infer_content_type(Path::new("archive.tar.gz")),
+            "application/gzip"
+        );
         assert_eq!(infer_content_type(Path::new("voice.opus")), "audio/opus");
         assert_eq!(infer_content_type(Path::new("clip.mp4")), "video/mp4");
         assert_eq!(
