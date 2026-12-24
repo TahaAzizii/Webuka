@@ -197,9 +197,7 @@ fn url_ip_literal_is_allowed(url: &Url) -> bool {
     match parse_ip_literal(host) {
         Some(ip) if rune_ip::is_global(ip) => true,
         Some(ip) => {
-            url.scheme() == "http"
-                && rune_ip::is_loopback(ip)
-                && is_explicit_local_host(host)
+            url.scheme() == "http" && rune_ip::is_loopback(ip) && is_explicit_local_host(host)
         }
         None => {
             // Localhost is reserved for explicit plain-HTTP test endpoints;
@@ -277,9 +275,7 @@ impl Resolve for SafeDnsResolver {
 }
 
 fn redirect_is_allowed(previous: &[Url], next: &Url) -> bool {
-    if !next.username().is_empty()
-        || next.password().is_some()
-        || !url_ip_literal_is_allowed(next)
+    if !next.username().is_empty() || next.password().is_some() || !url_ip_literal_is_allowed(next)
     {
         return false;
     }
@@ -474,7 +470,9 @@ impl NativeClient {
         let mut base = Url::parse(base_url)
             .map_err(|_| PyValueError::new_err("base_url must be a valid absolute URL"))?;
         if !url_ip_literal_is_allowed(&base) {
-            return Err(PyValueError::new_err("base_url must not target a non-public IP address"));
+            return Err(PyValueError::new_err(
+                "base_url must not target a non-public IP address",
+            ));
         }
         let local_http = is_loopback_host(&base);
         if base.scheme() != "https" && !(base.scheme() == "http" && local_http) {
@@ -739,7 +737,9 @@ impl NativeClient {
         let url = Url::parse(&upload_url)
             .map_err(|_| PyValueError::new_err("upload_url must be a valid absolute URL"))?;
         if !url_ip_literal_is_allowed(&url) {
-            return Err(PyValueError::new_err("URL must not target a non-public IP address"));
+            return Err(PyValueError::new_err(
+                "URL must not target a non-public IP address",
+            ));
         }
         let local_http = is_loopback_host(&url);
         if url.scheme() != "https" && !(url.scheme() == "http" && local_http) {
@@ -935,7 +935,9 @@ impl NativeClient {
         let url = Url::parse(&download_url)
             .map_err(|_| PyValueError::new_err("download_url must be a valid absolute URL"))?;
         if !url_ip_literal_is_allowed(&url) {
-            return Err(PyValueError::new_err("URL must not target a non-public IP address"));
+            return Err(PyValueError::new_err(
+                "URL must not target a non-public IP address",
+            ));
         }
         let local_http = is_loopback_host(&url);
         if url.scheme() != "https" && !(url.scheme() == "http" && local_http) {
@@ -2871,45 +2873,27 @@ mod redirect_policy_tests {
 
     #[test]
     fn dns_policy_rejects_mixed_public_and_private_answers() {
-        assert!(validate_dns_addresses(
-            "cdn.example",
-            socket_addresses(&["1.1.1.1", "10.0.0.8"])
-        )
-        .is_err());
+        assert!(
+            validate_dns_addresses("cdn.example", socket_addresses(&["1.1.1.1", "10.0.0.8"]))
+                .is_err()
+        );
     }
 
     #[test]
     fn dns_policy_allows_loopback_only_for_explicit_local_test_hosts() {
-        assert!(validate_dns_addresses(
-            "localhost",
-            socket_addresses(&["127.0.0.1", "::1"])
-        )
-        .is_ok());
-        assert!(validate_dns_addresses(
-            "127.0.0.1",
-            socket_addresses(&["127.0.0.1"])
-        )
-        .is_ok());
-        assert!(validate_dns_addresses(
-            "[::1]",
-            socket_addresses(&["::1"])
-        )
-        .is_ok());
-        assert!(validate_dns_addresses(
-            "localhost.",
-            socket_addresses(&["127.0.0.1", "::1"])
-        )
-        .is_ok());
-        assert!(validate_dns_addresses(
-            "localhost",
-            socket_addresses(&["127.0.0.1", "1.1.1.1"])
-        )
-        .is_err());
-        assert!(validate_dns_addresses(
-            "cdn.example",
-            socket_addresses(&["127.0.0.1"])
-        )
-        .is_err());
+        assert!(
+            validate_dns_addresses("localhost", socket_addresses(&["127.0.0.1", "::1"])).is_ok()
+        );
+        assert!(validate_dns_addresses("127.0.0.1", socket_addresses(&["127.0.0.1"])).is_ok());
+        assert!(validate_dns_addresses("[::1]", socket_addresses(&["::1"])).is_ok());
+        assert!(
+            validate_dns_addresses("localhost.", socket_addresses(&["127.0.0.1", "::1"])).is_ok()
+        );
+        assert!(
+            validate_dns_addresses("localhost", socket_addresses(&["127.0.0.1", "1.1.1.1"]))
+                .is_err()
+        );
+        assert!(validate_dns_addresses("cdn.example", socket_addresses(&["127.0.0.1"])).is_err());
     }
 
     #[test]
