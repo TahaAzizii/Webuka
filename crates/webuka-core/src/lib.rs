@@ -530,9 +530,9 @@ impl NativeClient {
                                 })
                             })
                     });
-                    let retry_after_metadata = retry_delay.map(|delay| {
-                        format!("; Retry-After-Seconds: {:.3}", delay.as_secs_f64())
-                    }).unwrap_or_default();
+                    let retry_after_metadata = retry_delay
+                        .map(|delay| format!("; Retry-After-Seconds: {:.3}", delay.as_secs_f64()))
+                        .unwrap_or_default();
 
                     if retry_safe && retryable_status && attempts < api_max_retries {
                         // Never retry earlier than a valid server-provided Retry-After.
@@ -1867,9 +1867,10 @@ impl NativeMemoryStateStore {
                 self.capacity
             )));
         }
-        state.next_generation = state.next_generation.checked_add(1).ok_or_else(|| {
-            PyRuntimeError::new_err("memory state generation counter exhausted")
-        })?;
+        state.next_generation = state
+            .next_generation
+            .checked_add(1)
+            .ok_or_else(|| PyRuntimeError::new_err("memory state generation counter exhausted"))?;
         let generation = state.next_generation;
         if let Some(expires_at) = expires_at {
             state.expirations.push(Reverse((
@@ -1890,7 +1891,6 @@ impl NativeMemoryStateStore {
         Self::compact_expirations(&mut state);
         Ok(())
     }
-
 }
 
 #[pymethods]
@@ -2614,5 +2614,4 @@ mod redirect_policy_tests {
         drop(owned_guard);
         assert!(!path.exists());
     }
-
 }
