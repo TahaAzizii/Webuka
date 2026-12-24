@@ -2889,8 +2889,7 @@ mod redirect_policy_tests {
         let payload = b"complete-download-payload";
         let mut guard = TemporaryDownloadFile::new(temporary.clone());
         let mut file = guard.create_new().expect("temporary file must be created");
-        std::io::Write::write_all(&mut file, payload)
-            .expect("temporary payload must be written");
+        std::io::Write::write_all(&mut file, payload).expect("temporary payload must be written");
         drop(file);
 
         runtime
@@ -2995,8 +2994,7 @@ mod redirect_policy_tests {
         let payload = b"complete-after-cancellation";
         let mut guard = TemporaryDownloadFile::new(temporary.clone());
         let mut file = guard.create_new().expect("temporary file must be created");
-        std::io::Write::write_all(&mut file, payload)
-            .expect("temporary payload must be written");
+        std::io::Write::write_all(&mut file, payload).expect("temporary payload must be written");
         drop(file);
 
         let (started_tx, started_rx) = tokio::sync::oneshot::channel();
